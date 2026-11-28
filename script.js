@@ -191,6 +191,18 @@ function resolveCompositeUserId() {
     return resolved;
 }
 
+function getActiveUserName() {
+    if (currentUserName) return currentUserName;
+    try {
+        const stored = sanitizeTextInput(sessionStorage.getItem('user_name') || '', 64);
+        if (stored) {
+            currentUserName = stored;
+            return stored;
+        }
+    } catch (_) {}
+    return '';
+}
+
 function syncCompositeIdToIframe(compId, extraPayload = {}) {
     const cleanId = sanitizeSafeId(String(compId || '').trim());
     if (!cleanId) return;
@@ -200,7 +212,7 @@ function syncCompositeIdToIframe(compId, extraPayload = {}) {
 
     const payload = {
         composite_user_id: cleanId,
-        user_name: currentUserName || '',
+        user_name: getActiveUserName() || '',
         coupon_code: getStoredCouponCode() || '',
         ...extraPayload
     };
@@ -564,6 +576,16 @@ function startValidityCountdown() {
 /* =========================================================================
  * DATA FETCH & TABLE RENDERERS
  * ========================================================================= */
+function extractChatArray(res) {
+    if (!res) return [];
+    if (Array.isArray(res.messages)) return res.messages;
+    if (Array.isArray(res.chats)) return res.chats;
+    if (Array.isArray(res.data)) return res.data;
+    if (Array.isArray(res.rows)) return res.rows;
+    if (Array.isArray(res.public_chats)) return res.public_chats;
+    return [];
+}
+
 async function loadAllDatabaseRecords() {
     const activeCompId = resolveCompositeUserId();
     const res = await callBackendApi('fetch_dashboard_data', { composite_user_id: activeCompId });
@@ -581,14 +603,14 @@ async function loadAllDatabaseRecords() {
         }));
         marketExpenses = res.daily_expenses || [];
         accountsMasterRecords = res.accounts || [];
-        universalMessages = res.public_chats || [];
+        universalMessages = extractChatArray(res);
 
         const topCoupon = extractCouponFromRecord(res);
         if (topCoupon) setDatabaseCouponCode(topCoupon);
 
         const me = accountsMasterRecords.find((a) =>
             String(a.composite_user_id || '') === activeCompId ||
-            (currentUserName && String(a.user_name || '') === currentUserName)
+            (getActiveUserName() && String(a.user_name || '') === getActiveUserName())
         );
         if (me) {
             const meCoupon = extractCouponFromRecord(me);
@@ -612,6 +634,7 @@ async function loadAllDatabaseRecords() {
     renderLoanTables();
     renderMarketExpensesTable();
     renderLotInventory();
+    renderUniversalMessages();
     notifyParentFrameHeight();
 }
 
@@ -1206,6 +1229,13 @@ async function handleAddDeviceSubmit(e) {
 /* =========================================================================
  * CHAT & CASH MEMO
  * ========================================================================= */
+function getMessageSenderLabel(m = {}) {
+    return sanitizeTextInput(
+        m.sender_name || m.user_name || m.sender || m.user_id || m.composite_user_id || 'User',
+        64
+    );
+}
+
 function openMyChatModal() {
     exitIndividualChat();
     const searchInput = document.getElementById('chatUserSearchInput');
@@ -1225,6 +1255,7 @@ function handleChatUserSearch() {
     const resultsBox = document.getElementById('chatSearchResultsContainer');
     if (!input || !resultsBox) return;
 
+    const activeUser = getActiveUserName();
     const query = sanitizeTextInput(input.value || '', 64).toLowerCase();
     if (!query) {
         resultsBox.innerHTML = '';
@@ -1235,7 +1266,7 @@ function handleChatUserSearch() {
     const matched = accountsMasterRecords.filter((u) => {
         const uname = String(u.user_name || '').toLowerCase();
         const uid = String(u.user_id || '').toLowerCase();
-        const isSelf = (u.user_name || u.user_id) === currentUserName;
+        const isSelf = activeUser && ((u.user_name || u.user_id) === activeUser);
         return !isSelf && (uname.includes(query) || uid.includes(query));
     });
 
@@ -1267,12 +1298,13 @@ function handleChatUserSearch() {
 
 async function loadChatMessages(channel = 'Public_Forum') {
     const res = await callBackendApi('fetch_chats', { channel });
-    if (res?.success && Array.isArray(res.messages)) {
+    const list = extractChatArray(res);
+    if (res?.success) {
         if (channel === 'Public_Forum') {
-            universalMessages = res.messages;
+            universalMessages = list;
             renderUniversalMessages();
         } else if (activePrivatePartner) {
-            privateMessagesMap[activePrivatePartner] = res.messages;
+            privateMessagesMap[activePrivatePartner] = list;
             renderIndividualMessages();
         }
     }
@@ -1282,10 +1314,19 @@ function renderUniversalMessages() {
     const box = document.getElementById('universalChatBox');
     if (!box) return;
     box.className = 'flex-1 overflow-y-auto p-3 space-y-2.5 flex flex-col';
-    box.innerHTML = (universalMessages || []).map((m) => {
-        const isMe = (m.user_name || m.user_id) === currentUserName;
-        const sender = escapeHtml(m.user_name || m.user_id || 'User');
-        const msg = escapeHtml(m.message || '');
+
+    const activeUser = getActiveUserName();
+    const list = Array.isArray(universalMessages) ? universalMessages : [];
+    if (!list.length) {
+        box.innerHTML = '<div class="text-center text-xs text-slate-400 py-6">কোনো মেসেজ নেই।</div>';
+        return;
+    }
+
+    box.innerHTML = list.map((m) => {
+        const senderRaw = getMessageSenderLabel(m);
+        const isMe = Boolean(activeUser) && senderRaw === activeUser;
+        const sender = escapeHtml(senderRaw);
+        const msg = escapeHtml(m.message || m.text || m.content || '');
         return `
             <div class="flex flex-col w-full ${isMe ? 'items-end' : 'items-start'}">
                 <span class="text-[10px] text-slate-400 mb-0.5 font-semibold">${isMe ? 'You (' + sender + ')' : sender}</span>
@@ -1305,12 +1346,14 @@ async function sendUniversalMessage(e) {
         return;
     }
 
-    const senderName = currentUserName || sessionStorage.getItem('user_name') || '';
+    const senderName = getActiveUserName() || resolveCompositeUserId() || 'User';
     const res = await callBackendApi('send_chat', {
         channel: 'Public_Forum',
+        chat_channel: 'Public_Forum',
         user_name: senderName,
         user_id: senderName,
         sender: senderName,
+        sender_name: senderName,
         message: text
     });
 
@@ -1333,7 +1376,8 @@ function openIndividualChat(partnerName) {
     if (document.getElementById('activeChatPartnerName')) {
         document.getElementById('activeChatPartnerName').textContent = cleanPartner;
     }
-    const dmChannel = 'DM_' + [currentUserName, cleanPartner].map((s) => sanitizeSafeId(s)).sort().join('_');
+    const senderName = getActiveUserName() || resolveCompositeUserId() || 'User';
+    const dmChannel = 'DM_' + [senderName, cleanPartner].map((s) => sanitizeSafeId(s)).sort().join('_');
     renderIndividualMessages();
     loadChatMessages(dmChannel);
 }
@@ -1350,11 +1394,19 @@ function renderIndividualMessages() {
     const box = document.getElementById('individualChatBox');
     if (!box) return;
     box.className = 'flex-1 overflow-y-auto p-3 space-y-2.5 flex flex-col';
-    const msgs = privateMessagesMap[activePrivatePartner] || [];
+
+    const activeUser = getActiveUserName();
+    const msgs = Array.isArray(privateMessagesMap[activePrivatePartner]) ? privateMessagesMap[activePrivatePartner] : [];
+    if (!msgs.length) {
+        box.innerHTML = '<div class="text-center text-xs text-slate-400 py-6">এই চ্যাটে এখনো কোনো মেসেজ নেই।</div>';
+        return;
+    }
+
     box.innerHTML = msgs.map((m) => {
-        const isMe = (m.user_name || m.user_id) === currentUserName;
-        const sender = escapeHtml(m.user_name || m.user_id || 'User');
-        const msg = escapeHtml(m.message || '');
+        const senderRaw = getMessageSenderLabel(m);
+        const isMe = Boolean(activeUser) && senderRaw === activeUser;
+        const sender = escapeHtml(senderRaw);
+        const msg = escapeHtml(m.message || m.text || m.content || '');
         return `
             <div class="flex flex-col w-full ${isMe ? 'items-end' : 'items-start'}">
                 <span class="text-[10px] text-slate-400 mb-0.5 font-semibold">${isMe ? 'You' : sender}</span>
@@ -1378,15 +1430,17 @@ async function sendIndividualMessage(e) {
         return;
     }
 
-    const senderName = currentUserName || sessionStorage.getItem('user_name') || '';
+    const senderName = getActiveUserName() || resolveCompositeUserId() || 'User';
     const channel = 'DM_' + [senderName, activePrivatePartner].map((s) => sanitizeSafeId(s)).sort().join('_');
 
     const res = await callBackendApi('send_chat', {
         channel,
+        chat_channel: channel,
         recipient: activePrivatePartner,
         user_name: senderName,
         user_id: senderName,
         sender: senderName,
+        sender_name: senderName,
         message: text
     });
 
@@ -1491,7 +1545,7 @@ function printMemoPdf() {
  * ========================================================================= */
 function openUserPassModal() {
     if (document.getElementById('modalAutoEmail')) document.getElementById('modalAutoEmail').textContent = sessionStorage.getItem('buyer_email') || 'N/A';
-    if (document.getElementById('newUsernameInput')) document.getElementById('newUsernameInput').value = sessionStorage.getItem('user_name') || currentUserName || '';
+    if (document.getElementById('newUsernameInput')) document.getElementById('newUsernameInput').value = sessionStorage.getItem('user_name') || getActiveUserName() || '';
     if (document.getElementById('userPassModal')) document.getElementById('userPassModal').style.display = 'flex';
     notifyParentFrameHeight();
 }
@@ -1524,6 +1578,7 @@ window.addEventListener('message', (event) => {
         const nextCoupon = extractCouponFromRecord(data.payload || {});
         if (nextUser) {
             currentUserName = nextUser;
+            try { sessionStorage.setItem('user_name', nextUser); } catch (_) {}
             if (document.getElementById('currentLoggedInUser')) {
                 document.getElementById('currentLoggedInUser').textContent = nextUser;
             }
@@ -1560,6 +1615,7 @@ window.addEventListener('DOMContentLoaded', () => {
         if (el && !el.value) el.value = today;
     });
 
+    getActiveUserName();
     const cachedCoupon = getStoredCouponCode();
     if (cachedCoupon) setDatabaseCouponCode(cachedCoupon);
 
