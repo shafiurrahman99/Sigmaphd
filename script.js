@@ -1216,6 +1216,7 @@ function openMyChatModal() {
         resultsBox.classList.add('hidden');
     }
     renderUniversalMessages();
+    loadChatMessages('Public_Forum');
     openModal('myChatModal');
 }
 
@@ -1264,25 +1265,56 @@ function handleChatUserSearch() {
     });
 }
 
+async function loadChatMessages(channel = 'Public_Forum') {
+    const res = await callBackendApi('fetch_chats', { channel });
+    if (res?.success && Array.isArray(res.messages)) {
+        if (channel === 'Public_Forum') {
+            universalMessages = res.messages;
+            renderUniversalMessages();
+        } else if (activePrivatePartner) {
+            privateMessagesMap[activePrivatePartner] = res.messages;
+            renderIndividualMessages();
+        }
+    }
+}
+
 function renderUniversalMessages() {
     const box = document.getElementById('universalChatBox');
     if (!box) return;
-    box.innerHTML = universalMessages.map((m) => {
-        const isMe = m.user_name === currentUserName || m.user_id === currentUserName;
+    box.className = 'flex-1 overflow-y-auto p-3 space-y-2.5 flex flex-col';
+    box.innerHTML = (universalMessages || []).map((m) => {
+        const isMe = (m.user_name || m.user_id) === currentUserName;
         const sender = escapeHtml(m.user_name || m.user_id || 'User');
-        const msg = escapeHtml(m.message);
-        return `<div class="flex flex-col ${isMe ? 'items-end' : 'items-start'}"><span class="text-[10px] text-slate-400 mb-0.5 font-semibold">${isMe ? 'You (' + sender + ')' : sender}</span><div class="${isMe ? 'bg-emerald-600 text-slate-950 font-semibold' : 'bg-[#131822] text-slate-200 border border-slate-800'} px-3 py-2 rounded-2xl max-w-[82%] break-words">${msg}</div></div>`;
+        const msg = escapeHtml(m.message || '');
+        return `
+            <div class="flex flex-col w-full ${isMe ? 'items-end' : 'items-start'}">
+                <span class="text-[10px] text-slate-400 mb-0.5 font-semibold">${isMe ? 'You (' + sender + ')' : sender}</span>
+                <div class="${isMe ? 'bg-emerald-600 text-slate-950 font-semibold' : 'bg-[#131822] text-slate-200 border border-slate-800'} px-3.5 py-2 rounded-2xl max-w-[75%] w-fit break-words whitespace-pre-wrap text-xs leading-relaxed">${msg}</div>
+            </div>
+        `;
     }).join('');
     box.scrollTop = box.scrollHeight;
 }
 
 async function sendUniversalMessage(e) {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const input = document.getElementById('universalMsgInput');
     const text = sanitizeTextInput(input?.value || '', 500);
     if (!text) return;
-    const res = await callBackendApi('send_chat', { channel: 'Public_Forum', message: text });
-    if (res?.success) { universalMessages.push({ user_name: currentUserName, message: text }); input.value = ''; renderUniversalMessages(); }
+
+    const res = await callBackendApi('send_chat', {
+        channel: 'Public_Forum',
+        sender: currentUserName,
+        message: text
+    });
+
+    if (res?.success) {
+        if (input) input.value = '';
+        await loadChatMessages('Public_Forum');
+        await loadAllDatabaseRecords();
+    } else {
+        showToast(res?.message || 'Universal মেসেজ পাঠানো যায়নি।', 'error');
+    }
 }
 
 function openIndividualChat(partnerName) {
@@ -1292,8 +1324,12 @@ function openIndividualChat(partnerName) {
     document.getElementById('universalChatView')?.classList.add('hidden');
     document.getElementById('individualChatView')?.classList.remove('hidden');
     document.getElementById('chatBackBtn')?.classList.remove('hidden');
-    if (document.getElementById('activeChatPartnerName')) document.getElementById('activeChatPartnerName').textContent = cleanPartner;
+    if (document.getElementById('activeChatPartnerName')) {
+        document.getElementById('activeChatPartnerName').textContent = cleanPartner;
+    }
+    const dmChannel = 'DM_' + [currentUserName, cleanPartner].map((s) => sanitizeSafeId(s)).sort().join('_');
     renderIndividualMessages();
+    loadChatMessages(dmChannel);
 }
 
 function exitIndividualChat() {
@@ -1307,29 +1343,42 @@ function renderIndividualMessages() {
     if (!activePrivatePartner) return;
     const box = document.getElementById('individualChatBox');
     if (!box) return;
+    box.className = 'flex-1 overflow-y-auto p-3 space-y-2.5 flex flex-col';
     const msgs = privateMessagesMap[activePrivatePartner] || [];
     box.innerHTML = msgs.map((m) => {
-        const isMe = m.user_name === currentUserName || m.user_id === currentUserName;
-        const sender = escapeHtml(m.user_name || m.user_id);
-        const msg = escapeHtml(m.message);
-        return `<div class="flex flex-col ${isMe ? 'items-end' : 'items-start'}"><span class="text-[10px] text-slate-400 mb-0.5 font-semibold">${isMe ? 'You' : sender}</span><div class="${isMe ? 'bg-indigo-600 text-white font-medium' : 'bg-[#131822] text-slate-200 border border-slate-800'} px-3 py-2 rounded-2xl max-w-[82%] break-words">${msg}</div></div>`;
+        const isMe = (m.user_name || m.user_id) === currentUserName;
+        const sender = escapeHtml(m.user_name || m.user_id || 'User');
+        const msg = escapeHtml(m.message || '');
+        return `
+            <div class="flex flex-col w-full ${isMe ? 'items-end' : 'items-start'}">
+                <span class="text-[10px] text-slate-400 mb-0.5 font-semibold">${isMe ? 'You' : sender}</span>
+                <div class="${isMe ? 'bg-indigo-600 text-white font-medium' : 'bg-[#131822] text-slate-200 border border-slate-800'} px-3.5 py-2 rounded-2xl max-w-[75%] w-fit break-words whitespace-pre-wrap text-xs leading-relaxed">${msg}</div>
+            </div>
+        `;
     }).join('');
     box.scrollTop = box.scrollHeight;
 }
 
 async function sendIndividualMessage(e) {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     if (!activePrivatePartner) return;
     const input = document.getElementById('individualMsgInput');
     const text = sanitizeTextInput(input?.value || '', 500);
     if (!text) return;
+
     const channel = 'DM_' + [currentUserName, activePrivatePartner].map((s) => sanitizeSafeId(s)).sort().join('_');
-    const res = await callBackendApi('send_chat', { channel, message: text });
+    const res = await callBackendApi('send_chat', {
+        channel,
+        recipient: activePrivatePartner,
+        sender: currentUserName,
+        message: text
+    });
+
     if (res?.success) {
-        if (!privateMessagesMap[activePrivatePartner]) privateMessagesMap[activePrivatePartner] = [];
-        privateMessagesMap[activePrivatePartner].push({ user_name: currentUserName, message: text });
-        input.value = '';
-        renderIndividualMessages();
+        if (input) input.value = '';
+        await loadChatMessages(channel);
+    } else {
+        showToast(res?.message || 'Private মেসেজ পাঠানো যায়নি।', 'error');
     }
 }
 
