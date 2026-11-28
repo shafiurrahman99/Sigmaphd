@@ -228,10 +228,10 @@
 
                 <div class="flex-1 bg-[#080a0f] border border-slate-800 rounded-2xl p-3 overflow-y-auto space-y-2.5 text-xs" id="universalChatBox"></div>
 
-                <form onsubmit="sendUniversalMessage(event)" class="flex items-center space-x-2">
-                    <input type="text" id="universalMsgInput" maxlength="500" placeholder="Write to Universal Chat..." required
+                <form onsubmit="sendUniversalMessage(event)" novalidate class="flex items-center space-x-2">
+                    <input type="text" id="universalMsgInput" maxlength="500" placeholder="Write to Universal Chat..."
                         class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 text-xs focus:outline-none focus:border-emerald-500">
-                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-2.5 px-4 rounded-xl text-xs flex items-center space-x-1 shadow">
+                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-2.5 px-4 rounded-xl text-xs flex items-center space-x-1 shadow cursor-pointer">
                         <span>Send</span>
                         <i class="fa-solid fa-paper-plane"></i>
                     </button>
@@ -244,17 +244,17 @@
                         <span class="w-2 h-2 bg-emerald-400 rounded-full animate-pulse"></span>
                         <span>Private Chat with <strong id="activeChatPartnerName" class="text-white">User</strong></span>
                     </span>
-                    <button type="button" onclick="exitIndividualChat()" class="bg-rose-600/20 hover:bg-rose-600/40 text-rose-400 border border-rose-500/30 px-2.5 py-0.5 rounded-lg text-[11px] font-bold">
+                    <button type="button" onclick="exitIndividualChat()" class="bg-rose-600/20 hover:bg-rose-600/40 text-rose-400 border border-rose-500/30 px-2.5 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer">
                         Exit Chat
                     </button>
                 </div>
 
                 <div class="flex-1 bg-[#080a0f] border border-slate-800 rounded-2xl p-3 overflow-y-auto space-y-2.5 text-xs" id="individualChatBox"></div>
 
-                <form onsubmit="sendIndividualMessage(event)" class="flex items-center space-x-2">
-                    <input type="text" id="individualMsgInput" maxlength="500" placeholder="Write a private message..." required
+                <form onsubmit="sendIndividualMessage(event)" novalidate class="flex items-center space-x-2">
+                    <input type="text" id="individualMsgInput" maxlength="500" placeholder="Write a private message..."
                         class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 text-xs focus:outline-none focus:border-indigo-500">
-                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center space-x-1 shadow">
+                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center space-x-1 shadow cursor-pointer">
                         <span>Send</span>
                         <i class="fa-solid fa-paper-plane"></i>
                     </button>
@@ -286,8 +286,8 @@
             <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
                 <p class="text-emerald-400 font-bold text-[11px] uppercase tracking-wider">Customer Details (Open)</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input type="text" id="memoCustomerName" maxlength="100" placeholder="Customer Name" required class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
-                    <input type="tel" id="memoCustomerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" placeholder="Customer Mobile" required class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="text" id="memoCustomerName" maxlength="100" placeholder="Customer Name" class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="tel" id="memoCustomerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" placeholder="Customer Mobile" class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
                 </div>
             </div>
 
@@ -351,50 +351,68 @@
             const CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
             const accountsFrame = document.getElementById('accountsFrame');
             const dashboardFrame = document.getElementById('dashboardFrame');
-            let activeScopeKey = '101_admin';
+            let activeScopeKey = '';
 
             function sanitizeIdentifier(raw) {
                 if (typeof raw !== 'string') return '';
-                return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+                return raw.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
             }
 
             function getActiveScopeKey() {
                 const userEl = document.getElementById('currentLoggedInUser');
                 const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
-                if (activeScopeKey && activeScopeKey !== '101_admin') {
+                if (cleanUser) {
+                    activeScopeKey = `101_${cleanUser}`;
                     return activeScopeKey;
                 }
-                return cleanUser ? `101_${cleanUser}` : '101_admin';
+                return activeScopeKey || '';
+            }
+
+            function buildScopePayload(extra = {}) {
+                const userEl = document.getElementById('currentLoggedInUser');
+                const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
+                const compId = sanitizeIdentifier(extra.composite_user_id || window.ACTIVE_COMPOSITE_USER_ID || '');
+                return {
+                    scopeKey: getActiveScopeKey(),
+                    composite_user_id: compId,
+                    user_name: cleanUser,
+                    ...extra
+                };
             }
 
             function postToFrame(frameEl, type, payload = {}) {
                 if (!frameEl || !frameEl.contentWindow) return;
+                const fullPayload = buildScopePayload(payload);
                 frameEl.contentWindow.postMessage({
                     channel: CHANNEL,
                     type,
-                    scopeKey: getActiveScopeKey(),
-                    payload
+                    scopeKey: fullPayload.scopeKey,
+                    compositeUserId: fullPayload.composite_user_id,
+                    payload: fullPayload
                 }, window.location.origin);
             }
 
-            window.syncDashboardIframeUser = function syncDashboardIframeUser(scopeKey) {
+            window.syncDashboardIframeUser = function syncDashboardIframeUser(scopeKey, extraPayload = {}) {
                 const cleanKey = sanitizeIdentifier(scopeKey);
                 if (cleanKey) {
                     activeScopeKey = cleanKey;
+                }
+                if (extraPayload && extraPayload.composite_user_id) {
+                    window.ACTIVE_COMPOSITE_USER_ID = sanitizeIdentifier(extraPayload.composite_user_id);
                 }
                 if (dashboardFrame) {
                     const currentSrc = dashboardFrame.getAttribute('src') || '';
                     if (!currentSrc.startsWith('dashboard.html')) {
                         dashboardFrame.setAttribute('src', 'dashboard.html');
                     }
-                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', { scopeKey: getActiveScopeKey() });
+                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', extraPayload);
                 }
                 if (accountsFrame) {
                     const currentAccSrc = accountsFrame.getAttribute('src') || '';
                     if (!currentAccSrc.startsWith('accounts.html')) {
                         accountsFrame.setAttribute('src', 'accounts.html');
                     }
-                    postToFrame(accountsFrame, 'SET_USER_SCOPE', { scopeKey: getActiveScopeKey() });
+                    postToFrame(accountsFrame, 'SET_USER_SCOPE', extraPayload);
                 }
             };
 
@@ -407,7 +425,7 @@
             [accountsFrame, dashboardFrame].forEach((frameEl) => {
                 if (!frameEl) return;
                 frameEl.addEventListener('load', () => {
-                    postToFrame(frameEl, 'SET_USER_SCOPE', { scopeKey: getActiveScopeKey() });
+                    postToFrame(frameEl, 'SET_USER_SCOPE');
                     postToFrame(frameEl, 'REQUEST_HEIGHT');
                 });
             });
@@ -440,7 +458,9 @@
                     if (data.modal === 'memo' && typeof window.openCashMemoModal === 'function') window.openCashMemoModal();
                 } else if (data.type === 'REQUEST_USER_SCOPE') {
                     const targetFrame = isFromAccounts ? accountsFrame : dashboardFrame;
-                    postToFrame(targetFrame, 'SET_USER_SCOPE', { scopeKey: getActiveScopeKey() });
+                    postToFrame(targetFrame, 'SET_USER_SCOPE', {
+                        composite_user_id: sanitizeIdentifier(data.compositeUserId || data.payload?.composite_user_id || '')
+                    });
                 } else if (data.type === 'LOGOUT' && typeof window.handleLogOut === 'function') {
                     window.handleLogOut();
                 } else if (data.type === 'ACCOUNTS_STATE_UPDATED' && isFromAccounts) {
@@ -452,9 +472,9 @@
             if (userEl && typeof MutationObserver !== 'undefined') {
                 new MutationObserver(() => {
                     const cleanUser = sanitizeIdentifier(userEl.textContent ? userEl.textContent.trim() : '');
-                    activeScopeKey = cleanUser ? `101_${cleanUser}` : '101_admin';
-                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', { scopeKey: getActiveScopeKey() });
-                    postToFrame(accountsFrame, 'SET_USER_SCOPE', { scopeKey: getActiveScopeKey() });
+                    activeScopeKey = cleanUser ? `101_${cleanUser}` : '';
+                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', { user_name: cleanUser });
+                    postToFrame(accountsFrame, 'SET_USER_SCOPE', { user_name: cleanUser });
                 }).observe(userEl, { childList: true, characterData: true, subtree: true });
             }
         })();
