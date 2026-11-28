@@ -1300,11 +1300,17 @@ async function sendUniversalMessage(e) {
     if (e?.preventDefault) e.preventDefault();
     const input = document.getElementById('universalMsgInput');
     const text = sanitizeTextInput(input?.value || '', 500);
-    if (!text) return;
+    if (!text) {
+        showToast('আগে মেসেজ লিখুন।', 'warn');
+        return;
+    }
 
+    const senderName = currentUserName || sessionStorage.getItem('user_name') || '';
     const res = await callBackendApi('send_chat', {
         channel: 'Public_Forum',
-        sender: currentUserName,
+        user_name: senderName,
+        user_id: senderName,
+        sender: senderName,
         message: text
     });
 
@@ -1313,7 +1319,7 @@ async function sendUniversalMessage(e) {
         await loadChatMessages('Public_Forum');
         await loadAllDatabaseRecords();
     } else {
-        showToast(res?.message || 'Universal মেসেজ পাঠানো যায়নি।', 'error');
+        showToast(res?.message || 'Universal মেসেজ সেন্ড হয়নি (API রেসপন্স চেক করুন)।', 'error');
     }
 }
 
@@ -1361,16 +1367,26 @@ function renderIndividualMessages() {
 
 async function sendIndividualMessage(e) {
     if (e?.preventDefault) e.preventDefault();
-    if (!activePrivatePartner) return;
+    if (!activePrivatePartner) {
+        showToast('আগে কোনো ইউজার সিলেক্ট করুন।', 'warn');
+        return;
+    }
     const input = document.getElementById('individualMsgInput');
     const text = sanitizeTextInput(input?.value || '', 500);
-    if (!text) return;
+    if (!text) {
+        showToast('আগে মেসেজ লিখুন।', 'warn');
+        return;
+    }
 
-    const channel = 'DM_' + [currentUserName, activePrivatePartner].map((s) => sanitizeSafeId(s)).sort().join('_');
+    const senderName = currentUserName || sessionStorage.getItem('user_name') || '';
+    const channel = 'DM_' + [senderName, activePrivatePartner].map((s) => sanitizeSafeId(s)).sort().join('_');
+
     const res = await callBackendApi('send_chat', {
         channel,
         recipient: activePrivatePartner,
-        sender: currentUserName,
+        user_name: senderName,
+        user_id: senderName,
+        sender: senderName,
         message: text
     });
 
@@ -1378,7 +1394,7 @@ async function sendIndividualMessage(e) {
         if (input) input.value = '';
         await loadChatMessages(channel);
     } else {
-        showToast(res?.message || 'Private মেসেজ পাঠানো যায়নি।', 'error');
+        showToast(res?.message || 'Private মেসেজ সেন্ড হয়নি (API রেসপন্স চেক করুন)।', 'error');
     }
 }
 
