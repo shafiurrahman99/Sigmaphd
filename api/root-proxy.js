@@ -727,22 +727,57 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true, message: 'সফলভাবে ব্যালেন্স ট্রান্সফার সম্পন্ন হয়েছে!' });
             }
 
+            case 'fetch_chats': {
+                const channel = String(payload.channel || body.channel || payload.chat_channel || body.chat_channel || 'Public_Forum').trim();
+                const compId = actor.company_id || company_id;
+
+                const { data, error } = await supabaseServer
+                    .from('forum_chat')
+                    .select('*')
+                    .eq('company_id', compId)
+                    .eq('chat_channel', channel)
+                    .order('created_at', { ascending: true });
+
+                if (error) throw error;
+
+                return res.status(200).json({
+                    success: true,
+                    channel,
+                    messages: data || []
+                });
+            }
+
             case 'send_chat': {
                 const message = String(payload.message || '').trim();
-                const channel = String(payload.channel || 'Public_Forum').trim();
+                const channel = String(payload.channel || payload.chat_channel || 'Public_Forum').trim();
                 if (!message) return res.status(200).json({ success: false, message: 'মেসেজ খালি রাখা যাবে না।' });
 
-                const { error } = await supabaseServer.from('forum_chat').insert([{
-                    company_id: actor.company_id,
+                const senderLabel = String(payload.user_name || payload.sender_name || actor.user_name || actor.user_id || compUserId || 'User').trim();
+                const insertPayload = {
+                    company_id: actor.company_id || company_id,
                     user_id: actor.user_id,
                     composite_user_id: compUserId,
                     sender_role: actor.role || 'User',
                     chat_channel: channel,
                     message
-                }]);
+                };
+
+                const { data: insertedRow, error } = await supabaseServer
+                    .from('forum_chat')
+                    .insert([insertPayload])
+                    .select()
+                    .single();
                 if (error) throw error;
 
-                return res.status(200).json({ success: true, message: 'Message dispatched.' });
+                return res.status(200).json({
+                    success: true,
+                    message: 'Message dispatched.',
+                    data: {
+                        ...(insertedRow || insertPayload),
+                        sender_name: senderLabel,
+                        user_name: senderLabel
+                    }
+                });
             }
 
             default:
