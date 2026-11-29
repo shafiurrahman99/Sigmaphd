@@ -8,6 +8,30 @@ const BRIDGE_CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
 const PROXY_URL = '/api/root-proxy';
 const TRUSTED_ORIGIN = window.location.origin;
 
+const ALLOWED_BRIDGE_ORIGINS = new Set([
+    window.location.origin && window.location.origin !== 'null' ? window.location.origin : '',
+    window.parent && window.parent !== window ? (() => {
+        try {
+            const refOrigin = new URL(document.referrer || '').origin;
+            return refOrigin && refOrigin !== 'null' ? refOrigin : '';
+        } catch (_) {
+            return '';
+        }
+    })() : ''
+].filter(Boolean));
+
+function isTrustedBridgeOrigin(origin) {
+    return Boolean(origin) && ALLOWED_BRIDGE_ORIGINS.has(origin);
+}
+
+function getBridgeTargetOrigin() {
+    if (window.location.origin && window.location.origin !== 'null') {
+        return window.location.origin;
+    }
+    const firstAllowed = ALLOWED_BRIDGE_ORIGINS.values().next().value;
+    return firstAllowed || '*';
+}
+
 let GLOBAL_COMPANY_ID = "101";
 let currentUserName = "";
 let currentCompositeUserId = "";
@@ -89,12 +113,10 @@ function setSessionToken(token) {
 
 function extractCouponFromRecord(rec = {}) {
     return sanitizeTextInput(
+        rec.user_id ??
+        rec.userId ??
         rec.coupon_code ??
         rec.couponCode ??
-        rec.referral_code ??
-        rec.referralCode ??
-        rec.user_coupon_code ??
-        rec.coupon ??
         '',
         64
     );
@@ -227,7 +249,7 @@ function syncCompositeIdToIframe(compId, extraPayload = {}) {
                 type: 'SET_USER_SCOPE',
                 compositeUserId: cleanId,
                 payload
-            }, TRUSTED_ORIGIN);
+            }, getBridgeTargetOrigin());
         });
     }
 }
@@ -241,7 +263,7 @@ function notifyParentFrameHeight() {
             type: 'FRAME_HEIGHT',
             compositeUserId: resolveCompositeUserId(),
             height
-        }, TRUSTED_ORIGIN);
+        }, getBridgeTargetOrigin());
     }
 }
 
@@ -286,7 +308,7 @@ function showToast(text, variant = 'success') {
             compositeUserId: resolveCompositeUserId(),
             message: safeText,
             variant
-        }, TRUSTED_ORIGIN);
+        }, getBridgeTargetOrigin());
     }
 
     const toast = document.getElementById('toast');
@@ -459,7 +481,7 @@ function handleLogOut() {
             channel: BRIDGE_CHANNEL,
             type: 'LOGOUT',
             compositeUserId: resolveCompositeUserId()
-        }, TRUSTED_ORIGIN);
+        }, getBridgeTargetOrigin());
         return;
     }
 
@@ -1089,7 +1111,7 @@ function closeBuyValidityModal() {
     closeModal('buyValidityModal');
     if (isValidityExpiredSession) {
         if (window.self !== window.top && window.parent) {
-            window.parent.postMessage({ channel: BRIDGE_CHANNEL, type: 'LOGOUT', compositeUserId: resolveCompositeUserId() }, TRUSTED_ORIGIN);
+            window.parent.postMessage({ channel: BRIDGE_CHANNEL, type: 'LOGOUT', compositeUserId: resolveCompositeUserId() }, getBridgeTargetOrigin());
         } else {
             document.getElementById('page2')?.classList.add('hidden');
             document.getElementById('page1')?.classList.remove('hidden');
@@ -1471,7 +1493,7 @@ function toggleAccountsSection() {
             channel: BRIDGE_CHANNEL,
             type: 'ACCOUNTS_STATE_UPDATED',
             compositeUserId: resolveCompositeUserId()
-        }, TRUSTED_ORIGIN);
+        }, getBridgeTargetOrigin());
     }
 }
 function copyCouponCode() {
@@ -1569,7 +1591,7 @@ async function submitUserPasswordChange() {
 }
 
 window.addEventListener('message', (event) => {
-    if (!event.origin || event.origin !== TRUSTED_ORIGIN) return;
+    if (!isTrustedBridgeOrigin(event.origin)) return;
     const data = event.data;
     if (!data || data.channel !== BRIDGE_CHANNEL) return;
     if (data.type === 'SET_USER_SCOPE') {
