@@ -120,7 +120,33 @@ function extractDeleteIds(body, payload) {
 
     return raw
         .map((v) => (typeof v === 'object' && v !== null ? (v.id ?? v.row_id ?? v.entry_id) : v))
-        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '');
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+        .map((v) => String(v).trim().slice(0, 64));
+}
+
+async function findRecipientAccount(recipientId, companyId) {
+    const cleanId = String(recipientId || '').trim().slice(0, 64);
+    if (!cleanId) return null;
+
+    const columns = 'id, user_id, user_name, composite_user_id, wallet_balance, status';
+    const candidates = [
+        { col: 'composite_user_id', val: cleanId },
+        { col: 'user_id', val: cleanId },
+        { col: 'user_name', val: cleanId }
+    ];
+
+    for (const c of candidates) {
+        const { data } = await supabaseServer
+            .from('accounts_master')
+            .select(columns)
+            .eq('company_id', companyId)
+            .eq(c.col, c.val)
+            .neq('status', 'Pending')
+            .limit(1)
+            .maybeSingle();
+        if (data) return data;
+    }
+    return null;
 }
 
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
@@ -214,8 +240,10 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     session_token: sessionToken,
+                    coupon_code: safeUser.user_id || '',
                     user: {
                         ...safeUser,
+                        coupon_code: safeUser.user_id || '',
                         is_validity_expired: isExpired,
                         pending_validity_days: Number(data.pending_validity_days || 0),
                         validity_approval_status: data.validity_approval_status || 'NONE'
@@ -224,6 +252,7 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_dashboard_data': {
+                const activeCompId = actor.company_id || company_id;
                 const [incExp, loansRec, loansPay, marketExp, accounts, chats] = await Promise.all([
                     supabaseServer.from('income_expense').select('*').eq('composite_user_id', compUserId)
                         .order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
@@ -235,9 +264,9 @@ export default async function handler(req, res) {
                         .eq('income_expense_type', 'expense').order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
                     supabaseServer.from('accounts_master')
                         .select('id, company_id, user_id, user_name, composite_user_id, role, status, lot_id, owner_id, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status')
-                        .eq('company_id', actor.company_id || company_id),
+                        .eq('company_id', activeCompId),
                     supabaseServer.from('forum_chat').select('*')
-                        .eq('company_id', actor.company_id || company_id).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true })
+                        .eq('company_id', activeCompId).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true })
                 ]);
 
                 const norm = (rows) => (rows || []).map((r) => ({
@@ -245,13 +274,19 @@ export default async function handler(req, res) {
                     loan_records_status: normalizeLoanStatus(r.loan_records_status, r.loan_records_settled_date)
                 }));
 
+                const accountRows = (accounts.data || []).map((acc) => ({
+                    ...acc,
+                    coupon_code: acc.user_id || ''
+                }));
+
                 return res.status(200).json({
                     success: true,
+                    coupon_code: actor.user_id || '',
                     income_expenses: incExp.data || [],
                     loans_receivable: norm(loansRec.data),
                     loans_payable: norm(loansPay.data),
                     daily_expenses: marketExp.data || [],
-                    accounts: accounts.data || [],
+                    accounts: accountRows,
                     public_chats: chats.data || []
                 });
             }
@@ -357,10 +392,11 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
                 }
 
-                const rawDir = String(rec.direction || rec.category || rec.loan_type || rec.loan_records_direction || 'receivable').toLowerCase();
+                const rawDir = String(rec.direction || rec.category || rec.loan_type || rec.loan_records_direction || 'receivable').trim().toLowerCase();
                 const direction = rawDir === 'payable' ? 'payable' : 'receivable';
                 const settledDate = rec.settled_date || rec.settle_date || rec.loan_records_settled_date || null;
                 const status = normalizeLoanStatus(rec.status ?? rec.loan_records_status ?? 'Due', settledDate);
+                const entryDate = rec.entry_date || rec.date || rec.loan_records_entry_date || new Date().toISOString().slice(0, 10);
 
                 const { data: inserted, error } = await supabaseServer
                     .from('loan_records')
@@ -369,7 +405,7 @@ export default async function handler(req, res) {
                         loan_records_direction: direction,
                         loan_records_description: desc,
                         loan_records_amount: amount,
-                        loan_records_entry_date: rec.entry_date || rec.date || rec.loan_records_entry_date || new Date().toISOString().slice(0, 10),
+                        loan_records_entry_date: entryDate,
                         loan_records_settled_date: settledDate,
                         loan_records_extra_amount: Number(rec.extra_amount ?? rec.loan_records_extra_amount ?? 0) || 0,
                         loan_records_status: status,
@@ -462,7 +498,14 @@ export default async function handler(req, res) {
             case 'delete_loans': {
                 const ids = extractDeleteIds(body, payload);
                 if (!ids.length) return res.status(400).json({ success: false, message: 'ids array is required.' });
-                const { data, error } = await supabaseServer.from('loan_records').delete().in('id', ids).eq('composite_user_id', compUserId).select('id');
+
+                const rawCat = String(body?.category ?? payload?.category ?? '').trim().toLowerCase();
+                let query = supabaseServer.from('loan_records').delete().in('id', ids).eq('composite_user_id', compUserId);
+                if (rawCat === 'payable' || rawCat === 'receivable') {
+                    query = query.eq('loan_records_direction', rawCat);
+                }
+
+                const { data, error } = await query.select('id');
                 if (error) throw error;
                 return res.status(200).json({ ok: true, success: true, deleted: (data || []).length, ids });
             }
@@ -704,15 +747,12 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'সঠিক প্রাপক এবং অ্যামাউন্ট দিন।' });
                 }
 
-                const { data: recipient, error: recErr } = await supabaseServer
-                    .from('accounts_master')
-                    .select('id, composite_user_id, wallet_balance')
-                    .or(`user_name.eq.${recipientId},user_id.eq.${recipientId},composite_user_id.eq.${recipientId}`)
-                    .single();
-                if (recErr || !recipient) {
+                const activeCompId = actor.company_id || company_id;
+                const recipient = await findRecipientAccount(recipientId, activeCompId);
+                if (!recipient) {
                     return res.status(200).json({ success: false, message: 'প্রাপক পাওয়া যায়নি।' });
                 }
-                if (recipient.composite_user_id === compUserId) {
+                if (recipient.composite_user_id === compUserId || recipient.id === actor.id) {
                     return res.status(200).json({ success: false, message: 'নিজের অ্যাকাউন্টে ট্রান্সফার করা যাবে না।' });
                 }
 
@@ -721,10 +761,29 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'পর্যাপ্ত ব্যালেন্স নেই!' });
                 }
 
-                await supabaseServer.from('accounts_master').update({ wallet_balance: senderBal - amount }).eq('id', actor.id);
-                await supabaseServer.from('accounts_master').update({ wallet_balance: Number(recipient.wallet_balance || 0) + amount }).eq('id', recipient.id);
+                const nextSenderBal = Number((senderBal - amount).toFixed(2));
+                const nextRecipientBal = Number((Number(recipient.wallet_balance || 0) + amount).toFixed(2));
 
-                return res.status(200).json({ success: true, message: 'সফলভাবে ব্যালেন্স ট্রান্সফার সম্পন্ন হয়েছে!' });
+                const { error: senderErr } = await supabaseServer
+                    .from('accounts_master')
+                    .update({ wallet_balance: nextSenderBal })
+                    .eq('id', actor.id);
+                if (senderErr) throw senderErr;
+
+                const { error: recErr } = await supabaseServer
+                    .from('accounts_master')
+                    .update({ wallet_balance: nextRecipientBal })
+                    .eq('id', recipient.id);
+                if (recErr) {
+                    await supabaseServer.from('accounts_master').update({ wallet_balance: senderBal }).eq('id', actor.id);
+                    throw recErr;
+                }
+
+                return res.status(200).json({
+                    success: true,
+                    message: 'সফলভাবে ব্যালেন্স ট্রান্সফার সম্পন্ন হয়েছে!',
+                    wallet_balance: nextSenderBal
+                });
             }
 
             case 'fetch_chats': {
