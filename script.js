@@ -202,6 +202,57 @@ function formatMoney(num) {
 }
 
 /* =========================================================================
+ * DYNAMIC PRICING DROPDOWN POPULATOR (From DB pricing_config)
+ * ========================================================================= */
+function populatePricingSelectsFromConfig(config = activePricingConfig) {
+    const cfg = config || {};
+    const validitySelect = document.getElementById('validityPlanDropdown');
+    const lotSelect = document.getElementById('lotQuantitySelect');
+
+    if (validitySelect) {
+        const vRules = Array.isArray(cfg.validityRules) ? cfg.validityRules : [];
+        const prevVal = validitySelect.value;
+        if (!vRules.length) {
+            validitySelect.innerHTML = '<option value="">No Validity Plan in DB</option>';
+        } else {
+            validitySelect.innerHTML = vRules.map((rule) => {
+                const days = Number(rule.days ?? rule.target_value ?? 0);
+                const label = sanitizeTextInput(
+                    rule.label || rule.plan_name || rule.title || (days > 0 ? `${days} Days` : 'Plan'),
+                    80
+                );
+                const val = days > 0 ? String(days) : sanitizeTextInput(rule.code || rule.id || label, 40);
+                return `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`;
+            }).join('');
+            if (prevVal && Array.from(validitySelect.options).some((o) => o.value === prevVal)) {
+                validitySelect.value = prevVal;
+            }
+        }
+    }
+
+    if (lotSelect) {
+        const lRules = Array.isArray(cfg.lotRules) ? cfg.lotRules : [];
+        const prevLotVal = lotSelect.value;
+        if (!lRules.length) {
+            lotSelect.innerHTML = '<option value="">No Lot Rule in DB</option>';
+        } else {
+            lotSelect.innerHTML = lRules.map((rule) => {
+                const qty = Number(rule.target_value ?? rule.quantity ?? rule.min_qty ?? 0);
+                const label = sanitizeTextInput(
+                    rule.label || rule.plan_name || rule.title || (qty > 0 ? `${qty} IDs` : 'Lot'),
+                    80
+                );
+                const val = qty > 0 ? String(qty) : sanitizeTextInput(rule.code || rule.id || label, 40);
+                return `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`;
+            }).join('');
+            if (prevLotVal && Array.from(lotSelect.options).some((o) => o.value === prevLotVal)) {
+                lotSelect.value = prevLotVal;
+            }
+        }
+    }
+}
+
+/* =========================================================================
  * COMPOSITE USER ID (Hidden from DOM, Kept in Memory/Session) & BRIDGE
  * ========================================================================= */
 function resolveCompositeUserId() {
@@ -289,8 +340,6 @@ async function callBackendApi(action, payload = {}) {
  * ONLINE PAYMENT GATEWAY HOOK (Ready for future live gateway code injection)
  * ========================================================================= */
 async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0, meta = {}) {
-    // ভবিষ্যতে এখানে গেটওয়ের কোড/SDK যুক্ত করলে অটোমেটিক লাইভ গেটওয়ে কল হবে।
-    // এখনকার জন্য সরাসরি রেডি রেসপন্স দিয়ে ফ্লো সচল রাখা হয়েছে।
     return {
         success: true,
         gateway_code: SIGMA_GATEWAY_CONFIG.gatewayCode,
@@ -604,6 +653,7 @@ async function loadAllDatabaseRecords() {
         universalMessages = res.public_chats || [];
         if (res.pricing_config) {
             activePricingConfig = res.pricing_config;
+            populatePricingSelectsFromConfig(activePricingConfig);
         }
 
         const me = accountsMasterRecords.find((a) =>
@@ -1030,6 +1080,7 @@ function renderLotSummaryUI(summary) {
 }
 
 function openBuyLotModal() {
+    populatePricingSelectsFromConfig(activePricingConfig);
     if (document.getElementById('generatedLotNumber')) document.getElementById('generatedLotNumber').textContent = 'LT-' + Math.floor(1000 + Math.random() * 9000);
     calculateLotPrice();
     openModal('buyLotModal');
@@ -1162,7 +1213,11 @@ async function handleSellNewIdSubmit(e) {
     else showToast(res?.message || 'আইডি বিক্রি ব্যর্থ হয়েছে।', 'error');
 }
 
-function openBuyValidityModal() { openModal('buyValidityModal'); refreshValiditySummaryDisplay(validityCart); }
+function openBuyValidityModal() {
+    populatePricingSelectsFromConfig(activePricingConfig);
+    openModal('buyValidityModal');
+    refreshValiditySummaryDisplay(validityCart);
+}
 function closeBuyValidityModal() {
     closeModal('buyValidityModal');
     if (isValidityExpiredSession) { document.getElementById('page2')?.classList.add('hidden'); document.getElementById('page1')?.classList.remove('hidden'); }
