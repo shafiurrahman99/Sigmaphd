@@ -193,6 +193,60 @@ function normalizeCompanyFilter(rawCompanyId, fallback = '101') {
     return { targetCompId, compFilter };
 }
 
+async function findLoginAccount({ companyId, identifier, password }) {
+    const { compFilter, targetCompId } = normalizeCompanyFilter(companyId, '101');
+    const cleanId = String(identifier || '').trim();
+    const cleanPass = String(password || '').trim();
+
+    const searchCols = ['user_name', 'user_id', 'composite_user_id'];
+    for (const col of searchCols) {
+        const { data } = await supabaseServer
+            .from('accounts_master')
+            .select('*')
+            .eq('company_id', compFilter)
+            .eq(col, cleanId)
+            .limit(1)
+            .maybeSingle();
+
+        if (data && String(data.password || '').trim() === cleanPass) {
+            return data;
+        }
+    }
+
+    // Fallback if composite_user_id was typed directly without matching company_id filter
+    if (cleanId.includes('_')) {
+        const { data } = await supabaseServer
+            .from('accounts_master')
+            .select('*')
+            .eq('composite_user_id', cleanId)
+            .limit(1)
+            .maybeSingle();
+
+        if (data && String(data.password || '').trim() === cleanPass) {
+            return data;
+        }
+    }
+
+    // Fallback if company_id in DB was stored as text instead of int
+    if (typeof compFilter === 'number') {
+        for (const col of searchCols) {
+            const { data } = await supabaseServer
+                .from('accounts_master')
+                .select('*')
+                .eq('company_id', targetCompId)
+                .eq(col, cleanId)
+                .limit(1)
+                .maybeSingle();
+
+            if (data && String(data.password || '').trim() === cleanPass) {
+                return data;
+            }
+        }
+    }
+
+    return null;
+}
+
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         res.setHeader('Allow', ['POST']);
@@ -223,37 +277,38 @@ export default async function handler(req, res) {
 
         switch (action) {
             case 'authenticate_user': {
-                const userName = String(payload.user_name || '').trim();
-                const password = String(payload.password || '').trim();
+                const userName = String(
+                    payload.user_name ?? payload.username ?? payload.user_id ?? body.user_name ?? body.username ?? ''
+                ).trim();
+                const password = String(payload.password ?? body.password ?? '').trim();
+
                 if (!userName || !password) {
                     return res.status(200).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড উভয়ই দিন।' });
                 }
 
-                const { data, error } = await supabaseServer
-                    .from('accounts_master')
-                    .select('*')
-                    .eq('company_id', company_id)
-                    .eq('user_name', userName)
-                    .eq('password', password)
-                    .single();
+                const matched = await findLoginAccount({
+                    companyId: payload.company_id || company_id,
+                    identifier: userName,
+                    password
+                });
 
-                if (error || !data) {
+                if (!matched) {
                     return res.status(200).json({ success: false, message: 'ভুল ইউজারনেম অথবা পাসওয়ার্ড!' });
                 }
-                if (data.status === 'Pending') {
+                if (matched.status === 'Pending') {
                     return res.status(200).json({ success: false, message: 'আপনার অ্যাকাউন্টটি এখনো পেন্ডিং রয়েছে।' });
                 }
 
-                const expiryMs = getValidityExpiryMs(data);
+                const expiryMs = getValidityExpiryMs(matched);
                 const isExpired = !expiryMs || Date.now() >= expiryMs;
                 const sessionToken = signSessionToken({
-                    composite_user_id: data.composite_user_id,
-                    company_id: data.company_id,
-                    role: data.role || 'User',
+                    composite_user_id: matched.composite_user_id,
+                    company_id: matched.company_id,
+                    role: matched.role || 'User',
                     exp: Date.now() + 24 * 60 * 60 * 1000
                 });
 
-                const { password: _omit, ...safeUser } = data;
+                const { password: _omit, ...safeUser } = matched;
                 return res.status(200).json({
                     success: true,
                     session_token: sessionToken,
@@ -262,8 +317,8 @@ export default async function handler(req, res) {
                         ...safeUser,
                         coupon_code: safeUser.user_id || '',
                         is_validity_expired: isExpired,
-                        pending_validity_days: Number(data.pending_validity_days || 0),
-                        validity_approval_status: data.validity_approval_status || 'NONE'
+                        pending_validity_days: Number(matched.pending_validity_days || 0),
+                        validity_approval_status: matched.validity_approval_status || 'NONE'
                     }
                 });
             }
@@ -853,10 +908,10 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'নাম ও মোবাইল নম্বর দিন।' });
                 }
 
-                const compId = String(company_id || '101');
-                const adminId = `${compId}_admin`;
+                const { compFilter } = normalizeCompanyFilter(payload.company_id || company_id, '101');
+                const adminId = `${compFilter}_admin`;
                 const { error } = await supabaseServer.from('accounts_master').insert([{
-                    company_id: compId,
+                    company_id: compFilter,
                     user_id: 'user_' + Math.floor(1000 + Math.random() * 9000),
                     user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
                     password: 'pass' + Math.floor(1000 + Math.random() * 9000),
@@ -938,7 +993,7 @@ export default async function handler(req, res) {
             }
 
             case 'approve_validity_request': {
-                if (!['Admin', 'SuperAdmin'].includes(String(actor.role || ''))) {
+                if (!isAdminRole(actor.role)) {
                     return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
                 }
                 const requestId = Number(payload.request_id);
