@@ -12,12 +12,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700;800;900&family=Tiro+Bangla:ital@0;1&display=swap" rel="stylesheet">
-    
+
     <!-- Supabase JS SDK -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <!-- SheetJS (Excel Export Engine) -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    
+
     <script>
         tailwind.config = {
             theme: {
@@ -38,8 +38,8 @@
         }
     </script>
     <style>
-        body { 
-            font-family: 'Hind Siliguri', sans-serif; 
+        body {
+            font-family: 'Hind Siliguri', sans-serif;
             background: linear-gradient(-45deg, #0d1b2a, #1b263b, #0b843d, #1a237e, #2b0938, #0f172a);
             background-size: 400% 400%;
             animation: gradualDeepShift 10s ease infinite;
@@ -147,7 +147,7 @@
         }
         .poly-badge { clip-path: polygon(0 0, 100% 0, 85% 100%, 0 100%); }
         .poly-website { clip-path: polygon(10% 0, 100% 0, 92% 100%, 0 100%); }
-        .fade-in { animation: fadeIn 0.4s ease-in-out forwards; }
+        .fade-in { animation: fadeIn 0.35s ease-in-out forwards; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
         .custom-scrollbar::-webkit-scrollbar { height: 6px; width: 6px; }
         .custom-scrollbar::-webkit-scrollbar-thumb { background: #0b843d; border-radius: 3px; }
@@ -159,13 +159,13 @@
     <div id="initialAuthScreen" class="w-full max-w-lg my-auto flex items-center justify-center">
         <div class="card-ring-wrapper w-full">
             <div class="glass-card relative rounded-2xl p-4 sm:p-6 w-full overflow-hidden z-10">
-                
+
                 <div class="watermark-container">
                     <span class="watermark-text">WELCOME TO SIGMA PHD</span>
                 </div>
 
                 <div class="relative z-10 flex flex-col items-center">
-                    
+
                     <div class="mb-4 text-center">
                         <h1 class="text-2xl sm:text-3xl font-extrabold tracking-wider inline-flex items-center gap-2 sm:gap-3 font-inter">
                             <svg class="w-6 h-6 sm:w-8 sm:h-8 text-red-500 drop-shadow transform -scale-x-100" viewBox="0 0 24 24" fill="currentColor">
@@ -197,8 +197,8 @@
 
                     <form id="initialLoginForm" onsubmit="handleInitialAuth(event)" class="w-full max-w-md space-y-3 font-inter">
                         <div class="input-group">
-                            <input 
-                                type="text" 
+                            <input
+                                type="text"
                                 id="initialUsername"
                                 required
                                 value="sigmaphd"
@@ -209,8 +209,8 @@
                         </div>
 
                         <div class="input-group">
-                            <input 
-                                type="password" 
+                            <input
+                                type="password"
                                 id="initialPassword"
                                 required
                                 value="123456"
@@ -220,7 +220,7 @@
                             />
                         </div>
 
-                        <button 
+                        <button
                             type="submit"
                             id="authBtn"
                             class="w-full py-2.5 px-4 bg-gradient-to-r from-red-600 via-amber-600 to-emerald-600 hover:from-red-500 hover:to-emerald-500 text-white font-semibold rounded-lg shadow-lg hover:shadow-emerald-950/40 active:scale-[0.99] transition-all duration-200 text-sm tracking-wide mt-1"
@@ -230,9 +230,9 @@
                     </form>
 
                     <div class="mt-4 text-center">
-                        <a 
-                            href="http://www.sigmaphd.com" 
-                            target="_blank" 
+                        <a
+                            href="http://www.sigmaphd.com"
+                            target="_blank"
                             rel="noopener noreferrer"
                             class="text-xs text-slate-400 hover:text-emerald-400 transition-colors tracking-widest lowercase"
                         >
@@ -273,6 +273,27 @@
                     </button>
                 </div>
             </div>
+
+            <!-- COMPANY NAVIGATION BAR (101 COMPANY HYPERLINK) -->
+            <nav id="companyNavigationBar" aria-label="Company Navigation Bar" class="mt-2.5 bg-slate-900 text-white rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 border border-slate-700 shadow-sm text-xs">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-amber-300 font-bold flex items-center gap-1.5">
+                        <i class="fa-solid fa-sitemap"></i> কোম্পানি নেভিগেশন বার:
+                    </span>
+                    <a
+                        href="#company-101"
+                        id="navLinkCompany101"
+                        onclick="navigateToCompanyWorkspace('101', event)"
+                        class="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold tracking-wide shadow transition flex items-center gap-1.5 underline decoration-emerald-200 underline-offset-2"
+                    >
+                        <i class="fa-solid fa-building"></i> 101 কোম্পানি
+                    </a>
+                    <span id="dynamicCompanyQuickLinks" class="inline-flex items-center gap-1.5 flex-wrap"></span>
+                </div>
+                <div class="text-[11px] text-slate-300 font-mono">
+                    Active Company: <span id="activeNavCompanyBadge" class="text-emerald-400 font-bold">101</span>
+                </div>
+            </nav>
 
             <div class="mt-2.5 flex items-center h-7 font-sans text-[11px] font-bold">
                 <div class="bg-sigmaNavy text-white px-3 sm:px-5 h-full flex items-center poly-badge min-w-[160px] sm:min-w-[210px] shadow">
@@ -369,7 +390,7 @@
 
             <!-- 4. SUPER ADMIN DASHBOARD -->
             <div id="superAdminDashboard" class="hidden space-y-4 fade-in w-full">
-                
+
                 <div class="bg-white/95 backdrop-blur-md rounded-xl p-3 shadow-md border flex flex-col sm:flex-row justify-between items-center gap-3">
                     <div class="flex items-center gap-2">
                         <div class="w-9 h-9 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
@@ -380,7 +401,10 @@
                             <p class="text-[10px] text-gray-500">Sigma PhD Full Column Database Manager</p>
                         </div>
                     </div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <a href="#company-101" onclick="navigateToCompanyWorkspace('101', event)" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow">
+                            <i class="fa-solid fa-arrow-up-right-from-square"></i> 101 কোম্পানি মেনুবার
+                        </a>
                         <button onclick="openAdminPasswordModal()" class="px-3 py-1.5 bg-gradient-to-r from-sigmaNavy to-blue-800 text-white text-xs font-bold rounded-lg shadow">পাসওয়ার্ড পরিবর্তন</button>
                         <button onclick="handleAdminLogout()" class="text-xs text-red-600 font-bold px-3 py-1.5 rounded-lg border border-red-200 hover:bg-red-50">লগআউট</button>
                     </div>
@@ -406,15 +430,20 @@
 
                 <!-- TAB 1: NEW COMPANY REGISTRATION FORM -->
                 <div id="tabRegisterForm" class="bg-white/95 backdrop-blur-md rounded-2xl p-6 shadow-xl border border-purple-300 fade-in">
-                    <h3 class="text-sm font-bold text-sigmaNavy mb-4 border-b pb-2 flex items-center gap-2">
-                        <i class="fa-solid fa-circle-plus text-sigmaGreen text-base"></i> নতুন কোম্পানি এন্ট্রি ফরম (লেআউট সেটিং + ৫টি মডিউলার কলাম)
-                    </h3>
-                    
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 border-b pb-2">
+                        <h3 class="text-sm font-bold text-sigmaNavy flex items-center gap-2">
+                            <i class="fa-solid fa-circle-plus text-sigmaGreen text-base"></i> নতুন কোম্পানি এন্ট্রি ফরম (লেআউট সেটিং + ৫টি মডিউলার কলাম)
+                        </h3>
+                        <button type="button" onclick="prefillCompany101Form()" class="px-2.5 py-1 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold rounded text-[11px] border border-emerald-300">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i> 101 কোম্পানি টেমপ্লেট ভরুন
+                        </button>
+                    </div>
+
                     <form id="companyEntryForm" onsubmit="submitNewCompanyData(event)" class="space-y-4 text-xs">
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                                 <label class="block font-bold text-gray-700 mb-1">কোম্পানি আইডি (`company_id`) - যেমন: 101, 110</label>
-                                <input type="number" id="cId" required placeholder="101" class="w-full border p-2.5 rounded font-mono font-bold bg-gray-50">
+                                <input type="number" id="cId" required value="101" placeholder="101" class="w-full border p-2.5 rounded font-mono font-bold bg-gray-50">
                             </div>
                             <div>
                                 <label class="block font-bold text-gray-700 mb-1">সিক্রেট পাসওয়ার্ড (`secret_pass`)</label>
@@ -424,7 +453,7 @@
 
                         <div class="p-3 bg-slate-100 border-2 border-slate-300 rounded-xl space-y-2">
                             <label class="block font-extrabold text-slate-800"><i class="fa-solid fa-sliders text-slate-700"></i> মূল লেআউট সেটিং (`layout_settings` - Full HTML JSON Payload):</label>
-                            <textarea id="cLayoutHtml" rows="3" placeholder='{"full_html": "<!DOCTYPE html>...</html>"}' class="w-full border p-2.5 rounded font-mono bg-white text-xs"></textarea>
+                            <textarea id="cLayoutHtml" rows="3" placeholder='{"company_name": "101 কোম্পানি", "manual": "স্বতন্ত্র কোম্পানির ম্যানুয়াল ও নীতিমালা"}' class="w-full border p-2.5 rounded font-mono bg-white text-xs"></textarea>
                         </div>
 
                         <div class="text-xs font-bold text-purple-900 border-b pb-1 mt-4 flex items-center gap-2">
@@ -465,14 +494,14 @@
                 <!-- TAB 2: REGISTERED COMPANIES LIST -->
                 <div id="tabCompanyList" class="hidden bg-white/95 backdrop-blur-md rounded-2xl p-6 shadow-xl border border-purple-300 fade-in">
                     <h3 class="text-sm font-bold text-sigmaNavy mb-3 border-b pb-2 flex items-center justify-between">
-                        <span><i class="fa-solid fa-building text-sigmaBlue"></i> নিবন্ধিত কোম্পানির তালিকা</span>
+                        <span><i class="fa-solid fa-building text-sigmaBlue"></i> নিবন্ধিত কোম্পানির তালিকা (আইডি হাইপারলিঙ্কে ক্লিক করে কোম্পানির বারে যান)</span>
                         <button onclick="fetchAllCompanies()" class="px-3 py-1 bg-sigmaNavy text-white rounded text-[11px] font-bold"><i class="fa-solid fa-rotate"></i> রিফ্রেশ</button>
                     </h3>
                     <div class="overflow-x-auto custom-scrollbar">
                         <table class="w-full text-left text-xs border-collapse">
                             <thead class="bg-sigmaNavy text-white uppercase text-[10px]">
                                 <tr>
-                                    <th class="p-2.5">ID</th>
+                                    <th class="p-2.5">Company ID Link</th>
                                     <th class="p-2.5">Pass</th>
                                     <th class="p-2.5">layout_settings</th>
                                     <th class="p-2.5">layout_html</th>
@@ -491,9 +520,9 @@
                         <i class="fa-solid fa-terminal text-amber-600"></i> PostgreSQL SQL Editor Console
                     </h3>
                     <p class="text-[11px] text-gray-500 mb-3">এখানে যেকোনো Postgres SQL কুয়েরি লিখে রান করুন।</p>
-                    
+
                     <div class="space-y-3 mb-4">
-                        <textarea id="sqlConsoleInput" rows="4" placeholder="যেমন: SELECT * FROM public.companies;" 
+                        <textarea id="sqlConsoleInput" rows="4" placeholder="যেমন: SELECT * FROM public.companies;"
                                   class="w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-xs font-mono text-emerald-400 focus:outline-none"></textarea>
                         <div class="flex justify-between items-center">
                             <span id="sqlConsoleStatus" class="text-[11px] font-semibold text-amber-600">Ready to execute query.</span>
@@ -510,6 +539,97 @@
                     </div>
                 </div>
 
+            </div>
+
+            <!-- 5. DEDICATED COMPANY MENUBAR & WORKSPACE VIEW (MANUAL, MODULES & FORUM CHAT) -->
+            <div id="companyWorkspaceView" class="hidden space-y-4 fade-in w-full">
+                <!-- Company Top Menubar -->
+                <div class="bg-sigmaNavy text-white rounded-xl p-3.5 shadow-lg border border-emerald-500/40 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <div class="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center font-mono font-extrabold text-sm shadow">
+                            <span id="workspaceCompanyIdBadge">101</span>
+                        </div>
+                        <div>
+                            <h3 id="workspaceCompanyTitle" class="text-base font-extrabold text-white">101 কোম্পানি — স্বতন্ত্র ম্যানুয়াল ও সিস্টেম বার</h3>
+                            <p class="text-[11px] text-emerald-300 font-mono">Isolated Company Bar • Manual • Forum Chat & Conversation</p>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <button type="button" onclick="switchCompanySubTab('manual')" id="compTabBtnManual" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold shadow">
+                            <i class="fa-solid fa-book-open"></i> স্বতন্ত্র ম্যানুয়াল
+                        </button>
+                        <button type="button" onclick="switchCompanySubTab('chat')" id="compTabBtnChat" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold border border-slate-600">
+                            <i class="fa-solid fa-comments"></i> ফোরাম চ্যাট ও কনভারসেশন
+                        </button>
+                        <button type="button" onclick="returnFromCompanyWorkspace()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold border border-white/20">
+                            <i class="fa-solid fa-arrow-left"></i> অ্যাডমিন প্যানেলে ফিরুন
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Sub-Tab 1: Company Manual & Modular Blueprint -->
+                <div id="companySubTabManual" class="bg-white/95 rounded-2xl p-5 shadow-xl border border-emerald-300 space-y-4 text-xs">
+                    <div class="flex items-center justify-between border-b pb-2">
+                        <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
+                            <i class="fa-solid fa-file-shield text-sigmaGreen"></i> কোম্পানির স্বতন্ত্র অপারেশন ম্যানুয়াল
+                        </h4>
+                        <span id="workspaceCompanySecretBadge" class="font-mono text-[11px] bg-slate-100 px-2.5 py-1 rounded border text-slate-700">ID: 101</span>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                            <div class="font-extrabold text-emerald-900 mb-1"><i class="fa-solid fa-user-check"></i> ১. ইউজার ও লাইসেন্স ফ্লো</div>
+                            <p class="text-gray-700 leading-relaxed">এই কোম্পানির অধীনে রেজিস্ট্রিকৃত নতুন লাইসেন্স রিকোয়েস্ট স্বয়ংক্রিয়ভাবে কোম্পানি অ্যাডমিনের অধীনে রাউট হয় এবং অনুমোদনের পর সক্রিয় হয়।</p>
+                        </div>
+                        <div class="p-3.5 rounded-xl bg-blue-50 border border-blue-200">
+                            <div class="font-extrabold text-blue-900 mb-1"><i class="fa-solid fa-scale-balanced"></i> ২. লোন, খরচ ও ক্যাশব্যাক</div>
+                            <p class="text-gray-700 leading-relaxed">Receivable/Payable লোন, দৈনিক খরচ এবং লট বিক্রির ক্যাশব্যাক এই কোম্পানির `composite_user_id` ও সেশন টোকেন অনুযায়ী সংরক্ষিত থাকে।</p>
+                        </div>
+                        <div class="p-3.5 rounded-xl bg-purple-50 border border-purple-200">
+                            <div class="font-extrabold text-purple-900 mb-1"><i class="fa-solid fa-clock-rotate-left"></i> ৩. ভ্যালিডিটি ও অনুমোদন</div>
+                            <p class="text-gray-700 leading-relaxed">ভ্যালিডিটি মেয়াদ শেষ হলে এক্সটেনশন রিকোয়েস্ট অ্যাডমিন অ্যাপ্রুভালে যায় এবং অনুমোদনের সাথে সাথে মেয়াদ আপডেট হয়।</p>
+                        </div>
+                    </div>
+
+                    <div class="p-3.5 rounded-xl bg-slate-900 text-slate-200 font-mono text-[11px] space-y-1.5 overflow-x-auto">
+                        <div class="text-amber-300 font-bold">// Saved Company Configuration Snapshot</div>
+                        <pre id="workspaceCompanyConfigDump" class="whitespace-pre-wrap break-words text-emerald-300">Loading company manual...</pre>
+                    </div>
+                </div>
+
+                <!-- Sub-Tab 2: Forum Chat & Direct Conversation -->
+                <div id="companySubTabChat" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-indigo-300 space-y-4 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                        <div class="flex items-center gap-2">
+                            <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
+                                <i class="fa-solid fa-messages text-indigo-600"></i> ফোরাম চ্যাট ও কনভারসেশন
+                            </h4>
+                            <span id="workspaceActiveChannelLabel" class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-mono font-bold text-[11px]">Public_Forum</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="selectWorkspaceConversationChannel('Public_Forum')" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold text-[11px]">
+                                Public Forum
+                            </button>
+                            <div class="flex items-center gap-1">
+                                <input type="text" id="workspaceDmPartnerInput" placeholder="কনভারসেশন ইউজার ID..." class="border rounded px-2 py-1 text-[11px] font-mono w-36">
+                                <button type="button" onclick="openWorkspaceDirectConversation()" class="px-2.5 py-1 rounded bg-indigo-600 text-white font-bold text-[11px]">
+                                    DM খুলুন
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="workspaceChatMessagesBox" class="h-64 overflow-y-auto p-3.5 rounded-xl bg-slate-900 text-slate-100 space-y-2.5 border border-slate-700 custom-scrollbar">
+                        <div class="text-center text-slate-400 py-8">চ্যাট লোড হচ্ছে...</div>
+                    </div>
+
+                    <form onsubmit="sendWorkspaceChatMessage(event)" class="flex gap-2">
+                        <input type="text" id="workspaceChatInput" maxlength="500" placeholder="এই কোম্পানির ফোরাম বা কনভারসেশনে মেসেজ লিখুন..." class="flex-grow border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500">
+                        <button type="submit" class="px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-700 hover:opacity-95 text-white font-bold rounded-lg shadow flex items-center gap-1.5">
+                            <i class="fa-solid fa-paper-plane"></i> পাঠান
+                        </button>
+                    </form>
+                </div>
             </div>
 
         </main>
@@ -569,10 +689,284 @@
         const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpvb3FxbWduY2dlYmdsc2tmbnB0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5NDMyODMsImV4cCI6MjEwODUxOTI4M30.j-mFeZCsEqraXnZsGPyZLsvIthAweeY2a3ge9wazLzo';
         const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+        const PROXY_ENDPOINT = '/api/root-proxy';
+        let cachedCompaniesMap = {
+            '101': {
+                company_id: 101,
+                secret_pass: '101pass',
+                layout_settings: {
+                    company_name: '101 কোম্পানি',
+                    manual_title: '101 কোম্পানি স্বতন্ত্র অপারেশন ম্যানুয়াল',
+                    notes: 'কোম্পানি আইডি 101-এর নিজস্ব ম্যানুয়াল, ইউজার/লট নিয়ন্ত্রণ ও ফোরাম চ্যাট সক্রিয়।'
+                }
+            }
+        };
+        let activeWorkspaceCompanyId = '101';
+        let activeWorkspaceChatChannel = 'Public_Forum';
+        let activeWorkspaceChatHistory = [];
+
+        function escapeHtml(val) {
+            return String(val ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function sanitizeSafeId(val) {
+            return String(val ?? '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
+        }
+
+        function sanitizeText(val, maxLen = 500) {
+            return String(val ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+        }
+
+        function getSessionToken() {
+            return window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
+        }
+
+        function setSessionToken(token) {
+            window.__SIGMA_SESSION_TOKEN = token || '';
+            try {
+                if (token) sessionStorage.setItem('sigma_session_token', token);
+                else sessionStorage.removeItem('sigma_session_token');
+            } catch (_) {}
+        }
+
+        function renderCompanyQuickLinks() {
+            const holder = document.getElementById('dynamicCompanyQuickLinks');
+            if (!holder) return;
+            const ids = Object.keys(cachedCompaniesMap)
+                .filter((id) => id !== '101')
+                .sort((a, b) => Number(a) - Number(b));
+
+            holder.innerHTML = ids.map((id) => {
+                const safeId = sanitizeSafeId(id);
+                return `<a href="#company-${escapeHtml(safeId)}" onclick="navigateToCompanyWorkspace('${escapeHtml(safeId)}', event)" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-indigo-600 text-indigo-200 hover:text-white font-mono font-bold border border-slate-600 underline underline-offset-2 transition">${escapeHtml(safeId)} কোম্পানি</a>`;
+            }).join('');
+        }
+
+        function prefillCompany101Form() {
+            document.getElementById('cId').value = '101';
+            if (!document.getElementById('cPass').value.trim()) {
+                document.getElementById('cPass').value = '101pass';
+            }
+            if (!document.getElementById('cLayoutHtml').value.trim()) {
+                document.getElementById('cLayoutHtml').value = JSON.stringify({
+                    company_name: '101 কোম্পানি',
+                    manual_title: '101 কোম্পানি স্বতন্ত্র অপারেশন ম্যানুয়াল',
+                    support_channel: 'Public_Forum'
+                }, null, 2);
+            }
+        }
+
+        function navigateToCompanyWorkspace(companyId, event = null) {
+            if (event) event.preventDefault();
+            const cleanId = sanitizeSafeId(companyId || '101') || '101';
+            activeWorkspaceCompanyId = cleanId;
+
+            if (!cachedCompaniesMap[cleanId]) {
+                cachedCompaniesMap[cleanId] = {
+                    company_id: Number(cleanId) || cleanId,
+                    layout_settings: {
+                        company_name: `${cleanId} কোম্পানি`,
+                        manual_title: `${cleanId} কোম্পানি স্বতন্ত্র অপারেশন ম্যানুয়াল`
+                    }
+                };
+                renderCompanyQuickLinks();
+            }
+
+            try {
+                window.location.hash = `company-${cleanId}`;
+                sessionStorage.setItem('active_company_id', cleanId);
+            } catch (_) {}
+
+            document.getElementById('initialAuthScreen').classList.add('hidden');
+            document.getElementById('sigmaMainWrapper').classList.remove('hidden');
+            document.getElementById('gatewaySelectionView').classList.add('hidden');
+            document.getElementById('companyLoginView').classList.add('hidden');
+            document.getElementById('superAdminLoginView').classList.add('hidden');
+            document.getElementById('superAdminDashboard').classList.add('hidden');
+            document.getElementById('companyWorkspaceView').classList.remove('hidden');
+
+            const badge = document.getElementById('activeNavCompanyBadge');
+            if (badge) badge.textContent = cleanId;
+
+            const idBadge = document.getElementById('workspaceCompanyIdBadge');
+            if (idBadge) idBadge.textContent = cleanId;
+
+            const secretBadge = document.getElementById('workspaceCompanySecretBadge');
+            if (secretBadge) secretBadge.textContent = `Company ID: ${cleanId}`;
+
+            const compRecord = cachedCompaniesMap[cleanId] || {};
+            const customName = sanitizeText(compRecord.layout_settings?.company_name || `${cleanId} কোম্পানি`, 80);
+            const titleEl = document.getElementById('workspaceCompanyTitle');
+            if (titleEl) titleEl.textContent = `${customName} — স্বতন্ত্র ম্যানুয়াল ও সিস্টেম বার`;
+
+            const dumpEl = document.getElementById('workspaceCompanyConfigDump');
+            if (dumpEl) {
+                dumpEl.textContent = JSON.stringify({
+                    company_id: compRecord.company_id ?? cleanId,
+                    layout_settings: compRecord.layout_settings || {},
+                    has_layout_html: Boolean(compRecord.layout_html),
+                    has_style_css: Boolean(compRecord.style_css),
+                    has_interfacebuttonlogic_js: Boolean(compRecord.interfacebuttonlogic_js),
+                    has_databasefacing_js: Boolean(compRecord.databasefacing_js),
+                    has_advanceengine_js: Boolean(compRecord.advanceengine_js)
+                }, null, 2);
+            }
+
+            switchCompanySubTab('manual');
+            loadWorkspaceChatHistory(activeWorkspaceChatChannel);
+        }
+
+        function switchCompanySubTab(tabName) {
+            const manualPanel = document.getElementById('companySubTabManual');
+            const chatPanel = document.getElementById('companySubTabChat');
+            const btnManual = document.getElementById('compTabBtnManual');
+            const btnChat = document.getElementById('compTabBtnChat');
+
+            if (tabName === 'chat') {
+                manualPanel.classList.add('hidden');
+                chatPanel.classList.remove('hidden');
+                btnChat.className = 'px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold shadow';
+                btnManual.className = 'px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold border border-slate-600';
+                loadWorkspaceChatHistory(activeWorkspaceChatChannel);
+            } else {
+                chatPanel.classList.add('hidden');
+                manualPanel.classList.remove('hidden');
+                btnManual.className = 'px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold shadow';
+                btnChat.className = 'px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold border border-slate-600';
+            }
+        }
+
+        function returnFromCompanyWorkspace() {
+            document.getElementById('companyWorkspaceView').classList.add('hidden');
+            document.getElementById('superAdminDashboard').classList.remove('hidden');
+            switchAdminNav('companyList');
+        }
+
+        function selectWorkspaceConversationChannel(channelName) {
+            activeWorkspaceChatChannel = sanitizeSafeId(channelName || 'Public_Forum') || 'Public_Forum';
+            const labelEl = document.getElementById('workspaceActiveChannelLabel');
+            if (labelEl) labelEl.textContent = activeWorkspaceChatChannel;
+            loadWorkspaceChatHistory(activeWorkspaceChatChannel);
+        }
+
+        function openWorkspaceDirectConversation() {
+            const rawPartner = sanitizeSafeId(document.getElementById('workspaceDmPartnerInput')?.value || '');
+            if (!rawPartner) {
+                alert('কনভারসেশন শুরু করতে ইউজার ID দিন।');
+                return;
+            }
+            const senderTag = sanitizeSafeId(document.getElementById('superAdminId')?.value || 'super_admin');
+            const dmChannel = 'DM_' + [senderTag, rawPartner].sort().join('_');
+            selectWorkspaceConversationChannel(dmChannel);
+        }
+
+        async function loadWorkspaceChatHistory(channel = 'Public_Forum') {
+            const box = document.getElementById('workspaceChatMessagesBox');
+            if (!box) return;
+            const cleanChannel = sanitizeSafeId(channel || 'Public_Forum') || 'Public_Forum';
+            const token = getSessionToken();
+
+            if (!token) {
+                box.innerHTML = `<div class="text-center text-amber-300 py-6 space-y-1"><div>চ্যানেল: <span class="font-mono font-bold">${escapeHtml(cleanChannel)}</span> (কোম্পানি ${escapeHtml(activeWorkspaceCompanyId)})</div><div class="text-slate-400">লাইভ ফোরাম/কনভারসেশন লোড করতে সেশন টোকেনসহ লগইন থাকুন অথবা নিচে মেসেজ পাঠান।</div></div>`;
+                return;
+            }
+
+            try {
+                const resp = await fetch(PROXY_ENDPOINT, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`
+                    },
+                    body: JSON.stringify({
+                        action: 'fetch_chats',
+                        company_id: activeWorkspaceCompanyId,
+                        session_token: token,
+                        payload: { channel: cleanChannel }
+                    })
+                });
+                const json = await resp.json();
+                activeWorkspaceChatHistory = Array.isArray(json?.messages) ? json.messages : [];
+                renderWorkspaceChatHistory();
+            } catch (_) {
+                box.innerHTML = '<div class="text-center text-rose-400 py-6">চ্যাট লোড করতে সমস্যা হয়েছে।</div>';
+            }
+        }
+
+        function renderWorkspaceChatHistory() {
+            const box = document.getElementById('workspaceChatMessagesBox');
+            if (!box) return;
+            if (!activeWorkspaceChatHistory.length) {
+                box.innerHTML = `<div class="text-center text-slate-400 py-8">[${escapeHtml(activeWorkspaceChatChannel)}] চ্যানেলে এখনো কোনো মেসেজ নেই।</div>`;
+                return;
+            }
+            box.innerHTML = activeWorkspaceChatHistory.map((m) => {
+                const sender = escapeHtml(m.sender_name || m.user_name || m.sender_role || 'Member');
+                const msg = escapeHtml(m.message || m.text || '');
+                return `<div class="bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2"><div class="text-[10px] text-emerald-400 font-mono font-bold mb-0.5">${sender}</div><div class="text-xs text-slate-100 break-words whitespace-pre-wrap">${msg}</div></div>`;
+            }).join('');
+            box.scrollTop = box.scrollHeight;
+        }
+
+        async function sendWorkspaceChatMessage(e) {
+            e.preventDefault();
+            const input = document.getElementById('workspaceChatInput');
+            const msg = sanitizeText(input?.value || '', 500);
+            if (!msg) return;
+
+            const token = getSessionToken();
+            const senderName = sanitizeText(document.getElementById('superAdminId')?.value || 'super_admin', 64);
+
+            if (!token) {
+                activeWorkspaceChatHistory.push({
+                    sender_name: `${senderName} (Local Preview)`,
+                    message: msg
+                });
+                if (input) input.value = '';
+                renderWorkspaceChatHistory();
+                return;
+            }
+
+            try {
+                const resp = await fetch(PROXY_ENDPOINT, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`
+                    },
+                    body: JSON.stringify({
+                        action: 'send_chat',
+                        company_id: activeWorkspaceCompanyId,
+                        session_token: token,
+                        payload: {
+                            channel: activeWorkspaceChatChannel,
+                            chat_channel: activeWorkspaceChatChannel,
+                            sender_name: senderName,
+                            message: msg
+                        }
+                    })
+                });
+                const json = await resp.json();
+                if (json?.success) {
+                    if (input) input.value = '';
+                    await loadWorkspaceChatHistory(activeWorkspaceChatChannel);
+                } else {
+                    alert(json?.message || 'মেসেজ পাঠানো যায়নি।');
+                }
+            } catch (_) {
+                alert('নেটওয়ার্ক ত্রুটির কারণে মেসেজ পাঠানো যায়নি।');
+            }
+        }
+
         // --- STEP 1: INITIAL LOGIN CARD AUTHENTICATION ENGINE ---
         async function handleInitialAuth(event) {
             event.preventDefault();
-            
+
             const userField = document.getElementById('initialUsername');
             const passField = document.getElementById('initialPassword');
             const alertBox = document.getElementById('alertBox');
@@ -587,7 +981,6 @@
             authBtn.innerText = "Verifying Credentials...";
 
             try {
-                // ১. ডাইরেক্ট হার্ডকোডেড ফলব্যাক চেক (sigmaphd / 123456)
                 if (username === 'sigmaphd' && password === '123456') {
                     alertBox.classList.add("bg-emerald-500/20", "text-emerald-300", "border", "border-emerald-500/40");
                     alertBox.innerText = "✓ System Authenticated! Entering Central Gateway...";
@@ -600,7 +993,6 @@
                     return;
                 }
 
-                // ২. Supabase টেবিল থেকে ডাটা চেক
                 const { data: adminVault, error } = await supabaseClient
                     .from('super_admin_vault')
                     .select('*')
@@ -630,25 +1022,21 @@
             }
         }
 
-        // --- GLOBAL SYSTEM LOGOUT (RETURN TO INITIAL AUTH SCREEN) ---
         function handleGlobalSystemLogout() {
             if (confirm('আপনি কি নিশ্চিতভাবে এই সেশন থেকে লগআউট করতে চান?')) {
-                // মেইন পোর্টাল ও ড্যাশবোর্ড হাইড করা
                 document.getElementById('sigmaMainWrapper').classList.add('hidden');
                 document.getElementById('superAdminDashboard').classList.add('hidden');
+                document.getElementById('companyWorkspaceView').classList.add('hidden');
                 document.getElementById('companyLoginView').classList.add('hidden');
                 document.getElementById('superAdminLoginView').classList.add('hidden');
                 document.getElementById('gatewaySelectionView').classList.remove('hidden');
-
-                // ১ম লগইন স্ক্রিন আবার ফিরিয়ে আনা
                 document.getElementById('initialAuthScreen').classList.remove('hidden');
-                
-                // ইনফরমেশন ও বাটন রিসেট করা
+
                 const alertBox = document.getElementById('alertBox');
-                if(alertBox) alertBox.classList.add('hidden');
-                
+                if (alertBox) alertBox.classList.add('hidden');
+
                 const authBtn = document.getElementById('authBtn');
-                if(authBtn) {
+                if (authBtn) {
                     authBtn.disabled = false;
                     authBtn.innerText = "Authenticate";
                 }
@@ -657,34 +1045,36 @@
 
         function showCompanyLoginView() {
             document.getElementById('gatewaySelectionView').classList.add('hidden');
+            document.getElementById('companyWorkspaceView').classList.add('hidden');
             document.getElementById('companyLoginView').classList.remove('hidden');
         }
 
         function showSuperAdminLoginView() {
             document.getElementById('gatewaySelectionView').classList.add('hidden');
+            document.getElementById('companyWorkspaceView').classList.add('hidden');
             document.getElementById('superAdminLoginView').classList.remove('hidden');
         }
 
         function backToGateway() {
             document.getElementById('companyLoginView').classList.add('hidden');
             document.getElementById('superAdminLoginView').classList.add('hidden');
+            document.getElementById('companyWorkspaceView').classList.add('hidden');
             document.getElementById('gatewaySelectionView').classList.remove('hidden');
         }
 
-        // --- COMPANY LOGIN & ISOLATED RUNTIME HANDLER ---
         async function handleCompanyLogin(e) {
             e.preventDefault();
             const compIdInput = document.getElementById('loginCompanyId').value.trim();
             const compPass = document.getElementById('loginCompanyPass').value.trim();
             const errBox = document.getElementById('companyLoginError');
             const submitBtn = document.getElementById('companyLoginBtn');
-            
+
             errBox.classList.add('hidden');
             submitBtn.innerText = "Supabase সংযোগ পরীক্ষা করা হচ্ছে...";
             submitBtn.disabled = true;
 
             try {
-                const compId = parseInt(compIdInput);
+                const compId = parseInt(compIdInput, 10);
                 const { data, error } = await supabaseClient
                     .from('companies')
                     .select('*')
@@ -701,7 +1091,9 @@
                     return;
                 }
 
-                showCompanyError("লগইন সফল! অ্যাপ রেন্ডার করা হচ্ছে...");
+                cachedCompaniesMap[String(compId)] = data;
+                renderCompanyQuickLinks();
+                navigateToCompanyWorkspace(String(compId));
 
             } catch (err) {
                 showCompanyError("ডেটাবেজ সংযোগে সমস্যা হয়েছে।");
@@ -717,16 +1109,15 @@
             errBox.classList.remove('hidden');
         }
 
-        // --- SUPER ADMIN LOGIN (DIRECT DB CHECK) ---
         async function handleSuperAdminLogin(e) {
             e.preventDefault();
             const id = document.getElementById('superAdminId').value.trim();
             const pass = document.getElementById('superAdminPass').value.trim();
             const errBox = document.getElementById('adminLoginError');
             const submitBtn = document.getElementById('superAdminLoginBtn');
-            
-            if(errBox) errBox.classList.add('hidden');
-            if(submitBtn) {
+
+            if (errBox) errBox.classList.add('hidden');
+            if (submitBtn) {
                 submitBtn.innerText = "ডাটাবেজ যাচাই করা হচ্ছে...";
                 submitBtn.disabled = true;
             }
@@ -734,6 +1125,7 @@
             try {
                 if (id === 'sigmaphd' && pass === '123456') {
                     document.getElementById('superAdminLoginView').classList.add('hidden');
+                    document.getElementById('companyWorkspaceView').classList.add('hidden');
                     document.getElementById('superAdminDashboard').classList.remove('hidden');
                     switchAdminNav('registerForm');
                     return;
@@ -750,16 +1142,17 @@
                 }
 
                 document.getElementById('superAdminLoginView').classList.add('hidden');
+                document.getElementById('companyWorkspaceView').classList.add('hidden');
                 document.getElementById('superAdminDashboard').classList.remove('hidden');
                 switchAdminNav('registerForm');
 
-            } catch(ex) {
-                if(errBox) {
+            } catch (ex) {
+                if (errBox) {
                     errBox.innerText = ex.message || "ভুল সুপার এডমিন আইডি বা পাসওয়ার্ড!";
                     errBox.classList.remove('hidden');
                 }
             } finally {
-                if(submitBtn) {
+                if (submitBtn) {
                     submitBtn.innerText = "লগইন করুন";
                     submitBtn.disabled = false;
                 }
@@ -768,6 +1161,7 @@
 
         function handleAdminLogout() {
             document.getElementById('superAdminDashboard').classList.add('hidden');
+            document.getElementById('companyWorkspaceView').classList.add('hidden');
             document.getElementById('superAdminLoginView').classList.remove('hidden');
         }
 
@@ -826,6 +1220,7 @@
         }
 
         function switchAdminNav(target) {
+            document.getElementById('companyWorkspaceView').classList.add('hidden');
             document.getElementById('tabRegisterForm').classList.add('hidden');
             document.getElementById('tabCompanyList').classList.add('hidden');
             document.getElementById('tabSqlConsole').classList.add('hidden');
@@ -846,7 +1241,7 @@
         async function submitNewCompanyData(e) {
             e.preventDefault();
 
-            const cId = parseInt(document.getElementById('cId').value);
+            const cId = parseInt(document.getElementById('cId').value, 10);
             const cPass = document.getElementById('cPass').value.trim();
             const rawLayoutSetting = document.getElementById('cLayoutHtml').value.trim();
             const layoutHtml = document.getElementById('cLayoutHtmlCol').value.trim();
@@ -859,7 +1254,7 @@
             if (rawLayoutSetting) {
                 try {
                     layoutSettingsPayload = JSON.parse(rawLayoutSetting);
-                } catch(ex) {
+                } catch (ex) {
                     layoutSettingsPayload = { full_html: rawLayoutSetting };
                 }
             }
@@ -884,8 +1279,11 @@
                 return;
             }
 
+            cachedCompaniesMap[String(cId)] = companyPayload;
+            renderCompanyQuickLinks();
             alert(`কোম্পানি আইডি (${cId}) সফলভাবে ডেটাবেজে সংরক্ষিত হয়েছে!`);
             document.getElementById('companyEntryForm').reset();
+            prefillCompany101Form();
         }
 
         async function fetchAllCompanies() {
@@ -896,27 +1294,47 @@
             tbody.innerHTML = '';
 
             if (error || !data || data.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="6" class="p-3 text-center text-gray-500">কোনো কোম্পানি পাওয়া যায়নি।</td></tr>`;
+                const fallbackRows = Object.values(cachedCompaniesMap);
+                if (!fallbackRows.length) {
+                    tbody.innerHTML = `<tr><td colspan="6" class="p-3 text-center text-gray-500">কোনো কোম্পানি পাওয়া যায়নি।</td></tr>`;
+                    return;
+                }
+                renderCompanyRows(fallbackRows);
                 return;
             }
 
-            data.forEach(c => {
-                let settingSnippet = JSON.stringify(c.layout_settings || {}).substring(0, 20) + "...";
-                let htmlSnippet = (c.layout_html || "").substring(0, 20) + "...";
-                let cssSnippet = (c.style_css || "").substring(0, 20) + "...";
-                let uiSnippet = (c.interfacebuttonlogic_js || "").substring(0, 20) + "...";
+            data.forEach((c) => {
+                cachedCompaniesMap[String(c.company_id)] = c;
+            });
+            renderCompanyQuickLinks();
+            renderCompanyRows(data);
+        }
 
-                tbody.innerHTML += `
+        function renderCompanyRows(rows) {
+            const tbody = document.getElementById('companyTableBody');
+            tbody.innerHTML = rows.map((c) => {
+                const safeId = sanitizeSafeId(String(c.company_id ?? ''));
+                const settingSnippet = escapeHtml(JSON.stringify(c.layout_settings || {}).substring(0, 24) + '...');
+                const htmlSnippet = escapeHtml((c.layout_html || '').substring(0, 20) + '...');
+                const cssSnippet = escapeHtml((c.style_css || '').substring(0, 20) + '...');
+                const uiSnippet = escapeHtml((c.interfacebuttonlogic_js || '').substring(0, 20) + '...');
+                const safePass = escapeHtml(c.secret_pass || '');
+
+                return `
                     <tr class="hover:bg-gray-50">
-                        <td class="p-2.5 font-mono font-bold text-sigmaNavy">${c.company_id}</td>
-                        <td class="p-2.5 font-mono text-sigmaGreen">${c.secret_pass}</td>
+                        <td class="p-2.5 font-mono font-bold">
+                            <a href="#company-${escapeHtml(safeId)}" onclick="navigateToCompanyWorkspace('${escapeHtml(safeId)}', event)" class="text-sigmaBlue hover:text-sigmaGreen underline font-extrabold">
+                                ${escapeHtml(safeId)} কোম্পানি
+                            </a>
+                        </td>
+                        <td class="p-2.5 font-mono text-sigmaGreen">${safePass}</td>
                         <td class="p-2.5 font-mono text-gray-600 text-[10px]">${settingSnippet}</td>
                         <td class="p-2.5 font-mono text-gray-600 text-[10px]">${htmlSnippet}</td>
                         <td class="p-2.5 font-mono text-gray-600 text-[10px]">${cssSnippet}</td>
                         <td class="p-2.5 font-mono text-gray-600 text-[10px]">${uiSnippet}</td>
                     </tr>
                 `;
-            });
+            }).join('');
         }
 
         async function runCustomSqlConsoleQuery() {
@@ -933,11 +1351,11 @@
             outputBox.innerText = "Processing...";
 
             try {
-                let lowerQuery = sqlQuery.toLowerCase();
+                const lowerQuery = sqlQuery.toLowerCase();
                 if (lowerQuery.startsWith('select')) {
-                    let parts = sqlQuery.split(/from\s+/i);
+                    const parts = sqlQuery.split(/from\s+/i);
                     if (parts.length > 1) {
-                        let tableName = parts[1].trim().split(/\s+/)[0].replace(/;/g, '').replace(/"/g, '');
+                        const tableName = parts[1].trim().split(/\s+/)[0].replace(/;/g, '').replace(/"/g, '');
                         const { data, error } = await supabaseClient.from(tableName).select('*').limit(20);
                         if (error) throw error;
                         outputBox.innerText = JSON.stringify(data, null, 2);
@@ -955,6 +1373,11 @@
                 statusBox.innerText = "Execution failed.";
             }
         }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            renderCompanyQuickLinks();
+            prefillCompany101Form();
+        });
     </script>
 </body>
 </html>
