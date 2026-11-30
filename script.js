@@ -975,26 +975,49 @@ async function handleCashPayLot() {
     else showToast(res?.message || 'লট ক্রয় ব্যর্থ হয়েছে।', 'error');
 }
 
+function setLotPasswordDisplay(passwordValue = '') {
+    const pwEl = document.getElementById('lotPassword');
+    if (!pwEl) return;
+    const cleanPw = String(passwordValue ?? '');
+    if ('value' in pwEl) {
+        if (pwEl.type === 'password') pwEl.type = 'text';
+        pwEl.value = cleanPw;
+    } else {
+        pwEl.textContent = cleanPw || 'Password will show here';
+    }
+}
+
 function renderLotInventory() {
     const compId = resolveCompositeUserId();
-    const inStock = accountsMasterRecords.filter((a) => a.owner_id === compId && a.status === 'In_Stock');
+    const inStock = accountsMasterRecords.filter((a) =>
+        (compId ? a.owner_id === compId : true) &&
+        String(a.status || '').toLowerCase() === 'in_stock'
+    );
     if (document.getElementById('availableLotIdsCount')) document.getElementById('availableLotIdsCount').textContent = String(inStock.length);
     const listEl = document.getElementById('lotInventorySummaryList');
     const selectEl = document.getElementById('sellLotIdSelect');
     if (!inStock.length) {
         if (listEl) listEl.innerHTML = '<p class="text-slate-500">No In_Stock IDs available.</p>';
         if (selectEl) selectEl.innerHTML = '<option value="">No Stock Available</option>';
+        setLotPasswordDisplay('');
         return;
     }
     if (listEl) listEl.innerHTML = inStock.map((i) => `<div class="flex justify-between items-center bg-[#131822] px-2 py-1 rounded border border-slate-800"><span class="text-amber-400 font-mono">${escapeHtml(i.lot_id)} • ${escapeHtml(i.user_name || i.user_id)}</span><span class="text-emerald-400 font-bold">In_Stock</span></div>`).join('');
     if (selectEl) {
-        selectEl.innerHTML = '<option value="">-- Select Lot ID --</option>' + inStock.map((i) => `<option value="${escapeHtml(sanitizeSafeId(i.id))}" data-password="${escapeHtml(i.password || '')}">${escapeHtml(i.lot_id)} - ${escapeHtml(i.user_name || i.user_id)}</option>`).join('');
-        selectEl.onchange = () => {
+        const applySelectedLotPassword = () => {
+            const selectedId = sanitizeSafeId(selectEl.value || '');
             const opt = selectEl.options[selectEl.selectedIndex];
-            if (document.getElementById('lotPassword')) {
-                document.getElementById('lotPassword').value = opt?.dataset?.password || '';
-            }
+            const matchedRecord = inStock.find((rec) => String(rec.id) === selectedId);
+            const pw = matchedRecord?.password ?? opt?.dataset?.password ?? '';
+            setLotPasswordDisplay(pw);
         };
+
+        selectEl.innerHTML = inStock.map((i) => `<option value="${escapeHtml(sanitizeSafeId(i.id))}" data-password="${escapeHtml(i.password || '')}">${escapeHtml(i.lot_id)} - ${escapeHtml(i.user_name || i.user_id)}</option>`).join('');
+        if (!selectEl.value && inStock[0]) {
+            selectEl.value = sanitizeSafeId(inStock[0].id);
+        }
+        selectEl.onchange = applySelectedLotPassword;
+        applySelectedLotPassword();
     }
 }
 
