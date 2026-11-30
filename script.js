@@ -10,7 +10,9 @@ const TRUSTED_ORIGIN = window.location.origin;
 
 let GLOBAL_COMPANY_ID = "101";
 let currentUserName = "";
+let currentUserId = "";
 let currentCompositeUserId = "";
+let currentFixedCouponCode = "";
 let validityExpiryTime = 0;
 let validityCountdownTimer = null;
 let isValidityExpiredSession = false;
@@ -72,6 +74,56 @@ function isValidEmail(email) {
 
 function isValidPhone(phone) {
     return /^[0-9+\-\s]{7,20}$/.test(String(phone ?? '').trim());
+}
+
+/* =========================================================================
+ * FIXED COUPON CODE CALCULATOR (Derived from user_id)
+ * ========================================================================= */
+function computeFixedCouponCode(userId, fallbackMobile = '') {
+    const cleanUid = String(userId ?? '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '')
+        .slice(0, 24);
+
+    if (cleanUid) {
+        return cleanUid.startsWith('SIGMA_') || cleanUid.startsWith('SIGMA-')
+            ? cleanUid
+            : `SIGMA_${cleanUid}`;
+    }
+
+    const digits = String(fallbackMobile ?? '').replace(/\D/g, '').slice(-4);
+    return `SIGMA_${digits || '0000'}`;
+}
+
+function syncFixedCouponUI(couponCode) {
+    const cleanCode = sanitizeTextInput(couponCode || '', 32);
+    if (!cleanCode) return;
+    currentFixedCouponCode = cleanCode;
+    try {
+        sessionStorage.setItem('sigma_fixed_coupon_code', cleanCode);
+    } catch (_) {}
+
+    const badge = document.getElementById('userCouponCode');
+    if (badge) badge.textContent = cleanCode;
+
+    const sellInput = document.getElementById('sellCouponCodeInput');
+    if (sellInput) sellInput.value = cleanCode;
+}
+
+function getCurrentFixedCouponCode() {
+    if (currentFixedCouponCode) return currentFixedCouponCode;
+    try {
+        const stored = sanitizeTextInput(sessionStorage.getItem('sigma_fixed_coupon_code') || '', 32);
+        if (stored) {
+            currentFixedCouponCode = stored;
+            return stored;
+        }
+    } catch (_) {}
+
+    const computed = computeFixedCouponCode(currentUserId);
+    currentFixedCouponCode = computed;
+    return computed;
 }
 
 function getSessionToken() {
@@ -349,19 +401,21 @@ async function handleMainSignIn(e) {
         if (res.session_token) setSessionToken(res.session_token);
 
         currentUserName = sanitizeTextInput(user.user_name || uname, 64);
+        currentUserId = sanitizeTextInput(user.user_id || '', 64);
         currentCompositeUserId = sanitizeSafeId(user.composite_user_id || '');
         const mobile = sanitizeTextInput(user.buyer_mobile || '', 20);
-        const last4 = mobile.replace(/\D/g, '').slice(-4) || '0000';
+        const fixedCoupon = computeFixedCouponCode(currentUserId, mobile);
 
         try {
             if (currentCompositeUserId) sessionStorage.setItem('composite_user_id', currentCompositeUserId);
+            if (currentUserId) sessionStorage.setItem('user_id', currentUserId);
             sessionStorage.setItem('user_name', currentUserName);
             sessionStorage.setItem('buyer_email', sanitizeTextInput(user.buyer_email || '', 120));
         } catch (_) {}
 
         if (document.getElementById('currentLoggedInUser')) document.getElementById('currentLoggedInUser').textContent = currentUserName;
         if (currentCompositeUserId) syncCompositeIdToIframe(currentCompositeUserId);
-        if (document.getElementById('userCouponCode')) document.getElementById('userCouponCode').textContent = 'SIGMA_' + last4;
+        syncFixedCouponUI(fixedCoupon);
         if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(user.wallet_balance || 0);
         if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(user.wallet_balance || 0);
 
@@ -385,7 +439,9 @@ function handleLogOut() {
     isValidityExpiredSession = false;
     validityExpiryTime = 0;
     currentUserName = '';
+    currentUserId = '';
     currentCompositeUserId = '';
+    currentFixedCouponCode = '';
     window.ACTIVE_COMPOSITE_USER_ID = '';
     setSessionToken('');
     try {
@@ -512,11 +568,21 @@ async function loadAllDatabaseRecords() {
         accountsMasterRecords = res.accounts || [];
         universalMessages = res.public_chats || [];
 
-        const me = accountsMasterRecords.find((a) => a.composite_user_id === activeCompId);
+        const me = accountsMasterRecords.find((a) =>
+            (activeCompId && a.composite_user_id === activeCompId) ||
+            (currentUserName && a.user_name === currentUserName)
+        );
         if (me) {
+            if (me.user_id) {
+                currentUserId = sanitizeTextInput(me.user_id, 64);
+                try { sessionStorage.setItem('user_id', currentUserId); } catch (_) {}
+            }
+            syncFixedCouponUI(computeFixedCouponCode(me.user_id || currentUserId, me.buyer_mobile || ''));
             if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(me.wallet_balance || 0);
             if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(me.wallet_balance || 0);
             if ((me.validity_expires_at || me.activated_at) && !applyValidityStateFromUser(me)) return;
+        } else if (currentUserId || currentFixedCouponCode) {
+            syncFixedCouponUI(getCurrentFixedCouponCode());
         }
     }
     renderMonthlySummaryTable();
@@ -934,7 +1000,7 @@ function renderLotInventory() {
 
 function openSellLicenseModal() {
     renderLotInventory();
-    if (document.getElementById('sellCouponCodeInput')) document.getElementById('sellCouponCodeInput').value = document.getElementById('userCouponCode')?.textContent || '';
+    syncFixedCouponUI(getCurrentFixedCouponCode());
     openModal('sellLicenseModal');
 }
 function closeSellLicenseModal() { closeModal('sellLicenseModal'); }
@@ -945,7 +1011,7 @@ async function handleSellNewIdSubmit(e) {
     const buyerName = sanitizeTextInput(document.getElementById('sellBuyerName')?.value || '', 100);
     const buyerMobile = sanitizeTextInput(document.getElementById('sellBuyerMobile')?.value || '', 20);
     const buyerEmail = sanitizeTextInput(document.getElementById('sellBuyerEmail')?.value || '', 120);
-    const couponCode = sanitizeTextInput(document.getElementById('sellCouponCodeInput')?.value || '', 32);
+    const couponCode = sanitizeTextInput(getCurrentFixedCouponCode() || document.getElementById('sellCouponCodeInput')?.value || '', 32);
 
     if (!soldId || !buyerName || !isValidPhone(buyerMobile) || !isValidEmail(buyerEmail)) {
         showToast('সব তথ্য সঠিকভাবে দিন (সঠিক মোবাইল ও ইমেইল আবশ্যক)।', 'warn');
@@ -1238,7 +1304,7 @@ function toggleAccountsSection() {
     notifyParentFrameHeight();
 }
 function copyCouponCode() {
-    const code = document.getElementById('userCouponCode')?.textContent || '';
+    const code = getCurrentFixedCouponCode() || document.getElementById('userCouponCode')?.textContent || '';
     if (code && navigator.clipboard) navigator.clipboard.writeText(code);
     showToast('Coupon Copied!');
 }
@@ -1360,6 +1426,14 @@ window.addEventListener('DOMContentLoaded', () => {
         const el = document.getElementById(id);
         if (el && !el.value) el.value = today;
     });
+
+    try {
+        currentUserId = sanitizeTextInput(sessionStorage.getItem('user_id') || '', 64);
+        const cachedCoupon = sanitizeTextInput(sessionStorage.getItem('sigma_fixed_coupon_code') || '', 32);
+        if (cachedCoupon || currentUserId) {
+            syncFixedCouponUI(cachedCoupon || computeFixedCouponCode(currentUserId));
+        }
+    } catch (_) {}
 
     const initialCompId = resolveCompositeUserId();
     if (initialCompId) {
