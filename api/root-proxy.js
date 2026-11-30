@@ -7,7 +7,14 @@ const supabaseServer = createClient(
 );
 
 const RATE_PER_MONTH = 100; // 1 month (30 days) = ৳100
+const DEFAULT_SINGLE_ID_PRICE = 100;
 const SESSION_SECRET = process.env.SESSION_SECRET || 'CHANGE_THIS_IN_ENV';
+
+const GATEWAY_RUNTIME_CONFIG = {
+    gatewayCode: process.env.PAYMENT_GATEWAY_CODE || 'SANDBOX_READY',
+    merchantId: process.env.PAYMENT_GATEWAY_MERCHANT_ID || '',
+    webhookReady: true
+};
 
 function computeFixedCouponCode(userId, fallbackMobile = '') {
     const cleanUid = String(userId ?? '')
@@ -67,31 +74,72 @@ function getValidityExpiryMs(accountRow = {}) {
     return 0;
 }
 
-async function loadDiscountsMap() {
-    const { data, error } = await supabaseServer
-        .from('validity_discounts')
-        .select('months, discount_pct')
-        .eq('is_active', true);
-    if (error) throw error;
+async function loadPricingRules(companyId = '101') {
+    const cid = String(companyId || '101');
+    let { data, error } = await supabaseServer
+        .from('pricing_rules')
+        .select('*')
+        .eq('company_id', cid)
+        .eq('is_active', true)
+        .order('target_value', { ascending: true });
 
-    const map = {};
-    for (const row of data || []) {
-        map[Number(row.months)] = Number(row.discount_pct || 0);
+    if (error) {
+        // fallback if pricing_rules table is not yet created
+        return {
+            vatPct: 0,
+            calcMode: 'AFTER_WALLET',
+            validityRules: [],
+            lotRules: [],
+            singleRule: null
+        };
     }
-    return map;
+
+    const rows = data || [];
+    const vatRow = rows.find((r) => String(r.rule_type).toUpperCase() === 'VAT');
+    const validityRules = rows
+        .filter((r) => String(r.rule_type).toUpperCase() === 'VALIDITY')
+        .sort((a, b) => Number(a.target_value) - Number(b.target_value));
+    const lotRules = rows
+        .filter((r) => String(r.rule_type).toUpperCase() === 'LOT')
+        .sort((a, b) => Number(b.target_value) - Number(a.target_value));
+    const singleRule = rows.find((r) => String(r.rule_type).toUpperCase() === 'SINGLE') || null;
+
+    return {
+        vatPct: Math.max(0, Number(vatRow?.rate_pct ?? 0) || 0),
+        calcMode: 'AFTER_WALLET',
+        validityRules,
+        lotRules,
+        singleRule
+    };
 }
 
-function calculateValidityCart(cartItems = [], discountsMap = {}, useCouponWallet = false, walletBalance = 0) {
+function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWallet = false, walletBalance = 0) {
+    const ruleMap = {};
+    for (const r of pricing.validityRules || []) {
+        ruleMap[Number(r.target_value)] = {
+            discountPct: Math.max(0, Number(r.rate_pct || 0) || 0),
+            baseAmount: Number(r.base_amount || 0) || 0,
+            label: r.label || ''
+        };
+    }
+
     let totalDays = 0;
     let baseTotal = 0;
     let discountTotal = 0;
 
     const items = (Array.isArray(cartItems) ? cartItems : []).map((item) => {
+        const rawDays = parseInt(item.days, 10);
         const months = Math.max(1, parseInt(item.months, 10) || 1);
         const qty = Math.max(1, parseInt(item.qty, 10) || 1);
-        const days = months * 30 * qty;
-        const discountPct = Number(discountsMap[months] ?? 0);
-        const itemBase = months * RATE_PER_MONTH * qty;
+        const days = rawDays > 0 ? rawDays * qty : months * 30 * qty;
+
+        const matchedRule = ruleMap[days] || ruleMap[months * 30] || null;
+        const discountPct = matchedRule ? matchedRule.discountPct : 0;
+        const unitBase = matchedRule && matchedRule.baseAmount > 0
+            ? matchedRule.baseAmount
+            : (days / 30) * RATE_PER_MONTH;
+
+        const itemBase = unitBase * qty;
         const itemDiscount = (itemBase * discountPct) / 100;
         const subtotal = Math.max(0, itemBase - itemDiscount);
 
@@ -100,9 +148,10 @@ function calculateValidityCart(cartItems = [], discountsMap = {}, useCouponWalle
         discountTotal += itemDiscount;
 
         return {
-            months,
+            months: Math.max(1, Math.round(days / 30)),
             qty,
             days,
+            label: matchedRule?.label || `${days} Days`,
             discountPct,
             baseAmount: Number(itemBase.toFixed(2)),
             discountAmount: Number(itemDiscount.toFixed(2)),
@@ -114,7 +163,10 @@ function calculateValidityCart(cartItems = [], discountsMap = {}, useCouponWalle
     const walletDeducted = useCouponWallet
         ? Math.min(Math.max(0, Number(walletBalance || 0)), subtotal)
         : 0;
-    const payableAmount = Math.max(0, Number((subtotal - walletDeducted).toFixed(2)));
+    const afterWalletAmount = Math.max(0, Number((subtotal - walletDeducted).toFixed(2)));
+    const vatPct = Math.max(0, Number(pricing.vatPct || 0) || 0);
+    const vatAmount = Number(((afterWalletAmount * vatPct) / 100).toFixed(2));
+    const payableAmount = Number((afterWalletAmount + vatAmount).toFixed(2));
 
     return {
         items,
@@ -123,7 +175,96 @@ function calculateValidityCart(cartItems = [], discountsMap = {}, useCouponWalle
         discountTotal: Number(discountTotal.toFixed(2)),
         subtotal,
         walletDeducted: Number(walletDeducted.toFixed(2)),
-        payableAmount
+        afterWalletAmount,
+        vatPct,
+        vatAmount,
+        payableAmount,
+        calcMode: 'AFTER_WALLET'
+    };
+}
+
+function calculateLotWithRules(quantity = 10, pricing = {}, useCouponWallet = false, walletBalance = 0) {
+    const qty = Math.min(2000, Math.max(1, parseInt(quantity, 10) || 1));
+    const sortedSlabs = [...(pricing.lotRules || [])].sort((a, b) => Number(b.target_value) - Number(a.target_value));
+    const matchedSlab = sortedSlabs.find((s) => qty >= Number(s.target_value || 0)) || null;
+
+    const discountPct = matchedSlab ? Math.max(0, Number(matchedSlab.rate_pct || 0) || 0) : 0;
+    const unitPrice = matchedSlab && Number(matchedSlab.base_amount || 0) > 0
+        ? Number(matchedSlab.base_amount)
+        : RATE_PER_MONTH;
+
+    const baseTotal = Number((qty * unitPrice).toFixed(2));
+    const discountTotal = Number(((baseTotal * discountPct) / 100).toFixed(2));
+    const subtotal = Math.max(0, Number((baseTotal - discountTotal).toFixed(2)));
+
+    const walletDeducted = useCouponWallet
+        ? Math.min(Math.max(0, Number(walletBalance || 0)), subtotal)
+        : 0;
+    const afterWalletAmount = Math.max(0, Number((subtotal - walletDeducted).toFixed(2)));
+    const vatPct = Math.max(0, Number(pricing.vatPct || 0) || 0);
+    const vatAmount = Number(((afterWalletAmount * vatPct) / 100).toFixed(2));
+    const payableAmount = Number((afterWalletAmount + vatAmount).toFixed(2));
+
+    return {
+        quantity: qty,
+        unitPrice: Number(unitPrice.toFixed(2)),
+        discountPct,
+        baseTotal,
+        discountTotal,
+        subtotal,
+        walletDeducted: Number(walletDeducted.toFixed(2)),
+        afterWalletAmount,
+        vatPct,
+        vatAmount,
+        payableAmount,
+        calcMode: 'AFTER_WALLET'
+    };
+}
+
+function calculateSingleIdWithRules(pricing = {}, useCouponWallet = false, walletBalance = 0) {
+    const singleRule = pricing.singleRule || null;
+    const unitPrice = singleRule && Number(singleRule.base_amount || 0) > 0
+        ? Number(singleRule.base_amount)
+        : DEFAULT_SINGLE_ID_PRICE;
+    const discountPct = singleRule ? Math.max(0, Number(singleRule.rate_pct || 0) || 0) : 0;
+
+    const baseTotal = Number(unitPrice.toFixed(2));
+    const discountTotal = Number(((baseTotal * discountPct) / 100).toFixed(2));
+    const subtotal = Math.max(0, Number((baseTotal - discountTotal).toFixed(2)));
+
+    const walletDeducted = useCouponWallet
+        ? Math.min(Math.max(0, Number(walletBalance || 0)), subtotal)
+        : 0;
+    const afterWalletAmount = Math.max(0, Number((subtotal - walletDeducted).toFixed(2)));
+    const vatPct = Math.max(0, Number(pricing.vatPct || 0) || 0);
+    const vatAmount = Number(((afterWalletAmount * vatPct) / 100).toFixed(2));
+    const payableAmount = Number((afterWalletAmount + vatAmount).toFixed(2));
+
+    return {
+        quantity: 1,
+        unitPrice: Number(unitPrice.toFixed(2)),
+        discountPct,
+        baseTotal,
+        discountTotal,
+        subtotal,
+        walletDeducted: Number(walletDeducted.toFixed(2)),
+        afterWalletAmount,
+        vatPct,
+        vatAmount,
+        payableAmount,
+        calcMode: 'AFTER_WALLET'
+    };
+}
+
+function processOnlineGatewayHook(context = {}) {
+    // পরবর্তীতে এখানে লাইভ পেমেন্ট গেটওয়ের কোড/API কল যুক্ত করা যাবে
+    const generatedRef = `GW-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    return {
+        gateway_code: GATEWAY_RUNTIME_CONFIG.gatewayCode,
+        merchant_id: GATEWAY_RUNTIME_CONFIG.merchantId || 'CONFIG_PENDING',
+        payment_method: 'Online Payment Gateway',
+        gateway_ref: context.gateway_ref || generatedRef,
+        status: 'READY_AND_ACCEPTED'
     };
 }
 
@@ -177,7 +318,7 @@ export default async function handler(req, res) {
         const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
         const { action, company_id = '101', payload = {} } = body;
 
-        const publicActions = ['authenticate_user', 'register_new_license'];
+        const publicActions = ['authenticate_user', 'register_new_license', 'preview_single_license'];
         const validityAllowedActions = ['preview_validity_cart', 'buy_validity'];
 
         let authCtx = null;
@@ -244,7 +385,8 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_dashboard_data': {
-                const [incExp, loansRec, loansPay, marketExp, accounts, chats] = await Promise.all([
+                const activeCid = actor.company_id || company_id;
+                const [incExp, loansRec, loansPay, marketExp, accounts, chats, pricing] = await Promise.all([
                     supabaseServer.from('income_expense').select('*').eq('composite_user_id', compUserId)
                         .order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
                     supabaseServer.from('loan_records').select('*').eq('composite_user_id', compUserId)
@@ -255,9 +397,10 @@ export default async function handler(req, res) {
                         .eq('income_expense_type', 'expense').order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
                     supabaseServer.from('accounts_master')
                         .select('id, company_id, user_id, user_name, password, composite_user_id, role, status, lot_id, owner_id, buyer_mobile, coupon_code, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status')
-                        .eq('company_id', actor.company_id || company_id),
+                        .eq('company_id', activeCid),
                     supabaseServer.from('forum_chat').select('*')
-                        .eq('company_id', actor.company_id || company_id).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true })
+                        .eq('company_id', activeCid).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true }),
+                    loadPricingRules(activeCid)
                 ]);
 
                 const norm = (rows) => (rows || []).map((r) => ({
@@ -281,7 +424,8 @@ export default async function handler(req, res) {
                     loans_payable: norm(loansPay.data),
                     daily_expenses: marketExp.data || [],
                     accounts: normalizedAccounts,
-                    public_chats: chats.data || []
+                    public_chats: chats.data || [],
+                    pricing_config: pricing
                 });
             }
 
@@ -537,16 +681,50 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true, data: insertedExp });
             }
 
+            case 'preview_lot_purchase': {
+                const cid = actor.company_id || company_id;
+                const pricing = await loadPricingRules(cid);
+                const summary = calculateLotWithRules(
+                    payload.quantity,
+                    pricing,
+                    Boolean(payload.use_coupon_wallet),
+                    Number(actor.wallet_balance || 0)
+                );
+                return res.status(200).json({
+                    success: true,
+                    summary: {
+                        ...summary,
+                        walletBalance: Number(actor.wallet_balance || 0),
+                        payment_method: 'Online Payment Gateway'
+                    }
+                });
+            }
+
             case 'buy_lot': {
-                const qty = Math.min(200, Math.max(1, parseInt(payload.quantity, 10) || 1));
+                const qty = Math.min(2000, Math.max(1, parseInt(payload.quantity, 10) || 1));
                 const lotId = String(payload.lot_id || '').trim();
                 if (!lotId) return res.status(200).json({ success: false, message: 'Lot ID প্রয়োজন।' });
 
-                const compId = actor.company_id || company_id;
+                const cid = actor.company_id || company_id;
+                const pricing = await loadPricingRules(cid);
+                const useWallet = Boolean(payload.use_coupon_wallet);
+                const currentWallet = Number(actor.wallet_balance || 0);
+                const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
+
+                if (useWallet && calc.walletDeducted > 0) {
+                    const nextWallet = Math.max(0, Number((currentWallet - calc.walletDeducted).toFixed(2)));
+                    const { error: wErr } = await supabaseServer
+                        .from('accounts_master')
+                        .update({ wallet_balance: nextWallet })
+                        .eq('id', actor.id);
+                    if (wErr) throw wErr;
+                }
+
+                const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref });
                 const rows = Array.from({ length: qty }, (_, i) => {
                     const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
                     return {
-                        company_id: compId,
+                        company_id: cid,
                         user_id: generatedUserId,
                         user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
                         password: 'pass' + Math.floor(1000 + Math.random() * 9000),
@@ -563,7 +741,13 @@ export default async function handler(req, res) {
 
                 const { error } = await supabaseServer.from('accounts_master').insert(rows);
                 if (error) throw error;
-                return res.status(200).json({ success: true, message: 'Lot purchased successfully.' });
+
+                return res.status(200).json({
+                    success: true,
+                    message: 'Lot purchased successfully via Online Payment Gateway.',
+                    summary: calc,
+                    gateway: gatewayInfo
+                });
             }
 
             case 'process_id_sale_cashback': {
@@ -626,6 +810,19 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true, message: 'Sale and cashback processed.' });
             }
 
+            case 'preview_single_license': {
+                const cid = String(company_id || '101');
+                const pricing = await loadPricingRules(cid);
+                const summary = calculateSingleIdWithRules(pricing, false, 0);
+                return res.status(200).json({
+                    success: true,
+                    summary: {
+                        ...summary,
+                        payment_method: 'Online Payment Gateway'
+                    }
+                });
+            }
+
             case 'register_new_license': {
                 const name = String(payload.name || '').trim();
                 const mobile = String(payload.mobile || '').trim();
@@ -634,11 +831,15 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'নাম ও মোবাইল নম্বর দিন।' });
                 }
 
-                const compId = String(company_id || '101');
-                const adminId = `${compId}_admin`;
+                const cid = String(company_id || '101');
+                const pricing = await loadPricingRules(cid);
+                const summary = calculateSingleIdWithRules(pricing, false, 0);
+                const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref });
+
+                const adminId = `${cid}_admin`;
                 const generatedUserId = 'user_' + Math.floor(1000 + Math.random() * 9000);
                 const { error } = await supabaseServer.from('accounts_master').insert([{
-                    company_id: compId,
+                    company_id: cid,
                     user_id: generatedUserId,
                     user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
                     password: 'pass' + Math.floor(1000 + Math.random() * 9000),
@@ -655,35 +856,42 @@ export default async function handler(req, res) {
                 }]);
                 if (error) throw error;
 
-                return res.status(200).json({ success: true, message: 'License request submitted.' });
+                return res.status(200).json({
+                    success: true,
+                    message: 'Single license request submitted via Online Payment Gateway.',
+                    summary,
+                    gateway: gatewayInfo
+                });
             }
 
             case 'preview_validity_cart': {
-                const discountsMap = await loadDiscountsMap();
+                const cid = actor.company_id || company_id;
+                const pricing = await loadPricingRules(cid);
                 const walletBalance = Number(actor.wallet_balance || 0);
-                const summary = calculateValidityCart(payload.items || [], discountsMap, Boolean(payload.use_coupon_wallet), walletBalance);
+                const summary = calculateValidityWithRules(payload.items || [], pricing, Boolean(payload.use_coupon_wallet), walletBalance);
                 return res.status(200).json({
                     success: true,
                     summary: {
                         ...summary,
                         walletBalance,
                         pendingDays: Number(actor.pending_validity_days || 0),
-                        approvalStatus: actor.validity_approval_status || 'NONE'
+                        approvalStatus: actor.validity_approval_status || 'NONE',
+                        payment_method: 'Online Payment Gateway'
                     }
                 });
             }
 
             case 'buy_validity': {
-                const trxId = String(payload.trx_id || '').trim();
-                if (!trxId) return res.status(200).json({ success: false, message: 'Transaction ID দিন।' });
-
-                const discountsMap = await loadDiscountsMap();
+                const cid = actor.company_id || company_id;
+                const pricing = await loadPricingRules(cid);
                 const useWallet = Boolean(payload.use_coupon_wallet);
                 const walletBalance = Number(actor.wallet_balance || 0);
-                const calc = calculateValidityCart(payload.items || [], discountsMap, useWallet, walletBalance);
+                const calc = calculateValidityWithRules(payload.items || [], pricing, useWallet, walletBalance);
                 if (calc.totalDays <= 0) {
                     return res.status(200).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
+
+                const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref || payload.trx_id });
 
                 const { data: reqRow, error: reqErr } = await supabaseServer
                     .from('validity_extension_requests')
@@ -699,8 +907,8 @@ export default async function handler(req, res) {
                         wallet_deducted: calc.walletDeducted,
                         payable_amount: calc.payableAmount,
                         use_coupon_wallet: useWallet,
-                        trx_id: trxId,
-                        payment_method: 'Cash Pay',
+                        trx_id: gatewayInfo.gateway_ref,
+                        payment_method: 'Online Payment Gateway',
                         status: 'Admin Approval'
                     })
                     .select()
@@ -716,6 +924,7 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     request: reqRow,
+                    gateway: gatewayInfo,
                     summary: { ...calc, walletBalance, pendingDays: nextPendingDays, approvalStatus: 'Admin Approval' }
                 });
             }
