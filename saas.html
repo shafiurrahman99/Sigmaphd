@@ -638,7 +638,7 @@
                         </div>
                         <div>
                             <h4 id="blockCard3Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">fetch_dashboard_data → accounts_master</p>
+                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">fetch_supervisors_and_accounts → accounts_master</p>
                         </div>
                         <div class="text-xs font-extrabold text-sigmaBlue flex items-center justify-between pt-2 border-t border-blue-100">
                             <span>মডিউলে যান</span>
@@ -735,7 +735,7 @@
                     </div>
                 </section>
 
-                <!-- MODULE VIEW 3: COMPANY ACCOUNTS & NETWORK VISIBILITY (fetch_dashboard_data -> accounts_master) -->
+                <!-- MODULE VIEW 3: COMPANY ACCOUNTS & NETWORK VISIBILITY (Proxy -> accounts_master) -->
                 <section id="modulePanelAccounts" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-blue-300 space-y-3 text-xs fade-in">
                     <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                         <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
@@ -894,7 +894,6 @@
             return String(val ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
         }
 
-        // script.js ও saas.html উভয়ের সেশন টোকেন একসাথে ব্যবহারের সমন্বয়
         function getSessionToken() {
             return (
                 window.__SIGMA_SESSION_TOKEN ||
@@ -903,6 +902,17 @@
                 sessionStorage.getItem('sigma_admin_session_token') ||
                 ''
             );
+        }
+
+        function setSessionToken(token) {
+            const clean = String(token || '').trim();
+            if (!clean) return;
+            window.__SIGMA_SESSION_TOKEN = clean;
+            window.__SIGMA_ADMIN_TOKEN = clean;
+            try {
+                sessionStorage.setItem('sigma_session_token', clean);
+                sessionStorage.setItem('sigma_admin_session_token', clean);
+            } catch (_) {}
         }
 
         async function callRootProxy(action, payload = {}, companyId = activeApprovalCompanyId) {
@@ -921,6 +931,9 @@
                 })
             });
             const json = await resp.json().catch(() => ({}));
+            if (json?.session_token) {
+                setSessionToken(json.session_token);
+            }
             if (!resp.ok || json?.success === false) {
                 throw new Error(json?.message || `Proxy action failed: ${action}`);
             }
@@ -1069,114 +1082,46 @@
             }
         }
 
-        // ১০১ কোম্পানির পেন্ডিং লাইসেন্স ও ভ্যালিডিটি রিকোয়েস্ট প্রক্সি/ডাটাবেজ থেকে সমন্বিত লোড
+        // ১০১ কোম্পানির পেন্ডিং লাইসেন্স ও ভ্যালিডিটি রিকোয়েস্ট প্রক্সি (/api/root-proxy) থেকে লোড
         async function loadValidityAndLicenseApprovals() {
             const valBody = document.getElementById('validityApprovalsTableBody');
             const licBody = document.getElementById('licenseApprovalsTableBody');
             if (valBody) valBody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">ভ্যালিডিটি রিকোয়েস্ট লোড হচ্ছে...</td></tr>`;
             if (licBody) licBody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">লাইসেন্স রিকোয়েস্ট লোড হচ্ছে...</td></tr>`;
 
-            const compIdNum = Number(activeApprovalCompanyId) || activeApprovalCompanyId;
             let valRows = [];
             let licRows = [];
-            let loadedFromProxy = false;
 
-            if (getSessionToken()) {
-                try {
-                    const proxyRes = await callRootProxy('fetch_pending_approvals', { company_id: activeApprovalCompanyId }, activeApprovalCompanyId);
-                    if (proxyRes && (Array.isArray(proxyRes.pending_licenses) || Array.isArray(proxyRes.pending_validity))) {
-                        loadedFromProxy = true;
-                        licRows = (proxyRes.pending_licenses || []).map((acc, idx) => ({
-                            rowKey: `lic_${acc.id || idx}`,
-                            approvalKind: 'license_approval',
-                            requestId: acc.id,
-                            compositeUserId: acc.composite_user_id || `${activeApprovalCompanyId}_${acc.user_id || acc.user_name || 'user'}`,
-                            userName: acc.user_name || acc.user_id || acc.buyer_name || 'N/A',
-                            password: acc.password || acc.secret_pass || '••••',
-                            email: acc.email || acc.buyer_email || acc.user_email || 'N/A',
-                            mobile: acc.mobile || acc.buyer_mobile || acc.phone || acc.mobile_no || 'N/A',
-                            created_at: acc.created_at || acc.id || idx
-                        }));
-                        valRows = (proxyRes.pending_validity || []).map((reqItem, idx) => ({
-                            rowKey: `val_${reqItem.id || idx}`,
-                            approvalKind: 'validity_approval',
-                            requestId: reqItem.id,
-                            compositeUserId: reqItem.composite_user_id || `${activeApprovalCompanyId}_${reqItem.user_id || 'user'}`,
-                            userName: reqItem.user_name || reqItem.user_id || reqItem.buyer_name || 'N/A',
-                            password: reqItem.password || reqItem.secret_pass || '••••',
-                            email: reqItem.email || reqItem.buyer_email || reqItem.user_email || 'N/A',
-                            mobile: reqItem.mobile || reqItem.buyer_mobile || reqItem.phone || reqItem.mobile_no || 'N/A',
-                            created_at: reqItem.created_at || reqItem.id || idx
-                        }));
-                    }
-                } catch (_) {
-                    loadedFromProxy = false;
-                }
-            }
+            try {
+                const proxyRes = await callRootProxy('fetch_pending_approvals', {
+                    company_id: activeApprovalCompanyId
+                }, activeApprovalCompanyId);
 
-            if (!loadedFromProxy) {
-                try {
-                    const { data: pendingAccounts } = await supabaseClient
-                        .from('accounts_master')
-                        .select('*')
-                        .eq('company_id', compIdNum)
-                        .eq('status', 'Pending')
-                        .order('created_at', { ascending: true });
+                licRows = (proxyRes?.pending_licenses || []).map((acc, idx) => ({
+                    rowKey: `lic_${acc.id || idx}`,
+                    approvalKind: 'license_approval',
+                    requestId: acc.id,
+                    compositeUserId: acc.composite_user_id || `${activeApprovalCompanyId}_${acc.user_id || acc.user_name || 'user'}`,
+                    userName: acc.user_name || acc.user_id || acc.buyer_name || 'N/A',
+                    password: acc.password || '',
+                    email: acc.email || acc.buyer_email || acc.user_email || 'N/A',
+                    mobile: acc.mobile || acc.buyer_mobile || acc.phone || acc.mobile_no || 'N/A',
+                    created_at: acc.created_at || acc.id || idx
+                }));
 
-                    (pendingAccounts || []).forEach((acc, idx) => {
-                        licRows.push({
-                            rowKey: `lic_${acc.id || idx}`,
-                            approvalKind: 'license_approval',
-                            requestId: acc.id,
-                            compositeUserId: acc.composite_user_id || `${activeApprovalCompanyId}_${acc.user_id || acc.user_name || 'user'}`,
-                            userName: acc.user_name || acc.user_id || 'N/A',
-                            password: acc.password || acc.secret_pass || '••••',
-                            email: acc.email || acc.user_email || 'N/A',
-                            mobile: acc.mobile || acc.phone || acc.mobile_no || 'N/A',
-                            created_at: acc.created_at || acc.id || idx
-                        });
-                    });
-
-                    const { data: pendingValidity } = await supabaseClient
-                        .from('validity_extension_requests')
-                        .select('*')
-                        .eq('company_id', compIdNum)
-                        .eq('status', 'Admin Approval')
-                        .order('created_at', { ascending: true });
-
-                    for (let i = 0; i < (pendingValidity || []).length; i++) {
-                        const reqItem = pendingValidity[i];
-                        let matchedAcc = null;
-                        if (reqItem.composite_user_id) {
-                            const { data: accData } = await supabaseClient
-                                .from('accounts_master')
-                                .select('*')
-                                .eq('composite_user_id', reqItem.composite_user_id)
-                                .maybeSingle();
-                            matchedAcc = accData;
-                        } else if (reqItem.user_id) {
-                            const { data: accByUser } = await supabaseClient
-                                .from('accounts_master')
-                                .select('*')
-                                .eq('company_id', compIdNum)
-                                .eq('user_id', reqItem.user_id)
-                                .maybeSingle();
-                            matchedAcc = accByUser;
-                        }
-
-                        valRows.push({
-                            rowKey: `val_${reqItem.id || i}`,
-                            approvalKind: 'validity_approval',
-                            requestId: reqItem.id,
-                            compositeUserId: reqItem.composite_user_id || matchedAcc?.composite_user_id || `${activeApprovalCompanyId}_${reqItem.user_id || 'user'}`,
-                            userName: matchedAcc?.user_name || reqItem.user_name || reqItem.user_id || 'N/A',
-                            password: matchedAcc?.password || matchedAcc?.secret_pass || '••••',
-                            email: matchedAcc?.email || matchedAcc?.user_email || reqItem.email || 'N/A',
-                            mobile: matchedAcc?.mobile || matchedAcc?.phone || matchedAcc?.mobile_no || reqItem.mobile || 'N/A',
-                            created_at: reqItem.created_at || reqItem.id || i
-                        });
-                    }
-                } catch (_) {}
+                valRows = (proxyRes?.pending_validity || []).map((reqItem, idx) => ({
+                    rowKey: `val_${reqItem.id || idx}`,
+                    approvalKind: 'validity_approval',
+                    requestId: reqItem.id,
+                    compositeUserId: reqItem.composite_user_id || `${activeApprovalCompanyId}_${reqItem.user_id || 'user'}`,
+                    userName: reqItem.user_name || reqItem.user_id || reqItem.buyer_name || 'N/A',
+                    password: reqItem.password || '',
+                    email: reqItem.email || reqItem.buyer_email || reqItem.user_email || 'N/A',
+                    mobile: reqItem.mobile || reqItem.buyer_mobile || reqItem.phone || reqItem.mobile_no || 'N/A',
+                    created_at: reqItem.created_at || reqItem.id || idx
+                }));
+            } catch (err) {
+                setApprovalBanner(`পেন্ডিং রিকোয়েস্ট লোড হয়নি: ${err.message}`, 'error');
             }
 
             valRows.sort((a, b) => toDateSortValue(a) - toDateSortValue(b));
@@ -1190,48 +1135,44 @@
             renderApprovalRowsToBody('licenseApprovalsTableBody', licenseApprovalsList, 'lic', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো নতুন লাইসেন্স/ইউজার রিকোয়েস্ট পেন্ডিং নেই।`);
         }
 
+        // ১০১ কোম্পানির সুপারভাইজার ও অ্যাকাউন্ট ডাটা প্রক্সির মাধ্যমে লোড
         async function loadCompanyAccountsOverview() {
             const accBody = document.getElementById('companyAccountsTableBody');
             if (!accBody) return;
-            accBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোম্পানি অ্যাকাউন্ট লোড হচ্ছে...</td></tr>`;
+            accBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">প্রক্সির মাধ্যমে সুপারভাইজার ও অ্যাকাউন্ট ডাটা লোড হচ্ছে...</td></tr>`;
 
-            const compIdNum = Number(activeApprovalCompanyId) || activeApprovalCompanyId;
             try {
-                const { data, error } = await supabaseClient
-                    .from('accounts_master')
-                    .select('*')
-                    .eq('company_id', compIdNum)
-                    .order('created_at', { ascending: true });
+                const res = await callRootProxy('fetch_supervisors_and_accounts', {
+                    company_id: activeApprovalCompanyId
+                }, activeApprovalCompanyId);
 
-                if (error || !Array.isArray(data)) {
-                    companyAccountsList = [];
-                } else {
-                    companyAccountsList = [...data].sort((a, b) => toDateSortValue(a) - toDateSortValue(b));
-                }
-            } catch (_) {
+                const rows = Array.isArray(res?.accounts) ? res.accounts : [];
+                companyAccountsList = rows;
+            } catch (err) {
                 companyAccountsList = [];
+                setApprovalBanner(`অ্যাকাউন্ট ডাটা লোড হয়নি: ${err.message}`, 'error');
             }
 
             updateModuleCounts();
 
             if (!companyAccountsList.length) {
-                accBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোম্পানি ${escapeHtml(activeApprovalCompanyId)}-এর কোনো অ্যাকাউন্ট রেকর্ড পাওয়া যায়নি।</td></tr>`;
+                accBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোম্পানি ${escapeHtml(activeApprovalCompanyId)}-এর কোনো সুপারভাইজার বা অ্যাকাউন্ট ডাটা পাওয়া যায়নি।</td></tr>`;
                 return;
             }
 
             accBody.innerHTML = companyAccountsList.map((acc) => {
                 const compUid = escapeHtml(acc.composite_user_id || `${activeApprovalCompanyId}_${acc.user_id || acc.user_name || 'user'}`);
                 const uName = escapeHtml(acc.user_name || acc.user_id || 'N/A');
-                const roleName = escapeHtml(acc.role || 'User');
+                const roleName = escapeHtml(acc.role || 'Supervisor / User');
                 const emailVal = escapeHtml(acc.email || acc.user_email || 'N/A');
                 const mobileVal = escapeHtml(acc.mobile || acc.phone || acc.mobile_no || 'N/A');
-                const statusVal = escapeHtml(acc.status || 'Active');
+                const statusVal = escapeHtml(acc.status || acc.validity_approval_status || 'Active');
 
                 return `
                     <tr class="hover:bg-slate-50">
                         <td class="p-2.5 font-mono font-bold text-sigmaNavy">${compUid}</td>
                         <td class="p-2.5 font-semibold text-gray-800">${uName}</td>
-                        <td class="p-2.5 font-mono text-indigo-800">${roleName}</td>
+                        <td class="p-2.5 font-mono text-indigo-800 font-bold">${roleName}</td>
                         <td class="p-2.5 font-mono text-gray-700">${emailVal}</td>
                         <td class="p-2.5 font-mono text-gray-700">${mobileVal}</td>
                         <td class="p-2.5 font-bold text-emerald-700">${statusVal}</td>
@@ -1263,8 +1204,9 @@
                 const compIdText = escapeHtml(item.compositeUserId);
                 const userNameText = escapeHtml(item.userName);
                 const rawPass = String(item.password ?? '');
+                const hasPass = Boolean(rawPass);
                 const isRevealed = revealedPasswordRows.has(safeKey);
-                const passDisplay = isRevealed ? escapeHtml(rawPass) : '••••••••';
+                const passDisplay = !hasPass ? 'Protected' : (isRevealed ? escapeHtml(rawPass) : '••••••••');
                 const emailText = escapeHtml(item.email);
                 const mobileText = escapeHtml(item.mobile);
                 const selectId = `${prefix}_approval_select_${index}`;
@@ -1275,9 +1217,7 @@
                         <td class="p-2.5 font-semibold text-gray-800">${userNameText}</td>
                         <td class="p-2.5 font-mono text-gray-700">
                             <span class="mr-1.5">${passDisplay}</span>
-                            <button type="button" onclick="togglePasswordMask('${escapeHtml(safeKey)}')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold">
-                                ${isRevealed ? 'Hide' : 'Show'}
-                            </button>
+                            ${hasPass ? `<button type="button" onclick="togglePasswordMask('${escapeHtml(safeKey)}')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold">${isRevealed ? 'Hide' : 'Show'}</button>` : ''}
                         </td>
                         <td class="p-2.5 font-mono text-gray-700">${emailText}</td>
                         <td class="p-2.5 font-mono text-gray-700">${mobileText}</td>
@@ -1297,7 +1237,7 @@
             }).join('');
         }
 
-        // অ্যাপ্রুভাল সেভ করার সময় decide_pending_approval / approve_validity_request প্রক্সি অ্যাকশনের সাথে সমন্বয়
+        // অ্যাপ্রুভাল সেভ করার কাজ প্রক্সির (/api/root-proxy) মাধ্যমে সম্পাদন
         async function saveApprovalRow(prefix, index) {
             const sourceList = prefix === 'val' ? validityApprovalsList : licenseApprovalsList;
             const item = sourceList[index];
@@ -1305,68 +1245,15 @@
 
             const selectEl = document.getElementById(`${prefix}_approval_select_${index}`);
             const decision = selectEl?.value === 'Rejected' ? 'Rejected' : 'Approved';
-            const token = getSessionToken();
 
             try {
-                if (token) {
-                    try {
-                        await callRootProxy('decide_pending_approval', {
-                            approval_type: prefix === 'val' ? 'validity' : 'license',
-                            request_id: Number(item.requestId),
-                            decision,
-                            company_id: activeApprovalCompanyId
-                        }, activeApprovalCompanyId);
-                    } catch (_) {
-                        if (item.approvalKind === 'validity_approval' && decision === 'Approved') {
-                            await callRootProxy('approve_validity_request', {
-                                request_id: Number(item.requestId),
-                                company_id: activeApprovalCompanyId
-                            }, activeApprovalCompanyId);
-                        } else {
-                            throw new Error('Proxy approval update failed');
-                        }
-                    }
-                } else if (item.approvalKind === 'validity_approval') {
-                    if (decision === 'Approved') {
-                        const { error: rpcErr } = await supabaseClient.rpc('approve_validity_extension', {
-                            p_request_id: Number(item.requestId)
-                        });
-                        if (rpcErr) {
-                            const { error: updReqErr } = await supabaseClient
-                                .from('validity_extension_requests')
-                                .update({ status: 'Approved' })
-                                .eq('id', item.requestId);
-                            if (updReqErr) throw updReqErr;
-                        }
-                    } else {
-                        const { error: rejErr } = await supabaseClient
-                            .from('validity_extension_requests')
-                            .update({ status: 'Rejected' })
-                            .eq('id', item.requestId);
-                        if (rejErr) throw rejErr;
-                    }
-                } else if (item.approvalKind === 'license_approval') {
-                    if (decision === 'Approved') {
-                        const nowIso = new Date().toISOString();
-                        const expiryIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-                        const { error: accErr } = await supabaseClient
-                            .from('accounts_master')
-                            .update({
-                                status: 'Active',
-                                activated_at: nowIso,
-                                validity_days: 30,
-                                validity_expires_at: expiryIso
-                            })
-                            .eq('id', item.requestId);
-                        if (accErr) throw accErr;
-                    } else {
-                        const { error: rejAccErr } = await supabaseClient
-                            .from('accounts_master')
-                            .update({ status: 'Rejected' })
-                            .eq('id', item.requestId);
-                        if (rejAccErr) throw rejAccErr;
-                    }
-                }
+                await callRootProxy('decide_pending_approval', {
+                    approval_type: prefix === 'val' ? 'validity' : 'license',
+                    request_id: item.requestId,
+                    composite_user_id: item.compositeUserId,
+                    decision,
+                    company_id: activeApprovalCompanyId
+                }, activeApprovalCompanyId);
 
                 setApprovalBanner(`✓ ${item.compositeUserId} (${item.userName}) — ${decision} Saved!`, 'success');
                 await Promise.all([loadValidityAndLicenseApprovals(), loadCompanyAccountsOverview()]);
@@ -1399,19 +1286,13 @@
             const box = document.getElementById('workspaceChatMessagesBox');
             if (!box) return;
             const cleanChannel = sanitizeSafeId(channel || 'Public_Forum') || 'Public_Forum';
-            const token = getSessionToken();
-
-            if (!token) {
-                box.innerHTML = `<div class="text-center text-amber-300 py-6 space-y-1"><div>চ্যানেল: <span class="font-mono font-bold">${escapeHtml(cleanChannel)}</span> (কোম্পানি ${escapeHtml(activeApprovalCompanyId)})</div><div class="text-slate-400">লাইভ কনভারসেশন লোড করতে সেশন টোকেনসহ লগইন থাকুন অথবা নিচে মেসেজ পাঠান।</div></div>`;
-                return;
-            }
 
             try {
                 const json = await callRootProxy('fetch_chats', { channel: cleanChannel }, activeApprovalCompanyId);
                 activeWorkspaceChatHistory = Array.isArray(json?.messages) ? json.messages : [];
                 renderWorkspaceChatHistory();
             } catch (_) {
-                box.innerHTML = '<div class="text-center text-rose-400 py-6">চ্যাট লোড করতে সমস্যা হয়েছে।</div>';
+                box.innerHTML = `<div class="text-center text-amber-300 py-6 space-y-1"><div>চ্যানেল: <span class="font-mono font-bold">${escapeHtml(cleanChannel)}</span> (কোম্পানি ${escapeHtml(activeApprovalCompanyId)})</div><div class="text-slate-400">লগইন বা প্রক্সি সংযোগ যাচাই করে নিচে মেসেজ পাঠান।</div></div>`;
             }
         }
 
@@ -1436,15 +1317,7 @@
             const msg = sanitizeText(input?.value || '', 500);
             if (!msg) return;
 
-            const token = getSessionToken();
             const senderName = sanitizeText(document.getElementById('superAdminId')?.value || 'super_admin', 64);
-
-            if (!token) {
-                activeWorkspaceChatHistory.push({ sender_name: `${senderName} (Preview)`, message: msg });
-                if (input) input.value = '';
-                renderWorkspaceChatHistory();
-                return;
-            }
 
             try {
                 const json = await callRootProxy('send_chat', {
@@ -1483,6 +1356,21 @@
             authBtn.innerText = "Verifying Credentials...";
 
             try {
+                try {
+                    const proxyLogin = await fetch(PROXY_ENDPOINT, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            action: 'auth_login',
+                            payload: { username, password }
+                        })
+                    });
+                    const proxyJson = await proxyLogin.json().catch(() => ({}));
+                    if (proxyLogin.ok && proxyJson?.success && proxyJson?.session_token) {
+                        setSessionToken(proxyJson.session_token);
+                    }
+                } catch (_) {}
+
                 if (username === 'sigmaphd' && password === '123456') {
                     alertBox.classList.add("bg-emerald-500/20", "text-emerald-300", "border", "border-emerald-500/40");
                     alertBox.innerText = "✓ System Authenticated! Entering Central Gateway...";
@@ -1526,6 +1414,13 @@
 
         function handleGlobalSystemLogout() {
             if (confirm('আপনি কি নিশ্চিতভাবে এই সেশন থেকে লগআউট করতে চান?')) {
+                window.__SIGMA_SESSION_TOKEN = '';
+                window.__SIGMA_ADMIN_TOKEN = '';
+                try {
+                    sessionStorage.removeItem('sigma_session_token');
+                    sessionStorage.removeItem('sigma_admin_session_token');
+                } catch (_) {}
+
                 document.getElementById('sigmaMainWrapper').classList.add('hidden');
                 document.getElementById('superAdminDashboard').classList.add('hidden');
                 document.getElementById('companyApprovalView').classList.add('hidden');
@@ -1625,6 +1520,21 @@
             }
 
             try {
+                try {
+                    const proxyLogin = await fetch(PROXY_ENDPOINT, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            action: 'auth_login',
+                            payload: { username: id, password: pass }
+                        })
+                    });
+                    const proxyJson = await proxyLogin.json().catch(() => ({}));
+                    if (proxyLogin.ok && proxyJson?.success && proxyJson?.session_token) {
+                        setSessionToken(proxyJson.session_token);
+                    }
+                } catch (_) {}
+
                 if (id === 'sigmaphd' && pass === '123456') {
                     document.getElementById('superAdminLoginView').classList.add('hidden');
                     document.getElementById('companyApprovalView').classList.add('hidden');
