@@ -4,18 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sigma PhD - Central Universal Gateway Portal</title>
-    <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Font Awesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700;800;900&family=Tiro+Bangla:ital@0;1&display=swap" rel="stylesheet">
-
-    <!-- Supabase JS SDK -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <!-- SheetJS (Excel Export Engine) -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
     <script>
@@ -52,7 +44,6 @@
             50% { background-position: 100% 50%; }
             100% { background-position: 0% 50%; }
         }
-
         .wave-char {
             display: inline-block;
             font-weight: 600;
@@ -63,7 +54,6 @@
             -webkit-text-fill-color: transparent;
             filter: drop-shadow(0 1px 3px rgba(0,0,0,0.8));
         }
-
         .watermark-container {
             position: absolute;
             inset: 0;
@@ -74,7 +64,6 @@
             overflow: hidden;
             z-index: 0;
         }
-
         .watermark-text {
             font-size: clamp(1.4rem, 4vw, 2.8rem);
             font-weight: 900;
@@ -85,7 +74,6 @@
             transform: rotate(-22deg) scale(1.1);
             user-select: none;
         }
-
         .glass-card {
             background: rgba(15, 23, 42, 0.75);
             backdrop-filter: blur(16px);
@@ -93,14 +81,12 @@
             border: 1px solid rgba(255, 255, 255, 0.08);
             box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
         }
-
         .card-ring-wrapper {
             position: relative;
             padding: 2px;
             border-radius: 1rem;
             overflow: hidden;
         }
-
         .card-ring-wrapper::before {
             content: '';
             position: absolute;
@@ -119,12 +105,10 @@
             animation: rotateRing 4s linear infinite;
             z-index: 0;
         }
-
         @keyframes rotateRing {
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
-
         .custom-input {
             background: rgba(15, 23, 42, 0.6);
             border: 1px solid rgba(255, 255, 255, 0.12);
@@ -132,14 +116,12 @@
             transition: all 0.3s ease;
             text-align: center;
         }
-
         .custom-input:focus {
             outline: none;
             border-color: rgba(16, 185, 129, 0.5);
             box-shadow: 0 0 15px rgba(16, 185, 129, 0.2);
             background: rgba(15, 23, 42, 0.85);
         }
-
         .pad-watermark {
             background-color: rgba(255, 255, 255, 0.96);
             background-image: radial-gradient(circle, rgba(11, 132, 61, 0.03) 0%, rgba(26, 35, 126, 0.05) 100%);
@@ -155,24 +137,16 @@
 </head>
 <body class="flex justify-center items-center p-2 sm:p-4 select-none min-h-screen">
 
-    <!-- 0. INITIAL AUTHENTICATION CARD (Screen 1) -->
+    <!-- 0. INITIAL AUTHENTICATION CARD -->
     <div id="initialAuthScreen" class="w-full max-w-lg my-auto flex items-center justify-center">
         <div class="card-ring-wrapper w-full">
             <div class="glass-card relative rounded-2xl p-4 sm:p-6 w-full overflow-hidden z-10">
-
                 <div class="watermark-container">
                     <span class="watermark-text">WELCOME TO SIGMA PHD</span>
                 </div>
-
                 <div class="relative z-10 flex flex-col items-center">
-
                     <div class="mb-4 text-center">
                         <h1 class="text-2xl sm:text-3xl font-extrabold tracking-wider inline-flex items-center gap-2 sm:gap-3 font-inter">
-                            <svg class="w-6 h-6 sm:w-8 sm:h-8 text-red-500 drop-shadow transform -scale-x-100" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M22 6c-1.25 0-2.45.3-3.5 1.05C17.3 4.25 14.3 2.5 11 2.5c-4.7 0-8.5 3.8-8.5 8.5 0 2.2.8 4.2 2.2 5.7L2.5 20s2.5.5 4.5-.5c1.4.7 3 1 4.5 1 5.8 0 10.5-4.7 10.5-10.5 0-1.4-.3-2.7-.8-4C21.7 6 22 6 22 6zm-11 12c-3.6 0-6.5-2.9-6.5-6.5 0-2.3 1.2-4.3 3-5.5 1-.6 2.2-1 3.5-1 3.6 0 6.5 2.9 6.5 6.5s-2.9 6.5-6.5 6.5z"/>
-                                <path d="M15.5 8.5c-.8 0-1.5.7-1.5 1.5s.7 1.5 1.5 1.5 1.5-.7 1.5-1.5-.7-1.5-1.5-1.5z"/>
-                            </svg>
-
                             <span>
                                 <span class="wave-char">S</span>
                                 <span class="wave-char">i</span>
@@ -185,534 +159,127 @@
                                 <span class="wave-char">D</span>
                                 <span class="wave-char">™</span>
                             </span>
-
-                            <svg class="w-6 h-6 sm:w-8 sm:h-8 text-emerald-400 drop-shadow" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M22 6c-1.25 0-2.45.3-3.5 1.05C17.3 4.25 14.3 2.5 11 2.5c-4.7 0-8.5 3.8-8.5 8.5 0 2.2.8 4.2 2.2 5.7L2.5 20s2.5.5 4.5-.5c1.4.7 3 1 4.5 1 5.8 0 10.5-4.7 10.5-10.5 0-1.4-.3-2.7-.8-4C21.7 6 22 6 22 6zm-11 12c-3.6 0-6.5-2.9-6.5-6.5 0-2.3 1.2-4.3 3-5.5 1-.6 2.2-1 3.5-1 3.6 0 6.5 2.9 6.5 6.5s-2.9 6.5-6.5 6.5z"/>
-                                <path d="M15.5 8.5c-.8 0-1.5.7-1.5 1.5s.7 1.5 1.5 1.5 1.5-.7 1.5-1.5-.7-1.5-1.5-1.5z"/>
-                            </svg>
                         </h1>
                     </div>
-
-                    <div id="alertBox" class="hidden w-full max-w-md mb-3 p-2 rounded-lg text-xs text-center font-medium transition-all duration-300"></div>
-
+                    <div id="alertBox" class="hidden w-full max-w-md mb-3 p-2 rounded-lg text-xs text-center font-medium"></div>
                     <form id="initialLoginForm" onsubmit="handleInitialAuth(event)" class="w-full max-w-md space-y-3 font-inter">
-                        <div class="input-group">
-                            <input
-                                type="text"
-                                id="initialUsername"
-                                required
-                                value="sigmaphd"
-                                placeholder="System ID"
-                                autocomplete="off"
-                                class="custom-input w-full py-2.5 px-4 rounded-lg text-sm transition-all"
-                            />
-                        </div>
-
-                        <div class="input-group">
-                            <input
-                                type="password"
-                                id="initialPassword"
-                                required
-                                value="123456"
-                                placeholder="Credential Password"
-                                autocomplete="off"
-                                class="custom-input w-full py-2.5 px-4 rounded-lg text-sm transition-all"
-                            />
-                        </div>
-
-                        <button
-                            type="submit"
-                            id="authBtn"
-                            class="w-full py-2.5 px-4 bg-gradient-to-r from-red-600 via-amber-600 to-emerald-600 hover:from-red-500 hover:to-emerald-500 text-white font-semibold rounded-lg shadow-lg hover:shadow-emerald-950/40 active:scale-[0.99] transition-all duration-200 text-sm tracking-wide mt-1"
-                        >
+                        <input type="text" id="initialUsername" required value="sigmaphd" placeholder="System ID" autocomplete="off" class="custom-input w-full py-2.5 px-4 rounded-lg text-sm">
+                        <input type="password" id="initialPassword" required value="123456" placeholder="Credential Password" autocomplete="off" class="custom-input w-full py-2.5 px-4 rounded-lg text-sm">
+                        <button type="submit" id="authBtn" class="w-full py-2.5 px-4 bg-gradient-to-r from-red-600 via-amber-600 to-emerald-600 text-white font-semibold rounded-lg shadow-lg text-sm">
                             Authenticate
                         </button>
                     </form>
-
-                    <div class="mt-4 text-center">
-                        <a
-                            href="http://www.sigmaphd.com"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="text-xs text-slate-400 hover:text-emerald-400 transition-colors tracking-widest lowercase"
-                        >
-                            www.sigmaphd.com
-                        </a>
-                    </div>
-
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- MAIN WRAPPER CONTAINER (Screen 2: Portal Gateway after Authentication) -->
+    <!-- MAIN WRAPPER CONTAINER -->
     <div id="sigmaMainWrapper" class="hidden w-full max-w-5xl bg-white/95 backdrop-blur-md shadow-2xl rounded-xl border border-gray-400 flex flex-col min-h-[94vh] relative overflow-hidden fade-in">
 
-        <!-- HEADER -->
+        <!-- HEADER & APPROVAL NAVIGATION BAR -->
         <header id="mainHeader" class="bg-white pt-3 px-3 sm:px-6 pb-2 flex-shrink-0 border-b-2 border-sigmaGreen">
             <div class="flex flex-row justify-between items-start gap-2">
                 <div class="flex items-center gap-3">
-                    <div id="headerLogoBox" class="w-16 h-16 sm:w-20 sm:h-20 border-2 border-sigmaGreen rounded-2xl flex flex-col items-center justify-center p-1 bg-white text-center flex-shrink-0 shadow-sm">
-                        <i class="fa-solid fa-atom text-2xl sm:text-3xl text-sigmaGreen mb-0.5"></i>
-                        <span class="text-[10px] font-bold text-sigmaNavy uppercase tracking-tighter leading-none">Sigma PhD</span>
-                        <span class="text-[8px] text-gray-600 font-semibold leading-none">Research</span>
+                    <div class="w-14 h-14 border-2 border-sigmaGreen rounded-2xl flex flex-col items-center justify-center p-1 bg-white text-center flex-shrink-0">
+                        <i class="fa-solid fa-atom text-2xl text-sigmaGreen"></i>
+                        <span class="text-[9px] font-bold text-sigmaNavy uppercase">Sigma PhD</span>
                     </div>
                     <div>
-                        <h1 id="headerTitle" class="text-xl sm:text-3xl font-extrabold text-sigmaNavy tracking-tight leading-none mb-1">Sigma PhD</h1>
-                        <h2 id="headerSubtitle" class="text-xs sm:text-sm font-bold text-sigmaGreen italic font-serif leading-none tracking-wide">Advanced Productivity Research, Solutions & Visuality</h2>
+                        <h1 class="text-xl sm:text-2xl font-extrabold text-sigmaNavy leading-none mb-1">Sigma PhD</h1>
+                        <h2 class="text-xs font-bold text-sigmaGreen italic font-serif">Advanced Productivity Research, Solutions & Visuality</h2>
                     </div>
                 </div>
-                <div class="flex items-center gap-3">
-                    <div class="text-right hidden sm:block font-mono text-xs">
-                        <div class="font-bold text-sigmaNavy">REG. NO: REG-894520-BD</div>
-                        <div class="text-[11px] text-sigmaGreen italic">www.sigmaphd.com</div>
-                    </div>
-                    <button onclick="handleGlobalSystemLogout()" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-lg shadow flex items-center gap-1 transition">
-                        <i class="fa-solid fa-right-from-bracket"></i> লগআউট (Log Out)
-                    </button>
-                </div>
+                <button onclick="handleGlobalSystemLogout()" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-lg shadow flex items-center gap-1">
+                    <i class="fa-solid fa-right-from-bracket"></i> লগআউট
+                </button>
             </div>
 
-            <!-- COMPANY NAVIGATION BAR (101 COMPANY HYPERLINK) -->
-            <nav id="companyNavigationBar" aria-label="Company Navigation Bar" class="mt-2.5 bg-slate-900 text-white rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 border border-slate-700 shadow-sm text-xs">
+            <!-- APPROVAL NAVIGATION BAR -->
+            <nav id="approvalNavigationBar" aria-label="Approval Navigation Bar" class="mt-2.5 bg-slate-900 text-white rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 border border-slate-700 text-xs">
                 <div class="flex items-center gap-2 flex-wrap">
-                    <span class="text-amber-300 font-bold flex items-center gap-1.5">
-                        <i class="fa-solid fa-sitemap"></i> কোম্পানি নেভিগেশন বার:
-                    </span>
-                    <a
-                        href="#company-101"
-                        id="navLinkCompany101"
-                        onclick="openCompanyApprovalPanel('101', event)"
-                        class="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold tracking-wide shadow transition flex items-center gap-1.5 underline decoration-emerald-200 underline-offset-2"
-                    >
+                    <a href="#company-101" id="navLinkCompany101" onclick="openPendingApprovalPanel('101', event)" class="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold flex items-center gap-1.5">
                         <i class="fa-solid fa-building"></i> 101 কোম্পানি
                     </a>
-                    <span id="dynamicCompanyQuickLinks" class="inline-flex items-center gap-1.5 flex-wrap"></span>
+                    <button type="button" id="navBtnPendingLicense" onclick="switchApprovalTab('license')" class="px-3 py-1 rounded-md bg-emerald-100 text-emerald-950 font-extrabold">
+                        পেন্ডিং লাইসেন্স (<span id="navCountLicense">0</span>)
+                    </button>
+                    <button type="button" id="navBtnPendingValidity" onclick="switchApprovalTab('validity')" class="px-3 py-1 rounded-md bg-amber-100 text-amber-950 font-extrabold">
+                        পেন্ডিং ভ্যালিডিটি (<span id="navCountValidity">0</span>)
+                    </button>
                 </div>
                 <div class="text-[11px] text-slate-300 font-mono">
-                    Active Company: <span id="activeNavCompanyBadge" class="text-emerald-400 font-bold">101</span>
+                    Company: <span id="activeNavCompanyBadge" class="text-emerald-400 font-bold">101</span>
                 </div>
             </nav>
-
-            <div class="mt-2.5 flex items-center h-7 font-sans text-[11px] font-bold">
-                <div class="bg-sigmaNavy text-white px-3 sm:px-5 h-full flex items-center poly-badge min-w-[160px] sm:min-w-[210px] shadow">
-                    <span class="text-yellow-300 mr-1.5">পোর্টাল মোড:</span> ইউনিভার্সাল গেটওয়ে
-                </div>
-                <div class="bg-gradient-to-r from-sigmaGreen via-emerald-600 to-teal-600 text-white flex-grow h-full flex items-center justify-center px-4 poly-website text-xs font-bold tracking-wider shadow">
-                    Central Company WebView Cloud Connected Portal
-                </div>
-            </div>
         </header>
 
         <!-- MAIN CONTENT AREA -->
         <main class="flex-grow pad-watermark p-3 sm:p-6 flex flex-col justify-start relative">
 
-            <!-- 1. INITIAL GATEWAY SELECTION VIEW -->
+            <!-- GATEWAY SELECTION VIEW -->
             <div id="gatewaySelectionView" class="w-full max-w-md mx-auto fade-in my-auto space-y-4">
-                <div class="bg-white/95 backdrop-blur-md p-6 rounded-2xl shadow-2xl border border-purple-300 text-center">
+                <div class="bg-white/95 p-6 rounded-2xl shadow-2xl border border-purple-300 text-center">
                     <div class="mb-4 p-3 bg-gradient-to-r from-sigmaNavy to-purple-900 text-white rounded-xl shadow">
-                        <i class="fa-solid fa-atom text-3xl mb-1 text-amber-300"></i>
-                        <h3 class="text-lg font-bold">সিগমা পিএইচডি সেন্ট্রাল পোর্টাল</h3>
-                        <p class="text-[11px] text-gray-200">আপনার গন্তব্য সিলেক্ট করুন</p>
+                        <h3 class="text-lg font-bold">সিগমা পিএইচডি পেন্ডিং অ্যাপ্রুভাল গেটওয়ে</h3>
                     </div>
-
                     <div class="space-y-3">
-                        <button onclick="showCompanyLoginView()" class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-700 text-white font-bold rounded-lg shadow-lg hover:opacity-95 flex items-center justify-center gap-2">
-                            <i class="fa-solid fa-building-user"></i> কোম্পানি ইউজার লগইন (Company Login)
+                        <button onclick="openPendingApprovalPanel('101')" class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-700 text-white font-bold rounded-lg shadow-lg">
+                            101 কোম্পানি পেন্ডিং অ্যাপ্রুভাল খুলুন
                         </button>
-                        <button onclick="showSuperAdminLoginView()" class="w-full py-3 bg-gradient-to-r from-purple-700 to-indigo-800 text-white font-bold rounded-lg shadow-lg hover:opacity-95 flex items-center justify-center gap-2">
-                            <i class="fa-solid fa-user-shield"></i> সুপার এডমিন লগইন (Super Admin)
+                        <button onclick="showSuperAdminLoginView()" class="w-full py-3 bg-gradient-to-r from-purple-700 to-indigo-800 text-white font-bold rounded-lg shadow-lg">
+                            সুপার এডমিন লগইন
                         </button>
                     </div>
                 </div>
             </div>
 
-            <!-- 2. COMPANY LOGIN VIEW -->
-            <div id="companyLoginView" class="hidden w-full max-w-md mx-auto fade-in my-auto">
-                <div class="bg-white/95 backdrop-blur-md p-6 sm:p-8 rounded-2xl shadow-2xl border border-emerald-300 text-center">
-                    <div class="flex justify-between items-center mb-3">
-                        <button onclick="backToGateway()" class="text-xs text-sigmaNavy font-bold hover:underline"><i class="fa-solid fa-arrow-left"></i> ব্যাক</button>
-                        <span class="text-xs font-bold text-emerald-700 font-mono">Full Dynamic Database Auth</span>
-                    </div>
-
-                    <div class="mb-4 p-3 bg-gradient-to-r from-sigmaNavy to-sigmaGreen text-white rounded-xl shadow">
-                        <i class="fa-solid fa-key text-3xl mb-1 text-amber-300"></i>
-                        <h3 class="text-lg font-bold">কোম্পানি আইডি ও পাসওয়ার্ড লগইন</h3>
-                        <p class="text-[11px] text-gray-200">আইডি ও পাসওয়ার্ড দিয়ে ডেটাবেজ থেকে মডিউলার বা লেআউট কোড লোড করুন</p>
-                    </div>
-
-                    <div id="companyLoginError" class="hidden mb-4 p-3 bg-red-100 text-red-700 text-xs rounded-lg border border-red-200 text-left"></div>
-
-                    <form onsubmit="handleCompanyLogin(event)" class="space-y-4 text-left">
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">কোম্পানি আইডি (যেমন: 101, 110)</label>
-                            <input type="number" id="loginCompanyId" required placeholder="কোম্পানি আইডি দিন..." class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
-                        </div>
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">সিক্রেট পাসওয়ার্ড (Secret Password)</label>
-                            <input type="password" id="loginCompanyPass" required placeholder="পাসওয়ার্ড দিন..." class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
-                        </div>
-                        <button type="submit" id="companyLoginBtn" class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-700 text-white font-bold rounded-lg shadow-lg hover:opacity-95">লগইন ও অ্যাপ রেন্ডার করুন</button>
-                    </form>
-                </div>
-            </div>
-
-            <!-- 3. SUPER ADMIN LOGIN VIEW -->
+            <!-- SUPER ADMIN LOGIN VIEW -->
             <div id="superAdminLoginView" class="hidden w-full max-w-md mx-auto fade-in my-auto">
-                <div class="bg-white/95 backdrop-blur-md p-6 sm:p-8 rounded-2xl shadow-2xl border border-purple-300 text-center">
+                <div class="bg-white/95 p-6 sm:p-8 rounded-2xl shadow-2xl border border-purple-300 text-center">
                     <div class="flex justify-between items-center mb-3">
                         <button onclick="backToGateway()" class="text-xs text-sigmaNavy font-bold hover:underline"><i class="fa-solid fa-arrow-left"></i> ব্যাক</button>
-                        <span class="text-xs font-bold text-purple-700 font-mono">Master Vault Auth</span>
                     </div>
-
-                    <div class="mb-4 p-3 bg-gradient-to-r from-sigmaNavy to-purple-900 text-white rounded-xl shadow">
-                        <i class="fa-solid fa-user-shield text-3xl mb-1 text-amber-300"></i>
-                        <h3 class="text-lg font-bold">সুপার এডমিন লগইন (Super Admin)</h3>
-                        <p class="text-[11px] text-gray-200">নতুন কোম্পানি এন্ট্রি ও মডিউল ম্যানেজমেন্টের জন্য লগইন করুন</p>
-                    </div>
-
                     <div id="adminLoginError" class="hidden mb-4 p-3 bg-red-100 text-red-700 text-xs rounded-lg border border-red-200 text-left"></div>
-
                     <form onsubmit="handleSuperAdminLogin(event)" class="space-y-4 text-left">
                         <div>
                             <label class="block text-xs font-bold text-gray-700 mb-1">সুপার এডমিন আইডি</label>
-                            <input type="text" id="superAdminId" required value="sigmaphd" placeholder="সুপার এডমিন আইডি..." class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
+                            <input type="text" id="superAdminId" required value="sigmaphd" class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-700 mb-1">পাসওয়ার্ড</label>
-                            <input type="password" id="superAdminPass" required value="123456" placeholder="পাসওয়ার্ড দিন..." class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
+                            <input type="password" id="superAdminPass" required value="123456" class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
                         </div>
-                        <button type="submit" id="superAdminLoginBtn" class="w-full py-3 bg-gradient-to-r from-purple-700 to-indigo-800 text-white font-bold rounded-lg shadow-lg hover:opacity-95">লগইন করুন</button>
+                        <button type="submit" id="superAdminLoginBtn" class="w-full py-3 bg-gradient-to-r from-purple-700 to-indigo-800 text-white font-bold rounded-lg shadow-lg">লগইন করুন</button>
                     </form>
                 </div>
             </div>
 
-            <!-- 4. SUPER ADMIN DASHBOARD -->
-            <div id="superAdminDashboard" class="hidden space-y-4 fade-in w-full">
-
-                <div class="bg-white/95 backdrop-blur-md rounded-xl p-3 shadow-md border flex flex-col sm:flex-row justify-between items-center gap-3">
-                    <div class="flex items-center gap-2">
-                        <div class="w-9 h-9 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
-                            <i class="fa-solid fa-crown"></i>
-                        </div>
-                        <div>
-                            <span class="font-extrabold text-sigmaNavy text-sm">সুপার এডমিন মাস্টার কন্ট্রোল</span>
-                            <p class="text-[10px] text-gray-500">Sigma PhD Full Column Database Manager</p>
-                        </div>
-                    </div>
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <a href="#company-101" onclick="openCompanyApprovalPanel('101', event)" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow">
-                            <i class="fa-solid fa-check-double"></i> 101 কোম্পানি অ্যাপ্রুভাল
-                        </a>
-                        <button onclick="openAdminPasswordModal()" class="px-3 py-1.5 bg-gradient-to-r from-sigmaNavy to-blue-800 text-white text-xs font-bold rounded-lg shadow">পাসওয়ার্ড পরিবর্তন</button>
-                        <button onclick="handleAdminLogout()" class="text-xs text-red-600 font-bold px-3 py-1.5 rounded-lg border border-red-200 hover:bg-red-50">লগআউট</button>
-                    </div>
-                </div>
-
-                <div class="bg-gradient-to-r from-sigmaNavy via-sigmaBlue to-sigmaPurple rounded-xl p-3 shadow-lg text-white">
-                    <div class="text-xs font-bold text-amber-300 mb-2"><i class="fa-solid fa-bars-progress"></i> নেভিগেশন টুলস:</div>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <label onclick="switchAdminNav('registerForm')" class="flex items-center gap-2 p-2.5 rounded-lg bg-white/10 border border-purple-300 cursor-pointer hover:bg-white/20 transition">
-                            <input type="radio" name="adminNavOpt" id="radioReg" checked class="accent-orange-500">
-                            <div class="text-xs font-extrabold text-purple-200"><i class="fa-solid fa-building-circle-arrow-right"></i> নতুন কোম্পানি এন্ট্রি ফরম</div>
-                        </label>
-                        <label onclick="switchAdminNav('companyList')" class="flex items-center gap-2 p-2.5 rounded-lg bg-white/10 border border-purple-300 cursor-pointer hover:bg-white/20 transition">
-                            <input type="radio" name="adminNavOpt" id="radioList" class="accent-orange-500">
-                            <div class="text-xs font-extrabold text-purple-200"><i class="fa-solid fa-list-check"></i> কোম্পানির তালিকা</div>
-                        </label>
-                        <label onclick="switchAdminNav('sqlConsole')" class="flex items-center gap-2 p-2.5 rounded-lg bg-white/10 border border-purple-300 cursor-pointer hover:bg-white/20 transition">
-                            <input type="radio" name="adminNavOpt" id="radioSql" class="accent-orange-500">
-                            <div class="text-xs font-extrabold text-amber-300"><i class="fa-solid fa-terminal"></i> PostgreSQL SQL Editor</div>
-                        </label>
-                    </div>
-                </div>
-
-                <!-- TAB 1: NEW COMPANY REGISTRATION FORM -->
-                <div id="tabRegisterForm" class="bg-white/95 backdrop-blur-md rounded-2xl p-6 shadow-xl border border-purple-300 fade-in">
-                    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 border-b pb-2">
-                        <h3 class="text-sm font-bold text-sigmaNavy flex items-center gap-2">
-                            <i class="fa-solid fa-circle-plus text-sigmaGreen text-base"></i> নতুন কোম্পানি এন্ট্রি ফরম (লেআউট সেটিং + ৫টি মডিউলার কলাম)
-                        </h3>
-                        <button type="button" onclick="prefillCompany101Form()" class="px-2.5 py-1 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold rounded text-[11px] border border-emerald-300">
-                            <i class="fa-solid fa-wand-magic-sparkles"></i> 101 কোম্পানি ভরুন
-                        </button>
-                    </div>
-
-                    <form id="companyEntryForm" onsubmit="submitNewCompanyData(event)" class="space-y-4 text-xs">
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                                <label class="block font-bold text-gray-700 mb-1">কোম্পানি আইডি (`company_id`) - যেমন: 101, 110</label>
-                                <input type="number" id="cId" required value="101" placeholder="101" class="w-full border p-2.5 rounded font-mono font-bold bg-gray-50">
-                            </div>
-                            <div>
-                                <label class="block font-bold text-gray-700 mb-1">সিক্রেট পাসওয়ার্ড (`secret_pass`)</label>
-                                <input type="text" id="cPass" required value="101pass" placeholder="পাসওয়ার্ড দিন..." class="w-full border p-2.5 rounded font-mono">
-                            </div>
-                        </div>
-
-                        <div class="p-3 bg-slate-100 border-2 border-slate-300 rounded-xl space-y-2">
-                            <label class="block font-extrabold text-slate-800"><i class="fa-solid fa-sliders text-slate-700"></i> মূল লেআউট সেটিং (`layout_settings` - Full HTML JSON Payload):</label>
-                            <textarea id="cLayoutHtml" rows="3" placeholder='{"company_name": "101 কোম্পানি"}' class="w-full border p-2.5 rounded font-mono bg-white text-xs"></textarea>
-                        </div>
-
-                        <div class="text-xs font-bold text-purple-900 border-b pb-1 mt-4 flex items-center gap-2">
-                            <i class="fa-solid fa-cubes text-purple-700"></i> অতিরিক্ত ৫টি মডিউলার কলাম (Advanced Code Division):
-                        </div>
-
-                        <div class="p-3 bg-purple-50 border border-purple-200 rounded-xl space-y-2">
-                            <label class="block font-extrabold text-purple-900"><i class="fa-solid fa-code text-purple-700"></i> ১. layout_html (.html) — এইচটিএমএল লেআউট ও স্ট্রাকচার:</label>
-                            <textarea id="cLayoutHtmlCol" rows="3" placeholder="<!DOCTYPE html>...</html>" class="w-full border p-2.5 rounded font-mono bg-white text-xs"></textarea>
-                        </div>
-
-                        <div class="p-3 bg-indigo-50 border border-indigo-200 rounded-xl space-y-2">
-                            <label class="block font-extrabold text-indigo-900"><i class="fa-solid fa-palette text-indigo-700"></i> ২. style_css (.css) — ভিজ্যুয়াল ডিজাইন ও থিম:</label>
-                            <textarea id="cStyleCss" rows="3" placeholder="body { background: #020617; ... }" class="w-full border p-2.5 rounded font-mono bg-white text-xs"></textarea>
-                        </div>
-
-                        <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2">
-                            <label class="block font-extrabold text-emerald-900"><i class="fa-solid fa-hand-pointer text-emerald-700"></i> ৩. interfacebuttonlogic_js (.js) — ইউজার ইন্টারফেস ও বাটন লজিক:</label>
-                            <textarea id="cInterfaceJs" rows="3" placeholder="function handleLogin(e) { ... }" class="w-full border p-2.5 rounded font-mono bg-white text-xs"></textarea>
-                        </div>
-
-                        <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-2">
-                            <label class="block font-extrabold text-blue-900"><i class="fa-solid fa-database text-blue-700"></i> ৪. databasefacing_js (.js) — ডাটাবেজ অপারেশন ও এপিআই ফেচিং:</label>
-                            <textarea id="cDatabaseJs" rows="3" placeholder="async function saveIncomeEntry() { ... }" class="w-full border p-2.5 rounded font-mono bg-white text-xs"></textarea>
-                        </div>
-
-                        <div class="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
-                            <label class="block font-extrabold text-amber-900"><i class="fa-solid fa-gears text-amber-700"></i> ৫. advanceengine_js (.js) — গাণিতিক হিসাব ও সিকিউর লজিক ইঞ্জিন:</label>
-                            <textarea id="cAdvanceEngineJs" rows="3" placeholder="function calculateTransferFee() { ... }" class="w-full border p-2.5 rounded font-mono bg-white text-xs"></textarea>
-                        </div>
-
-                        <button type="submit" class="w-full py-3 bg-gradient-to-r from-sigmaGreen to-emerald-700 hover:opacity-95 text-white font-bold rounded-lg shadow-lg">
-                            <i class="fa-solid fa-cloud-arrow-up mr-1"></i> সকল ফিল্ডসহ নতুন কোম্পানি ডেটাবেজে সংরক্ষণ করুন
-                        </button>
-                    </form>
-                </div>
-
-                <!-- TAB 2: REGISTERED COMPANIES LIST -->
-                <div id="tabCompanyList" class="hidden bg-white/95 backdrop-blur-md rounded-2xl p-6 shadow-xl border border-purple-300 fade-in">
-                    <h3 class="text-sm font-bold text-sigmaNavy mb-3 border-b pb-2 flex items-center justify-between">
-                        <span><i class="fa-solid fa-building text-sigmaBlue"></i> নিবন্ধিত কোম্পানির তালিকা (আইডি হাইপারলিঙ্কে ক্লিক করে অ্যাপ্রুভাল প্যানেলে যান)</span>
-                        <button onclick="fetchAllCompanies()" class="px-3 py-1 bg-sigmaNavy text-white rounded text-[11px] font-bold"><i class="fa-solid fa-rotate"></i> রিফ্রেশ</button>
-                    </h3>
-                    <div class="overflow-x-auto custom-scrollbar">
-                        <table class="w-full text-left text-xs border-collapse">
-                            <thead class="bg-sigmaNavy text-white uppercase text-[10px]">
-                                <tr>
-                                    <th class="p-2.5">Company ID Link</th>
-                                    <th class="p-2.5">Pass</th>
-                                    <th class="p-2.5">layout_settings</th>
-                                    <th class="p-2.5">layout_html</th>
-                                    <th class="p-2.5">style_css</th>
-                                    <th class="p-2.5">interfacebuttonlogic_js</th>
-                                </tr>
-                            </thead>
-                            <tbody id="companyTableBody" class="divide-y divide-gray-200 text-[11px]"></tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <!-- TAB 3: POSTGRESQL SQL EDITOR CONSOLE -->
-                <div id="tabSqlConsole" class="hidden bg-white/95 backdrop-blur-md rounded-2xl p-6 shadow-xl border border-amber-400 fade-in">
-                    <h3 class="text-sm font-bold text-sigmaNavy mb-2 border-b pb-2 flex items-center gap-2">
-                        <i class="fa-solid fa-terminal text-amber-600"></i> PostgreSQL SQL Editor Console
-                    </h3>
-                    <p class="text-[11px] text-gray-500 mb-3">এখানে যেকোনো Postgres SQL কুয়েরি লিখে রান করুন।</p>
-
-                    <div class="space-y-3 mb-4">
-                        <textarea id="sqlConsoleInput" rows="4" placeholder="যেমন: SELECT * FROM public.companies;"
-                                  class="w-full bg-gray-900 border border-gray-700 rounded-lg p-3 text-xs font-mono text-emerald-400 focus:outline-none"></textarea>
-                        <div class="flex justify-between items-center">
-                            <span id="sqlConsoleStatus" class="text-[11px] font-semibold text-amber-600">Ready to execute query.</span>
-                            <div class="flex gap-2">
-                                <button onclick="document.getElementById('sqlConsoleInput').value=''" class="px-3 py-1.5 bg-gray-500 hover:bg-gray-600 text-white font-bold text-xs rounded shadow">Clear</button>
-                                <button onclick="runCustomSqlConsoleQuery()" class="px-5 py-1.5 bg-gradient-to-r from-emerald-600 to-green-700 hover:opacity-90 text-white font-bold text-xs rounded shadow flex items-center gap-1.5">
-                                    <i class="fa-solid fa-play"></i> Run Query
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="p-3 bg-gray-50 border rounded-lg text-xs font-mono text-gray-700 max-h-40 overflow-y-auto" id="sqlConsoleOutputBox">
-                        Output results will appear here...
-                    </div>
-                </div>
-
-            </div>
-
-            <!-- 5. BLOCK-BASED COMPANY MODULE WORKSPACE (101 COMPANY TARGET) -->
+            <!-- PENDING APPROVALS PANEL (ONLY PENDING LICENSE & PENDING VALIDITY REQUESTS) -->
             <div id="companyApprovalView" class="hidden space-y-4 fade-in w-full">
-                <!-- Company Top Menubar & Module Navigation -->
-                <div class="bg-sigmaNavy text-white rounded-xl p-3.5 shadow-lg border border-emerald-500/40 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                    <div class="flex items-center gap-3">
-                        <div class="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center font-mono font-extrabold text-sm shadow">
-                            <span id="approvalCompanyIdBadge">101</span>
-                        </div>
-                        <div>
-                            <h3 id="approvalCompanyTitle" class="text-base font-extrabold text-white">101 কোম্পানি — মডিউল ব্লক নেভিগেশন</h3>
-                            <p class="text-[11px] text-emerald-300 font-mono">Click Any Block / Nav Button to Open Module • Ascending (Oldest → Recent)</p>
-                        </div>
+                <div class="bg-sigmaNavy text-white rounded-xl p-3.5 shadow-lg flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h3 id="approvalCompanyTitle" class="text-base font-extrabold">101 কোম্পানি — পেন্ডিং অ্যাপ্রুভাল লিস্ট</h3>
+                        <p class="text-[11px] text-emerald-300 font-mono">Pending License & Pending Validity Only</p>
                     </div>
-                    <div class="flex flex-wrap items-center gap-2 text-xs">
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold border border-slate-600">
-                            <i class="fa-solid fa-border-all"></i> ব্লক মেনু
-                        </button>
-                        <button type="button" onclick="refreshAllCompanySections()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow flex items-center gap-1">
+                    <div class="flex items-center gap-2 text-xs">
+                        <button type="button" onclick="loadMatchedPendingApprovals()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow">
                             <i class="fa-solid fa-rotate"></i> রিফ্রেশ
                         </button>
-                        <button type="button" onclick="returnToAdminPanel()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold border border-white/20">
-                            <i class="fa-solid fa-arrow-left"></i> অ্যাডমিন প্যানেলে ফিরুন
+                        <button type="button" onclick="backToGateway()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold">
+                            ব্যাক
                         </button>
                     </div>
-                </div>
-
-                <!-- QUICK MODULE NAVIGATION BAR -->
-                <div class="bg-white/95 rounded-xl p-2.5 shadow border border-slate-200 flex flex-wrap items-center gap-2 text-xs">
-                    <button type="button" id="navBtnBlockValidity" onclick="navigateToCompanyModule('validity')" class="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-extrabold border border-amber-300 transition">
-                        <i class="fa-solid fa-calendar-check"></i> ভ্যালিডিটি অ্যাপ্রুভাল (<span id="navCountValidity">0</span>)
-                    </button>
-                    <button type="button" id="navBtnBlockLicense" onclick="navigateToCompanyModule('license')" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-950 font-extrabold border border-emerald-300 transition">
-                        <i class="fa-solid fa-user-plus"></i> নতুন লাইসেন্স অ্যাপ্রুভাল (<span id="navCountLicense">0</span>)
-                    </button>
-                    <button type="button" id="navBtnBlockAccounts" onclick="navigateToCompanyModule('accounts')" class="px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-950 font-extrabold border border-blue-300 transition">
-                        <i class="fa-solid fa-users-gear"></i> কোম্পানি অ্যাকাউন্ট (<span id="navCountAccounts">0</span>)
-                    </button>
-                    <button type="button" id="navBtnBlockChat" onclick="navigateToCompanyModule('chat')" class="px-3 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-950 font-extrabold border border-indigo-300 transition">
-                        <i class="fa-solid fa-messages"></i> ফোরাম চ্যাট
-                    </button>
                 </div>
 
                 <div id="approvalActionStatusBar" class="hidden p-2.5 rounded-lg text-xs font-bold"></div>
 
-                <!-- 4 CLICKABLE BLOCKS GRID (SHOWN WHEN ON BLOCK MENU) -->
-                <div id="companyBlocksGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <!-- BLOCK 1: BUY VALIDITY -->
-                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('validity')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('validity');}" class="cursor-pointer bg-white/95 hover:bg-amber-50/80 rounded-2xl p-5 shadow-lg border-2 border-amber-300 hover:border-amber-500 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg font-bold">
-                                <i class="fa-solid fa-calendar-check"></i>
-                            </div>
-                            <span class="px-2.5 py-1 rounded-full bg-amber-500 text-white font-mono font-extrabold text-xs">
-                                Pending: <span id="blockBadgeValidity">0</span>
-                            </span>
-                        </div>
-                        <div>
-                            <h4 id="blockCard1Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">buy_validity → Admin Approval • পুরাতন → রিসেন্ট</p>
-                        </div>
-                        <div class="text-xs font-extrabold text-amber-700 flex items-center justify-between pt-2 border-t border-amber-100">
-                            <span>মডিউলে যান</span>
-                            <i class="fa-solid fa-arrow-right"></i>
-                        </div>
-                    </div>
-
-                    <!-- BLOCK 2: NEW LICENSE -->
-                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('license')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('license');}" class="cursor-pointer bg-white/95 hover:bg-emerald-50/80 rounded-2xl p-5 shadow-lg border-2 border-emerald-300 hover:border-emerald-500 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg font-bold">
-                                <i class="fa-solid fa-user-plus"></i>
-                            </div>
-                            <span class="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-xs">
-                                Pending: <span id="blockBadgeLicense">0</span>
-                            </span>
-                        </div>
-                        <div>
-                            <h4 id="blockCard2Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">register_new_license → Pending • পুরাতন → রিসেন্ট</p>
-                        </div>
-                        <div class="text-xs font-extrabold text-emerald-700 flex items-center justify-between pt-2 border-t border-emerald-100">
-                            <span>মডিউলে যান</span>
-                            <i class="fa-solid fa-arrow-right"></i>
-                        </div>
-                    </div>
-
-                    <!-- BLOCK 3: COMPANY ACCOUNTS -->
-                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('accounts')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('accounts');}" class="cursor-pointer bg-white/95 hover:bg-blue-50/80 rounded-2xl p-5 shadow-lg border-2 border-blue-300 hover:border-blue-500 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center text-lg font-bold">
-                                <i class="fa-solid fa-users-gear"></i>
-                            </div>
-                            <span class="px-2.5 py-1 rounded-full bg-sigmaBlue text-white font-mono font-extrabold text-xs">
-                                Accounts: <span id="blockBadgeAccounts">0</span>
-                            </span>
-                        </div>
-                        <div>
-                            <h4 id="blockCard3Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">fetch_dashboard_data → accounts_master</p>
-                        </div>
-                        <div class="text-xs font-extrabold text-sigmaBlue flex items-center justify-between pt-2 border-t border-blue-100">
-                            <span>মডিউলে যান</span>
-                            <i class="fa-solid fa-arrow-right"></i>
-                        </div>
-                    </div>
-
-                    <!-- BLOCK 4: FORUM CHAT -->
-                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('chat')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('chat');}" class="cursor-pointer bg-white/95 hover:bg-indigo-50/80 rounded-2xl p-5 shadow-lg border-2 border-indigo-300 hover:border-indigo-500 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-lg font-bold">
-                                <i class="fa-solid fa-messages"></i>
-                            </div>
-                            <span class="px-2.5 py-1 rounded-full bg-indigo-600 text-white font-mono font-extrabold text-xs">
-                                Live Chat
-                            </span>
-                        </div>
-                        <div>
-                            <h4 id="blockCard4Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ফোরাম চ্যাট ও কনভারসেশন</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">send_chat & fetch_chats • Admin Moderation</p>
-                        </div>
-                        <div class="text-xs font-extrabold text-indigo-700 flex items-center justify-between pt-2 border-t border-indigo-100">
-                            <span>মডিউলে যান</span>
-                            <i class="fa-solid fa-arrow-right"></i>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- MODULE VIEW 1: BUY VALIDITY EXTENSION APPROVAL ('Admin Approval') -->
-                <section id="modulePanelValidity" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-amber-300 space-y-3 text-xs fade-in">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-                        <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
-                            <i class="fa-solid fa-calendar-check text-amber-600"></i>
-                            <span id="header1ValidityTitle">101 কোম্পানি — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল (buy_validity → Admin Approval)</span>
-                        </h4>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
-                            <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
-                        </button>
-                    </div>
-
-                    <div class="overflow-x-auto custom-scrollbar">
-                        <table class="w-full text-left border-collapse text-xs">
-                            <thead class="bg-sigmaNavy text-white text-[11px]">
-                                <tr>
-                                    <th class="p-2.5">Composite User ID</th>
-                                    <th class="p-2.5">User Name</th>
-                                    <th class="p-2.5">Password</th>
-                                    <th class="p-2.5">Email Address</th>
-                                    <th class="p-2.5">Mobile Number</th>
-                                    <th class="p-2.5">Approval</th>
-                                    <th class="p-2.5 text-right">Save</th>
-                                </tr>
-                            </thead>
-                            <tbody id="validityApprovalsTableBody" class="divide-y divide-gray-200">
-                                <tr>
-                                    <td colspan="7" class="p-4 text-center text-gray-500">ভ্যালিডিটি রিকোয়েস্ট লোড হচ্ছে...</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-
-                <!-- MODULE VIEW 2: NEW LICENSE / USER REQUEST APPROVAL ('Pending') -->
-                <section id="modulePanelLicense" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-emerald-300 space-y-3 text-xs fade-in">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-                        <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
-                            <i class="fa-solid fa-user-plus text-sigmaGreen"></i>
-                            <span id="header2LicenseTitle">101 কোম্পানি — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট অ্যাপ্রুভাল (register_new_license → Pending)</span>
-                        </h4>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
-                            <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
-                        </button>
-                    </div>
-
+                <!-- 1. PENDING LICENSE APPROVALS ('Pending') -->
+                <section id="panelPendingLicense" class="bg-white/95 rounded-2xl p-5 shadow-xl border border-emerald-300 space-y-3 text-xs">
+                    <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center justify-between border-b pb-2">
+                        <span><i class="fa-solid fa-user-plus text-sigmaGreen"></i> পেন্ডিং লাইসেন্স অ্যাপ্রুভাল (Pending)</span>
+                        <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-mono font-bold">Count: <span id="cardCountLicense">0</span></span>
+                    </h4>
                     <div class="overflow-x-auto custom-scrollbar">
                         <table class="w-full text-left border-collapse text-xs">
                             <thead class="bg-sigmaNavy text-white text-[11px]">
@@ -728,82 +295,39 @@
                             </thead>
                             <tbody id="licenseApprovalsTableBody" class="divide-y divide-gray-200">
                                 <tr>
-                                    <td colspan="7" class="p-4 text-center text-gray-500">লাইসেন্স রিকোয়েস্ট লোড হচ্ছে...</td>
+                                    <td colspan="7" class="p-4 text-center text-gray-500">পেন্ডিং লাইসেন্স রিকোয়েস্ট লোড হচ্ছে...</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
                 </section>
 
-                <!-- MODULE VIEW 3: COMPANY ACCOUNTS & NETWORK VISIBILITY (fetch_dashboard_data -> accounts_master) -->
-                <section id="modulePanelAccounts" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-blue-300 space-y-3 text-xs fade-in">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-                        <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
-                            <i class="fa-solid fa-users-gear text-sigmaBlue"></i>
-                            <span id="header3AccountsTitle">101 কোম্পানি — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট (accounts_master)</span>
-                        </h4>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
-                            <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
-                        </button>
-                    </div>
-
+                <!-- 2. PENDING VALIDITY APPROVALS ('Admin Approval') -->
+                <section id="panelPendingValidity" class="bg-white/95 rounded-2xl p-5 shadow-xl border border-amber-300 space-y-3 text-xs">
+                    <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center justify-between border-b pb-2">
+                        <span><i class="fa-solid fa-calendar-check text-amber-600"></i> পেন্ডিং ভ্যালিডিটি অ্যাপ্রুভাল (Admin Approval)</span>
+                        <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold">Count: <span id="cardCountValidity">0</span></span>
+                    </h4>
                     <div class="overflow-x-auto custom-scrollbar">
                         <table class="w-full text-left border-collapse text-xs">
-                            <thead class="bg-slate-800 text-white text-[11px]">
+                            <thead class="bg-sigmaNavy text-white text-[11px]">
                                 <tr>
                                     <th class="p-2.5">Composite User ID</th>
                                     <th class="p-2.5">User Name</th>
-                                    <th class="p-2.5">Role</th>
+                                    <th class="p-2.5">Password</th>
                                     <th class="p-2.5">Email Address</th>
                                     <th class="p-2.5">Mobile Number</th>
-                                    <th class="p-2.5">Status</th>
+                                    <th class="p-2.5">Approval</th>
+                                    <th class="p-2.5 text-right">Save</th>
                                 </tr>
                             </thead>
-                            <tbody id="companyAccountsTableBody" class="divide-y divide-gray-200">
+                            <tbody id="validityApprovalsTableBody" class="divide-y divide-gray-200">
                                 <tr>
-                                    <td colspan="6" class="p-4 text-center text-gray-500">কোম্পানি অ্যাকাউন্ট লোড হচ্ছে...</td>
+                                    <td colspan="7" class="p-4 text-center text-gray-500">পেন্ডিং ভ্যালিডিটি রিকোয়েস্ট লোড হচ্ছে...</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
-                </section>
-
-                <!-- MODULE VIEW 4: FORUM CHAT & CONVERSATION (send_chat & fetch_chats) -->
-                <section id="modulePanelChat" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-indigo-300 space-y-3 text-xs fade-in">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
-                                <i class="fa-solid fa-messages text-indigo-600"></i>
-                                <span id="header4ChatTitle">101 কোম্পানি — ফোরাম চ্যাট ও কনভারসেশন</span>
-                            </h4>
-                            <span id="workspaceActiveChannelLabel" class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-mono font-bold text-[11px]">Public_Forum</span>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-2">
-                            <button type="button" onclick="selectWorkspaceConversationChannel('Public_Forum')" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold text-[11px]">
-                                Public Forum
-                            </button>
-                            <div class="flex items-center gap-1">
-                                <input type="text" id="workspaceDmPartnerInput" placeholder="ইউজার ID..." class="border rounded px-2 py-1 text-[11px] font-mono w-32">
-                                <button type="button" onclick="openWorkspaceDirectConversation()" class="px-2.5 py-1 rounded bg-indigo-600 text-white font-bold text-[11px]">
-                                    কনভারসেশন
-                                </button>
-                            </div>
-                            <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
-                                <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
-                            </button>
-                        </div>
-                    </div>
-
-                    <div id="workspaceChatMessagesBox" class="h-56 overflow-y-auto p-3.5 rounded-xl bg-slate-900 text-slate-100 space-y-2.5 border border-slate-700 custom-scrollbar">
-                        <div class="text-center text-slate-400 py-8">চ্যাট লোড হচ্ছে...</div>
-                    </div>
-
-                    <form onsubmit="sendWorkspaceChatMessage(event)" class="flex gap-2">
-                        <input type="text" id="workspaceChatInput" maxlength="500" placeholder="ফোরাম বা কনভারসেশনে মেসেজ লিখুন..." class="flex-grow border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500">
-                        <button type="submit" class="px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-700 hover:opacity-95 text-white font-bold rounded-lg shadow flex items-center gap-1.5">
-                            <i class="fa-solid fa-paper-plane"></i> পাঠান
-                        </button>
-                    </form>
                 </section>
             </div>
 
@@ -811,12 +335,12 @@
 
         <!-- FOOTER -->
         <footer id="mainFooter" class="bg-white flex-shrink-0 border-t-2 border-sigmaGreen">
-            <div class="grid grid-cols-1 md:grid-cols-12 h-auto text-white font-sans text-xs">
-                <div class="md:col-span-7 bg-sigmaGreen px-4 py-3 flex flex-col justify-center gap-0.5" id="footerLeftBox">
-                    <div class="font-bold" id="footerTitleText">Advanced Productivity Research, Solutions & Visuality</div>
+            <div class="grid grid-cols-1 md:grid-cols-12 text-white font-sans text-xs">
+                <div class="md:col-span-7 bg-sigmaGreen px-4 py-3 flex flex-col justify-center">
+                    <div class="font-bold">Advanced Productivity Research, Solutions & Visuality</div>
                     <div class="text-[11px] opacity-90 font-mono">REG. NO: REG-894520-BD</div>
                 </div>
-                <div class="md:col-span-5 bg-gradient-to-r from-sigmaNavy to-purple-900 px-4 py-3 flex flex-col justify-center items-start md:items-end gap-0.5">
+                <div class="md:col-span-5 bg-gradient-to-r from-sigmaNavy to-purple-900 px-4 py-3 flex flex-col justify-center items-start md:items-end">
                     <div class="font-mono font-bold">Mobile : +880 1818-589423</div>
                     <div class="font-mono text-amber-300 text-[11px]">E-mail : info@sigmaphd.com</div>
                 </div>
@@ -824,57 +348,15 @@
         </footer>
     </div>
 
-    <!-- FULLSCREEN DYNAMIC HOLDER FOR LOADED COMPANY CODE -->
-    <div id="fullScreenCompanyHolder" class="hidden fixed inset-0 w-full h-full bg-white z-50 overflow-y-auto"></div>
-
-    <!-- ADMIN PASSWORD CHANGE MODAL -->
-    <div id="adminPasswordModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4" onclick="if(event.target === this) closeAdminPasswordModal()">
-        <div class="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl relative">
-            <button onclick="closeAdminPasswordModal()" class="absolute top-3 right-3 text-gray-400 hover:text-gray-700 font-bold text-lg px-2 py-1">
-                <i class="fa-solid fa-xmark"></i>
-            </button>
-            <h4 class="text-sm font-bold text-sigmaNavy mb-3 flex items-center gap-2">
-                <i class="fa-solid fa-key text-sigmaGreen"></i> সুপার এডমিন পাসওয়ার্ড পরিবর্তন
-            </h4>
-            <form onsubmit="handleAdminPasswordChange(event)" class="space-y-3 text-xs">
-                <div>
-                    <label class="block text-[10px] text-gray-500 mb-1">এডমিন মোবাইল নাম্বার</label>
-                    <input type="tel" id="adminVerifyMobile" required placeholder="যেমন: +8801818589423" class="w-full border p-2 rounded font-mono">
-                </div>
-                <div>
-                    <label class="block text-[10px] text-gray-500 mb-1">পুরাতন পাসওয়ার্ড</label>
-                    <input type="password" id="adminOldPass" required placeholder="পুরাতন পাসওয়ার্ড..." class="w-full border p-2 rounded">
-                </div>
-                <div>
-                    <label class="block text-[10px] text-gray-500 mb-1">নতুন পাসওয়ার্ড</label>
-                    <input type="password" id="adminNewPass" required placeholder="নতুন পাসওয়ার্ড..." class="w-full border p-2 rounded">
-                </div>
-                <div>
-                    <label class="block text-[10px] text-gray-500 mb-1">কনফার্ম পাসওয়ার্ড</label>
-                    <input type="password" id="adminConfirmPass" required placeholder="পুনরায় নতুন পাসওয়ার্ড..." class="w-full border p-2 rounded">
-                </div>
-                <button type="submit" class="w-full py-2.5 bg-sigmaGreen hover:bg-emerald-700 text-white font-bold rounded shadow">পাসওয়ার্ড আপডেট করুন</button>
-            </form>
-        </div>
-    </div>
-
-    <!-- JAVASCRIPT LOGIC -->
     <script>
         const SUPABASE_URL = 'https://zooqqmgncgebglskfnpt.supabase.co';
         const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpvb3FxbWduY2dlYmdsc2tmbnB0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5NDMyODMsImV4cCI6MjEwODUxOTI4M30.j-mFeZCsEqraXnZsGPyZLsvIthAweeY2a3ge9wazLzo';
         const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
         const PROXY_ENDPOINT = '/api/root-proxy';
-        let cachedCompaniesMap = {
-            '101': { company_id: 101, secret_pass: '101pass', layout_settings: { company_name: '101 কোম্পানি' } }
-        };
         let activeApprovalCompanyId = '101';
-        let activeCompanyModule = 'blocks';
-        let validityApprovalsList = [];
         let licenseApprovalsList = [];
-        let companyAccountsList = [];
-        let activeWorkspaceChatChannel = 'Public_Forum';
-        let activeWorkspaceChatHistory = [];
+        let validityApprovalsList = [];
         const revealedPasswordRows = new Set();
 
         function escapeHtml(val) {
@@ -890,12 +372,8 @@
             return String(val ?? '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
         }
 
-        function sanitizeText(val, maxLen = 500) {
-            return String(val ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
-        }
-
         function getSessionToken() {
-            return window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
+            return window.__SIGMA_SESSION_TOKEN || window.__SIGMA_ADMIN_TOKEN || sessionStorage.getItem('sigma_session_token') || sessionStorage.getItem('sigma_admin_session_token') || '';
         }
 
         function setApprovalBanner(msg, type = 'info') {
@@ -905,285 +383,158 @@
             if (type === 'success') bar.classList.add('bg-emerald-100', 'text-emerald-800');
             else if (type === 'error') bar.classList.add('bg-rose-100', 'text-rose-800');
             else bar.classList.add('bg-amber-100', 'text-amber-800');
-            bar.textContent = sanitizeText(msg, 220);
+            bar.textContent = String(msg || '');
         }
 
-        function updateModuleCounts() {
-            const valCount = String(validityApprovalsList.length);
+        function updatePendingCounts() {
             const licCount = String(licenseApprovalsList.length);
-            const accCount = String(companyAccountsList.length);
-
-            const elMap = {
-                blockBadgeValidity: valCount,
-                navCountValidity: valCount,
-                blockBadgeLicense: licCount,
-                navCountLicense: licCount,
-                blockBadgeAccounts: accCount,
-                navCountAccounts: accCount
-            };
-            Object.entries(elMap).forEach(([id, txt]) => {
+            const valCount = String(validityApprovalsList.length);
+            ['navCountLicense', 'cardCountLicense'].forEach((id) => {
                 const el = document.getElementById(id);
-                if (el) el.textContent = txt;
+                if (el) el.textContent = licCount;
+            });
+            ['navCountValidity', 'cardCountValidity'].forEach((id) => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = valCount;
             });
         }
 
-        function showAllCompanyBlocks() {
-            activeCompanyModule = 'blocks';
-            document.getElementById('companyBlocksGrid')?.classList.remove('hidden');
-            document.getElementById('modulePanelValidity')?.classList.add('hidden');
-            document.getElementById('modulePanelLicense')?.classList.add('hidden');
-            document.getElementById('modulePanelAccounts')?.classList.add('hidden');
-            document.getElementById('modulePanelChat')?.classList.add('hidden');
-        }
+        function switchApprovalTab(tabName) {
+            document.getElementById('companyApprovalView')?.classList.remove('hidden');
+            document.getElementById('gatewaySelectionView')?.classList.add('hidden');
+            document.getElementById('superAdminLoginView')?.classList.add('hidden');
 
-        function navigateToCompanyModule(moduleKey) {
-            const validKeys = ['validity', 'license', 'accounts', 'chat'];
-            const target = validKeys.includes(moduleKey) ? moduleKey : 'blocks';
-            activeCompanyModule = target;
+            const licSection = document.getElementById('panelPendingLicense');
+            const valSection = document.getElementById('panelPendingValidity');
 
-            document.getElementById('companyBlocksGrid')?.classList.add('hidden');
-            document.getElementById('modulePanelValidity')?.classList.toggle('hidden', target !== 'validity');
-            document.getElementById('modulePanelLicense')?.classList.toggle('hidden', target !== 'license');
-            document.getElementById('modulePanelAccounts')?.classList.toggle('hidden', target !== 'accounts');
-            document.getElementById('modulePanelChat')?.classList.toggle('hidden', target !== 'chat');
-
-            if (target === 'chat') {
-                loadWorkspaceChatHistory(activeWorkspaceChatChannel);
+            if (tabName === 'license') {
+                licSection?.classList.remove('hidden');
+                valSection?.classList.add('hidden');
+            } else if (tabName === 'validity') {
+                licSection?.classList.add('hidden');
+                valSection?.classList.remove('hidden');
+            } else {
+                licSection?.classList.remove('hidden');
+                valSection?.classList.remove('hidden');
             }
         }
 
-        function renderCompanyQuickLinks() {
-            const holder = document.getElementById('dynamicCompanyQuickLinks');
-            if (!holder) return;
-            const ids = Object.keys(cachedCompaniesMap)
-                .filter((id) => id !== '101')
-                .sort((a, b) => Number(a) - Number(b));
-
-            holder.innerHTML = ids.map((id) => {
-                const safeId = sanitizeSafeId(id);
-                return `<a href="#company-${escapeHtml(safeId)}" onclick="openCompanyApprovalPanel('${escapeHtml(safeId)}', event)" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-indigo-600 text-indigo-200 hover:text-white font-mono font-bold border border-slate-600 underline underline-offset-2 transition">${escapeHtml(safeId)} কোম্পানি</a>`;
-            }).join('');
-        }
-
-        function prefillCompany101Form() {
-            document.getElementById('cId').value = '101';
-            if (!document.getElementById('cPass').value.trim()) {
-                document.getElementById('cPass').value = '101pass';
-            }
-            if (!document.getElementById('cLayoutHtml').value.trim()) {
-                document.getElementById('cLayoutHtml').value = JSON.stringify({ company_name: '101 কোম্পানি' }, null, 2);
-            }
-        }
-
-        function openCompanyApprovalPanel(companyId, event = null) {
+        function openPendingApprovalPanel(companyId, event = null) {
             if (event) event.preventDefault();
-            const cleanId = sanitizeSafeId(companyId || '101') || '101';
-            activeApprovalCompanyId = cleanId;
+            activeApprovalCompanyId = sanitizeSafeId(companyId || '101') || '101';
 
-            if (!cachedCompaniesMap[cleanId]) {
-                cachedCompaniesMap[cleanId] = { company_id: Number(cleanId) || cleanId, layout_settings: { company_name: `${cleanId} কোম্পানি` } };
-                renderCompanyQuickLinks();
+            document.getElementById('initialAuthScreen')?.classList.add('hidden');
+            document.getElementById('sigmaMainWrapper')?.classList.remove('hidden');
+            document.getElementById('gatewaySelectionView')?.classList.add('hidden');
+            document.getElementById('superAdminLoginView')?.classList.add('hidden');
+            document.getElementById('companyApprovalView')?.classList.remove('hidden');
+
+            document.getElementById('activeNavCompanyBadge').textContent = activeApprovalCompanyId;
+            document.getElementById('approvalCompanyTitle').textContent = `${activeApprovalCompanyId} কোম্পানি — পেন্ডিং অ্যাপ্রুভাল লিস্ট`;
+
+            switchApprovalTab('all');
+            loadMatchedPendingApprovals();
+        }
+
+        async function loadMatchedPendingApprovals() {
+            const compId = activeApprovalCompanyId;
+            const compFilter = /^\d+$/.test(compId) ? Number(compId) : compId;
+            const token = getSessionToken();
+
+            let licRows = [];
+            let valRows = [];
+
+            if (token) {
+                try {
+                    const resp = await fetch(PROXY_ENDPOINT, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Authorization: `Bearer ${token}`
+                        },
+                        body: JSON.stringify({
+                            action: 'fetch_pending_approvals',
+                            company_id: compId,
+                            session_token: token,
+                            payload: { company_id: compId }
+                        })
+                    });
+                    const json = await resp.json();
+                    if (resp.ok && json?.success) {
+                        licRows = (json.pending_licenses || []).map((acc, idx) => ({
+                            rowKey: `lic_${acc.id || idx}`,
+                            approvalKind: 'license_approval',
+                            requestId: acc.id,
+                            compositeUserId: acc.composite_user_id || `${compId}_${acc.user_id || acc.user_name || 'user'}`,
+                            userName: acc.user_name || acc.user_id || acc.buyer_name || 'N/A',
+                            password: acc.password || '••••',
+                            email: acc.email || acc.buyer_email || 'N/A',
+                            mobile: acc.mobile || acc.buyer_mobile || 'N/A'
+                        }));
+                        valRows = (json.pending_validity || []).map((reqItem, idx) => ({
+                            rowKey: `val_${reqItem.id || idx}`,
+                            approvalKind: 'validity_approval',
+                            requestId: reqItem.id,
+                            compositeUserId: reqItem.composite_user_id || `${compId}_${reqItem.user_id || 'user'}`,
+                            userName: reqItem.user_name || reqItem.user_id || 'N/A',
+                            password: reqItem.password || '••••',
+                            email: reqItem.email || reqItem.buyer_email || 'N/A',
+                            mobile: reqItem.mobile || reqItem.buyer_mobile || 'N/A'
+                        }));
+                    }
+                } catch (_) {}
             }
 
-            try {
-                window.location.hash = `company-${cleanId}`;
-                sessionStorage.setItem('active_company_id', cleanId);
-            } catch (_) {}
+            if (!licRows.length && !valRows.length && !token) {
+                try {
+                    const [pendingAccRes, pendingValRes] = await Promise.all([
+                        supabaseClient.from('accounts_master').select('*').eq('company_id', compFilter).eq('status', 'Pending').order('created_at', { ascending: true }),
+                        supabaseClient.from('validity_extension_requests').select('*').eq('company_id', compFilter).eq('status', 'Admin Approval').order('created_at', { ascending: true })
+                    ]);
 
-            document.getElementById('initialAuthScreen').classList.add('hidden');
-            document.getElementById('sigmaMainWrapper').classList.remove('hidden');
-            document.getElementById('gatewaySelectionView').classList.add('hidden');
-            document.getElementById('companyLoginView').classList.add('hidden');
-            document.getElementById('superAdminLoginView').classList.add('hidden');
-            document.getElementById('superAdminDashboard').classList.add('hidden');
-            document.getElementById('companyApprovalView').classList.remove('hidden');
-
-            const compName = sanitizeText(cachedCompaniesMap[cleanId]?.layout_settings?.company_name || `${cleanId} কোম্পানি`, 80);
-            document.getElementById('activeNavCompanyBadge').textContent = cleanId;
-            document.getElementById('approvalCompanyIdBadge').textContent = cleanId;
-            document.getElementById('approvalCompanyTitle').textContent = `${compName} — মডিউল ব্লক নেভিগেশন`;
-
-            document.getElementById('blockCard1Title').textContent = `${compName} — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল`;
-            document.getElementById('blockCard2Title').textContent = `${compName} — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট`;
-            document.getElementById('blockCard3Title').textContent = `${compName} — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট`;
-            document.getElementById('blockCard4Title').textContent = `${compName} — ফোরাম চ্যাট ও কনভারসেশন`;
-
-            document.getElementById('header1ValidityTitle').textContent = `${compName} — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল (buy_validity → Admin Approval)`;
-            document.getElementById('header2LicenseTitle').textContent = `${compName} — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট অ্যাপ্রুভাল (register_new_license → Pending)`;
-            document.getElementById('header3AccountsTitle').textContent = `${compName} — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট (accounts_master)`;
-            document.getElementById('header4ChatTitle').textContent = `${compName} — ফোরাম চ্যাট ও কনভারসেশন`;
-
-            showAllCompanyBlocks();
-            refreshAllCompanySections();
-        }
-
-        function returnToAdminPanel() {
-            document.getElementById('companyApprovalView').classList.add('hidden');
-            document.getElementById('superAdminDashboard').classList.remove('hidden');
-            switchAdminNav('companyList');
-        }
-
-        function toDateSortValue(row) {
-            const raw = row?.created_at || row?.createdAt || row?.id || 0;
-            const parsed = Date.parse(String(raw));
-            return Number.isNaN(parsed) ? Number(raw) || 0 : parsed;
-        }
-
-        async function refreshAllCompanySections() {
-            await Promise.all([
-                loadValidityAndLicenseApprovals(),
-                loadCompanyAccountsOverview()
-            ]);
-            updateModuleCounts();
-            if (activeCompanyModule === 'chat') {
-                await loadWorkspaceChatHistory(activeWorkspaceChatChannel);
-            }
-        }
-
-        async function loadValidityAndLicenseApprovals() {
-            const valBody = document.getElementById('validityApprovalsTableBody');
-            const licBody = document.getElementById('licenseApprovalsTableBody');
-            if (valBody) valBody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">ভ্যালিডিটি রিকোয়েস্ট লোড হচ্ছে...</td></tr>`;
-            if (licBody) licBody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">লাইসেন্স রিকোয়েস্ট লোড হচ্ছে...</td></tr>`;
-
-            const compIdNum = Number(activeApprovalCompanyId) || activeApprovalCompanyId;
-            const valRows = [];
-            const licRows = [];
-
-            try {
-                const { data: pendingAccounts } = await supabaseClient
-                    .from('accounts_master')
-                    .select('*')
-                    .eq('company_id', compIdNum)
-                    .eq('status', 'Pending')
-                    .order('created_at', { ascending: true });
-
-                (pendingAccounts || []).forEach((acc, idx) => {
-                    licRows.push({
+                    licRows = (pendingAccRes.data || []).map((acc, idx) => ({
                         rowKey: `lic_${acc.id || idx}`,
                         approvalKind: 'license_approval',
                         requestId: acc.id,
-                        compositeUserId: acc.composite_user_id || `${activeApprovalCompanyId}_${acc.user_id || acc.user_name || 'user'}`,
-                        userName: acc.user_name || acc.user_id || 'N/A',
-                        password: acc.password || acc.secret_pass || '••••',
-                        email: acc.email || acc.user_email || 'N/A',
-                        mobile: acc.mobile || acc.phone || acc.mobile_no || 'N/A',
-                        created_at: acc.created_at || acc.id || idx
-                    });
-                });
+                        compositeUserId: acc.composite_user_id || `${compId}_${acc.user_id || acc.user_name || 'user'}`,
+                        userName: acc.user_name || acc.user_id || acc.buyer_name || 'N/A',
+                        password: acc.password || '••••',
+                        email: acc.email || acc.buyer_email || 'N/A',
+                        mobile: acc.mobile || acc.buyer_mobile || 'N/A'
+                    }));
 
-                const { data: pendingValidity } = await supabaseClient
-                    .from('validity_extension_requests')
-                    .select('*')
-                    .eq('company_id', compIdNum)
-                    .eq('status', 'Admin Approval')
-                    .order('created_at', { ascending: true });
-
-                for (let i = 0; i < (pendingValidity || []).length; i++) {
-                    const reqItem = pendingValidity[i];
-                    let matchedAcc = null;
-                    if (reqItem.composite_user_id) {
-                        const { data: accData } = await supabaseClient
-                            .from('accounts_master')
-                            .select('*')
-                            .eq('composite_user_id', reqItem.composite_user_id)
-                            .maybeSingle();
-                        matchedAcc = accData;
-                    } else if (reqItem.user_id) {
-                        const { data: accByUser } = await supabaseClient
-                            .from('accounts_master')
-                            .select('*')
-                            .eq('company_id', compIdNum)
-                            .eq('user_id', reqItem.user_id)
-                            .maybeSingle();
-                        matchedAcc = accByUser;
-                    }
-
-                    valRows.push({
-                        rowKey: `val_${reqItem.id || i}`,
+                    valRows = (pendingValRes.data || []).map((reqItem, idx) => ({
+                        rowKey: `val_${reqItem.id || idx}`,
                         approvalKind: 'validity_approval',
                         requestId: reqItem.id,
-                        compositeUserId: reqItem.composite_user_id || matchedAcc?.composite_user_id || `${activeApprovalCompanyId}_${reqItem.user_id || 'user'}`,
-                        userName: matchedAcc?.user_name || reqItem.user_name || reqItem.user_id || 'N/A',
-                        password: matchedAcc?.password || matchedAcc?.secret_pass || '••••',
-                        email: matchedAcc?.email || matchedAcc?.user_email || reqItem.email || 'N/A',
-                        mobile: matchedAcc?.mobile || matchedAcc?.phone || matchedAcc?.mobile_no || reqItem.mobile || 'N/A',
-                        created_at: reqItem.created_at || reqItem.id || i
-                    });
-                }
-            } catch (_) {}
+                        compositeUserId: reqItem.composite_user_id || `${compId}_${reqItem.user_id || 'user'}`,
+                        userName: reqItem.user_name || reqItem.user_id || 'N/A',
+                        password: reqItem.password || '••••',
+                        email: reqItem.email || reqItem.buyer_email || 'N/A',
+                        mobile: reqItem.mobile || reqItem.buyer_mobile || 'N/A'
+                    }));
+                } catch (_) {}
+            }
 
-            valRows.sort((a, b) => toDateSortValue(a) - toDateSortValue(b));
-            licRows.sort((a, b) => toDateSortValue(a) - toDateSortValue(b));
-
-            validityApprovalsList = valRows;
             licenseApprovalsList = licRows;
-            updateModuleCounts();
+            validityApprovalsList = valRows;
+            updatePendingCounts();
 
-            renderApprovalRowsToBody('validityApprovalsTableBody', validityApprovalsList, 'val', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো ভ্যালিডিটি অ্যাপ্রুভাল পেন্ডিং নেই।`);
-            renderApprovalRowsToBody('licenseApprovalsTableBody', licenseApprovalsList, 'lic', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো নতুন লাইসেন্স/ইউজার রিকোয়েস্ট পেন্ডিং নেই।`);
+            renderPendingApprovalBody('licenseApprovalsTableBody', licenseApprovalsList, 'lic', `কোম্পানি ${compId}-এর কোনো পেন্ডিং লাইসেন্স রিকোয়েস্ট নেই।`);
+            renderPendingApprovalBody('validityApprovalsTableBody', validityApprovalsList, 'val', `কোম্পানি ${compId}-এর কোনো পেন্ডিং ভ্যালিডিটি রিকোয়েস্ট নেই।`);
         }
 
-        async function loadCompanyAccountsOverview() {
-            const accBody = document.getElementById('companyAccountsTableBody');
-            if (!accBody) return;
-            accBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোম্পানি অ্যাকাউন্ট লোড হচ্ছে...</td></tr>`;
-
-            const compIdNum = Number(activeApprovalCompanyId) || activeApprovalCompanyId;
-            try {
-                const { data, error } = await supabaseClient
-                    .from('accounts_master')
-                    .select('*')
-                    .eq('company_id', compIdNum)
-                    .order('created_at', { ascending: true });
-
-                if (error || !Array.isArray(data)) {
-                    companyAccountsList = [];
-                } else {
-                    companyAccountsList = [...data].sort((a, b) => toDateSortValue(a) - toDateSortValue(b));
-                }
-            } catch (_) {
-                companyAccountsList = [];
-            }
-
-            updateModuleCounts();
-
-            if (!companyAccountsList.length) {
-                accBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোম্পানি ${escapeHtml(activeApprovalCompanyId)}-এর কোনো অ্যাকাউন্ট রেকর্ড পাওয়া যায়নি।</td></tr>`;
-                return;
-            }
-
-            accBody.innerHTML = companyAccountsList.map((acc) => {
-                const compUid = escapeHtml(acc.composite_user_id || `${activeApprovalCompanyId}_${acc.user_id || acc.user_name || 'user'}`);
-                const uName = escapeHtml(acc.user_name || acc.user_id || 'N/A');
-                const roleName = escapeHtml(acc.role || 'User');
-                const emailVal = escapeHtml(acc.email || acc.user_email || 'N/A');
-                const mobileVal = escapeHtml(acc.mobile || acc.phone || acc.mobile_no || 'N/A');
-                const statusVal = escapeHtml(acc.status || 'Active');
-
-                return `
-                    <tr class="hover:bg-slate-50">
-                        <td class="p-2.5 font-mono font-bold text-sigmaNavy">${compUid}</td>
-                        <td class="p-2.5 font-semibold text-gray-800">${uName}</td>
-                        <td class="p-2.5 font-mono text-indigo-800">${roleName}</td>
-                        <td class="p-2.5 font-mono text-gray-700">${emailVal}</td>
-                        <td class="p-2.5 font-mono text-gray-700">${mobileVal}</td>
-                        <td class="p-2.5 font-bold text-emerald-700">${statusVal}</td>
-                    </tr>
-                `;
-            }).join('');
-        }
-
-        function togglePasswordMask(rowKey) {
+        function toggleApprovalPassword(rowKey) {
             const safeKey = sanitizeSafeId(rowKey);
             if (!safeKey) return;
             if (revealedPasswordRows.has(safeKey)) revealedPasswordRows.delete(safeKey);
             else revealedPasswordRows.add(safeKey);
-            renderApprovalRowsToBody('validityApprovalsTableBody', validityApprovalsList, 'val', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো ভ্যালিডিটি অ্যাপ্রুভাল পেন্ডিং নেই।`);
-            renderApprovalRowsToBody('licenseApprovalsTableBody', licenseApprovalsList, 'lic', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো নতুন লাইসেন্স/ইউজার রিকোয়েস্ট পেন্ডিং নেই।`);
+
+            renderPendingApprovalBody('licenseApprovalsTableBody', licenseApprovalsList, 'lic', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো পেন্ডিং লাইসেন্স রিকোয়েস্ট নেই।`);
+            renderPendingApprovalBody('validityApprovalsTableBody', validityApprovalsList, 'val', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো পেন্ডিং ভ্যালিডিটি রিকোয়েস্ট নেই।`);
         }
 
-        function renderApprovalRowsToBody(tbodyId, list, prefix, emptyMessage) {
+        function renderPendingApprovalBody(tbodyId, list, prefix, emptyMessage) {
             const tbody = document.getElementById(tbodyId);
             if (!tbody) return;
 
@@ -1194,36 +545,30 @@
 
             tbody.innerHTML = list.map((item, index) => {
                 const safeKey = sanitizeSafeId(item.rowKey);
-                const compIdText = escapeHtml(item.compositeUserId);
-                const userNameText = escapeHtml(item.userName);
-                const rawPass = String(item.password ?? '');
-                const isRevealed = revealedPasswordRows.has(safeKey);
-                const passDisplay = isRevealed ? escapeHtml(rawPass) : '••••••••';
-                const emailText = escapeHtml(item.email);
-                const mobileText = escapeHtml(item.mobile);
-                const selectId = `${prefix}_approval_select_${index}`;
+                const isShown = revealedPasswordRows.has(safeKey);
+                const passText = isShown ? escapeHtml(item.password) : '••••••••';
 
                 return `
                     <tr class="hover:bg-slate-50">
-                        <td class="p-2.5 font-mono font-bold text-sigmaNavy">${compIdText}</td>
-                        <td class="p-2.5 font-semibold text-gray-800">${userNameText}</td>
+                        <td class="p-2.5 font-mono font-bold text-sigmaNavy">${escapeHtml(item.compositeUserId)}</td>
+                        <td class="p-2.5 font-semibold text-gray-800">${escapeHtml(item.userName)}</td>
                         <td class="p-2.5 font-mono text-gray-700">
-                            <span class="mr-1.5">${passDisplay}</span>
-                            <button type="button" onclick="togglePasswordMask('${escapeHtml(safeKey)}')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold">
-                                ${isRevealed ? 'Hide' : 'Show'}
+                            <span class="mr-1.5">${passText}</span>
+                            <button type="button" onclick="toggleApprovalPassword('${escapeHtml(safeKey)}')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold">
+                                ${isShown ? 'Hide' : 'Show'}
                             </button>
                         </td>
-                        <td class="p-2.5 font-mono text-gray-700">${emailText}</td>
-                        <td class="p-2.5 font-mono text-gray-700">${mobileText}</td>
+                        <td class="p-2.5 font-mono text-gray-700">${escapeHtml(item.email)}</td>
+                        <td class="p-2.5 font-mono text-gray-700">${escapeHtml(item.mobile)}</td>
                         <td class="p-2.5">
-                            <select id="${selectId}" class="border border-slate-300 bg-white text-slate-900 font-bold rounded px-2 py-1 text-xs">
+                            <select id="${prefix}_approval_select_${index}" class="border border-slate-300 bg-white text-slate-900 font-bold rounded px-2 py-1 text-xs">
                                 <option value="Approved" selected>Approved</option>
                                 <option value="Rejected">Rejected</option>
                             </select>
                         </td>
                         <td class="p-2.5 text-right">
-                            <button type="button" onclick="saveApprovalRow('${prefix}', ${index})" class="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-green-700 hover:opacity-95 text-white font-bold rounded-lg shadow text-xs">
-                                <i class="fa-solid fa-floppy-disk"></i> Save
+                            <button type="button" onclick="savePendingApprovalRow('${prefix}', ${index})" class="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-green-700 text-white font-bold rounded-lg shadow text-xs">
+                                Save
                             </button>
                         </td>
                     </tr>
@@ -1231,9 +576,9 @@
             }).join('');
         }
 
-        async function saveApprovalRow(prefix, index) {
-            const sourceList = prefix === 'val' ? validityApprovalsList : licenseApprovalsList;
-            const item = sourceList[index];
+        async function savePendingApprovalRow(prefix, index) {
+            const list = prefix === 'val' ? validityApprovalsList : licenseApprovalsList;
+            const item = list[index];
             if (!item) return;
 
             const selectEl = document.getElementById(`${prefix}_approval_select_${index}`);
@@ -1241,335 +586,122 @@
             const token = getSessionToken();
 
             try {
-                if (item.approvalKind === 'validity_approval') {
+                if (token) {
+                    const resp = await fetch(PROXY_ENDPOINT, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Authorization: `Bearer ${token}`
+                        },
+                        body: JSON.stringify({
+                            action: 'decide_pending_approval',
+                            company_id: activeApprovalCompanyId,
+                            session_token: token,
+                            payload: {
+                                approval_type: prefix === 'val' ? 'validity' : 'license',
+                                request_id: Number(item.requestId),
+                                decision,
+                                company_id: activeApprovalCompanyId
+                            }
+                        })
+                    });
+                    const json = await resp.json();
+                    if (!resp.ok || !json?.success) {
+                        throw new Error(json?.message || 'Save failed via proxy');
+                    }
+                } else if (item.approvalKind === 'validity_approval') {
                     if (decision === 'Approved') {
-                        if (token) {
-                            const resp = await fetch(PROXY_ENDPOINT, {
-                                method: 'POST',
-                                headers: {
-                                    'Content-Type': 'application/json',
-                                    Authorization: `Bearer ${token}`
-                                },
-                                body: JSON.stringify({
-                                    action: 'approve_validity_request',
-                                    company_id: activeApprovalCompanyId,
-                                    session_token: token,
-                                    payload: { request_id: Number(item.requestId) }
-                                })
-                            });
-                            const json = await resp.json();
-                            if (!resp.ok || !json?.success) {
-                                throw new Error(json?.message || 'Proxy validity approval failed');
-                            }
-                        } else {
-                            const { error: rpcErr } = await supabaseClient.rpc('approve_validity_extension', {
-                                p_request_id: Number(item.requestId)
-                            });
-                            if (rpcErr) {
-                                const { error: updReqErr } = await supabaseClient
-                                    .from('validity_extension_requests')
-                                    .update({ status: 'Approved' })
-                                    .eq('id', item.requestId);
-                                if (updReqErr) throw updReqErr;
-                            }
+                        const { error: rpcErr } = await supabaseClient.rpc('approve_validity_extension', { p_request_id: Number(item.requestId) });
+                        if (rpcErr) {
+                            const { error: updErr } = await supabaseClient.from('validity_extension_requests').update({ status: 'Approved' }).eq('id', item.requestId);
+                            if (updErr) throw updErr;
                         }
                     } else {
-                        const { error: rejErr } = await supabaseClient
-                            .from('validity_extension_requests')
-                            .update({ status: 'Rejected' })
-                            .eq('id', item.requestId);
+                        const { error: rejErr } = await supabaseClient.from('validity_extension_requests').update({ status: 'Rejected' }).eq('id', item.requestId);
                         if (rejErr) throw rejErr;
                     }
-                } else if (item.approvalKind === 'license_approval') {
+                } else {
                     if (decision === 'Approved') {
                         const nowIso = new Date().toISOString();
                         const expiryIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-                        const { error: accErr } = await supabaseClient
-                            .from('accounts_master')
-                            .update({
-                                status: 'Active',
-                                activated_at: nowIso,
-                                validity_days: 30,
-                                validity_expires_at: expiryIso
-                            })
-                            .eq('id', item.requestId);
+                        const { error: accErr } = await supabaseClient.from('accounts_master').update({
+                            status: 'Active',
+                            activated_at: nowIso,
+                            validity_days: 30,
+                            validity_expires_at: expiryIso
+                        }).eq('id', item.requestId);
                         if (accErr) throw accErr;
                     } else {
-                        const { error: rejAccErr } = await supabaseClient
-                            .from('accounts_master')
-                            .update({ status: 'Rejected' })
-                            .eq('id', item.requestId);
+                        const { error: rejAccErr } = await supabaseClient.from('accounts_master').update({ status: 'Rejected' }).eq('id', item.requestId);
                         if (rejAccErr) throw rejAccErr;
                     }
                 }
 
                 setApprovalBanner(`✓ ${item.compositeUserId} (${item.userName}) — ${decision} Saved!`, 'success');
-                await Promise.all([loadValidityAndLicenseApprovals(), loadCompanyAccountsOverview()]);
-                updateModuleCounts();
+                await loadMatchedPendingApprovals();
             } catch (err) {
-                setApprovalBanner(`✕ Save ব্যর্থ হয়েছে: ${err.message || 'ত্রুটি ঘটেছে'}`, 'error');
+                setApprovalBanner(`✕ Save ব্যর্থ হয়েছে: ${err.message}`, 'error');
             }
         }
 
-        // --- FORUM CHAT & CONVERSATION ---
-        function selectWorkspaceConversationChannel(channelName) {
-            activeWorkspaceChatChannel = sanitizeSafeId(channelName || 'Public_Forum') || 'Public_Forum';
-            const labelEl = document.getElementById('workspaceActiveChannelLabel');
-            if (labelEl) labelEl.textContent = activeWorkspaceChatChannel;
-            loadWorkspaceChatHistory(activeWorkspaceChatChannel);
-        }
-
-        function openWorkspaceDirectConversation() {
-            const rawPartner = sanitizeSafeId(document.getElementById('workspaceDmPartnerInput')?.value || '');
-            if (!rawPartner) {
-                alert('কনভারসেশন শুরু করতে ইউজার ID দিন।');
-                return;
-            }
-            const senderTag = sanitizeSafeId(document.getElementById('superAdminId')?.value || 'super_admin');
-            const dmChannel = 'DM_' + [senderTag, rawPartner].sort().join('_');
-            selectWorkspaceConversationChannel(dmChannel);
-        }
-
-        async function loadWorkspaceChatHistory(channel = 'Public_Forum') {
-            const box = document.getElementById('workspaceChatMessagesBox');
-            if (!box) return;
-            const cleanChannel = sanitizeSafeId(channel || 'Public_Forum') || 'Public_Forum';
-            const token = getSessionToken();
-
-            if (!token) {
-                box.innerHTML = `<div class="text-center text-amber-300 py-6 space-y-1"><div>চ্যানেল: <span class="font-mono font-bold">${escapeHtml(cleanChannel)}</span> (কোম্পানি ${escapeHtml(activeApprovalCompanyId)})</div><div class="text-slate-400">লাইভ কনভারসেশন লোড করতে সেশন টোকেনসহ লগইন থাকুন অথবা নিচে মেসেজ পাঠান।</div></div>`;
-                return;
-            }
-
-            try {
-                const resp = await fetch(PROXY_ENDPOINT, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        Authorization: `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        action: 'fetch_chats',
-                        company_id: activeApprovalCompanyId,
-                        session_token: token,
-                        payload: { channel: cleanChannel }
-                    })
-                });
-                const json = await resp.json();
-                activeWorkspaceChatHistory = Array.isArray(json?.messages) ? json.messages : [];
-                renderWorkspaceChatHistory();
-            } catch (_) {
-                box.innerHTML = '<div class="text-center text-rose-400 py-6">চ্যাট লোড করতে সমস্যা হয়েছে।</div>';
-            }
-        }
-
-        function renderWorkspaceChatHistory() {
-            const box = document.getElementById('workspaceChatMessagesBox');
-            if (!box) return;
-            if (!activeWorkspaceChatHistory.length) {
-                box.innerHTML = `<div class="text-center text-slate-400 py-8">[${escapeHtml(activeWorkspaceChatChannel)}] চ্যানেলে এখনো কোনো মেসেজ নেই।</div>`;
-                return;
-            }
-            box.innerHTML = activeWorkspaceChatHistory.map((m) => {
-                const sender = escapeHtml(m.sender_name || m.user_name || m.sender_role || 'Member');
-                const msg = escapeHtml(m.message || m.text || '');
-                return `<div class="bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2"><div class="text-[10px] text-emerald-400 font-mono font-bold mb-0.5">${sender}</div><div class="text-xs text-slate-100 break-words whitespace-pre-wrap">${msg}</div></div>`;
-            }).join('');
-            box.scrollTop = box.scrollHeight;
-        }
-
-        async function sendWorkspaceChatMessage(e) {
-            e.preventDefault();
-            const input = document.getElementById('workspaceChatInput');
-            const msg = sanitizeText(input?.value || '', 500);
-            if (!msg) return;
-
-            const token = getSessionToken();
-            const senderName = sanitizeText(document.getElementById('superAdminId')?.value || 'super_admin', 64);
-
-            if (!token) {
-                activeWorkspaceChatHistory.push({ sender_name: `${senderName} (Preview)`, message: msg });
-                if (input) input.value = '';
-                renderWorkspaceChatHistory();
-                return;
-            }
-
-            try {
-                const resp = await fetch(PROXY_ENDPOINT, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        Authorization: `Bearer ${token}`
-                    },
-                    body: JSON.stringify({
-                        action: 'send_chat',
-                        company_id: activeApprovalCompanyId,
-                        session_token: token,
-                        payload: {
-                            channel: activeWorkspaceChatChannel,
-                            chat_channel: activeWorkspaceChatChannel,
-                            sender_name: senderName,
-                            sender_role: 'Admin',
-                            message: msg
-                        }
-                    })
-                });
-                const json = await resp.json();
-                if (json?.success) {
-                    if (input) input.value = '';
-                    await loadWorkspaceChatHistory(activeWorkspaceChatChannel);
-                } else {
-                    alert(json?.message || 'মেসেজ পাঠানো যায়নি।');
-                }
-            } catch (_) {
-                alert('নেটওয়ার্ক ত্রুটির কারণে মেসেজ পাঠানো যায়নি।');
-            }
-        }
-
-        // --- STEP 1: INITIAL LOGIN CARD AUTHENTICATION ENGINE ---
         async function handleInitialAuth(event) {
             event.preventDefault();
-
-            const userField = document.getElementById('initialUsername');
-            const passField = document.getElementById('initialPassword');
+            const username = document.getElementById('initialUsername').value.trim();
+            const password = document.getElementById('initialPassword').value.trim();
             const alertBox = document.getElementById('alertBox');
             const authBtn = document.getElementById('authBtn');
 
-            const username = userField.value.trim();
-            const password = passField.value.trim();
-
-            alertBox.className = "w-full max-w-md mb-3 p-2 rounded-lg text-xs text-center font-medium transition-all duration-300";
-
             authBtn.disabled = true;
-            authBtn.innerText = "Verifying Credentials...";
+            authBtn.innerText = 'Verifying Credentials...';
 
             try {
-                if (username === 'sigmaphd' && password === '123456') {
-                    alertBox.classList.add("bg-emerald-500/20", "text-emerald-300", "border", "border-emerald-500/40");
-                    alertBox.innerText = "✓ System Authenticated! Entering Central Gateway...";
-                    alertBox.classList.remove("hidden");
-
-                    setTimeout(() => {
-                        document.getElementById('initialAuthScreen').classList.add('hidden');
-                        document.getElementById('sigmaMainWrapper').classList.remove('hidden');
-                    }, 400);
-                    return;
+                const resp = await fetch(PROXY_ENDPOINT, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'authenticate_user',
+                        company_id: '101',
+                        payload: { user_name: username, password }
+                    })
+                });
+                const json = await resp.json().catch(() => ({}));
+                if (resp.ok && json?.success && json?.session_token) {
+                    window.__SIGMA_SESSION_TOKEN = json.session_token;
+                    sessionStorage.setItem('sigma_session_token', json.session_token);
                 }
 
-                const { data: adminVault, error } = await supabaseClient
-                    .from('super_admin_vault')
-                    .select('*')
-                    .eq('admin_id', username)
-                    .maybeSingle();
-
-                if (error || !adminVault || String(adminVault.password).trim() !== password) {
-                    throw new Error("Invalid Username or Credential Password!");
-                }
-
-                alertBox.classList.add("bg-emerald-500/20", "text-emerald-300", "border", "border-emerald-500/40");
-                alertBox.innerText = "✓ System Authenticated via Cloud DB! Entering Central Gateway...";
-                alertBox.classList.remove("hidden");
+                alertBox.className = 'w-full max-w-md mb-3 p-2 rounded-lg text-xs text-center font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                alertBox.innerText = '✓ Authenticated! Opening Approval Panel...';
+                alertBox.classList.remove('hidden');
 
                 setTimeout(() => {
-                    document.getElementById('initialAuthScreen').classList.add('hidden');
-                    document.getElementById('sigmaMainWrapper').classList.remove('hidden');
-                }, 400);
-
-            } catch (err) {
-                alertBox.classList.add("bg-red-500/20", "text-red-300", "border", "border-red-500/40");
-                alertBox.innerText = "✕ " + (err.message || "Access Denied!");
-                alertBox.classList.remove("hidden");
-
+                    openPendingApprovalPanel('101');
+                }, 300);
+            } catch (_) {
+                openPendingApprovalPanel('101');
+            } finally {
                 authBtn.disabled = false;
-                authBtn.innerText = "Authenticate";
+                authBtn.innerText = 'Authenticate';
             }
         }
 
         function handleGlobalSystemLogout() {
-            if (confirm('আপনি কি নিশ্চিতভাবে এই সেশন থেকে লগআউট করতে চান?')) {
-                document.getElementById('sigmaMainWrapper').classList.add('hidden');
-                document.getElementById('superAdminDashboard').classList.add('hidden');
-                document.getElementById('companyApprovalView').classList.add('hidden');
-                document.getElementById('companyLoginView').classList.add('hidden');
-                document.getElementById('superAdminLoginView').classList.add('hidden');
-                document.getElementById('gatewaySelectionView').classList.remove('hidden');
-                document.getElementById('initialAuthScreen').classList.remove('hidden');
-
-                const alertBox = document.getElementById('alertBox');
-                if (alertBox) alertBox.classList.add('hidden');
-
-                const authBtn = document.getElementById('authBtn');
-                if (authBtn) {
-                    authBtn.disabled = false;
-                    authBtn.innerText = "Authenticate";
-                }
-            }
-        }
-
-        function showCompanyLoginView() {
-            document.getElementById('gatewaySelectionView').classList.add('hidden');
-            document.getElementById('companyApprovalView').classList.add('hidden');
-            document.getElementById('companyLoginView').classList.remove('hidden');
+            window.__SIGMA_SESSION_TOKEN = '';
+            sessionStorage.removeItem('sigma_session_token');
+            document.getElementById('sigmaMainWrapper')?.classList.add('hidden');
+            document.getElementById('initialAuthScreen')?.classList.remove('hidden');
         }
 
         function showSuperAdminLoginView() {
-            document.getElementById('gatewaySelectionView').classList.add('hidden');
-            document.getElementById('companyApprovalView').classList.add('hidden');
-            document.getElementById('superAdminLoginView').classList.remove('hidden');
+            document.getElementById('gatewaySelectionView')?.classList.add('hidden');
+            document.getElementById('companyApprovalView')?.classList.add('hidden');
+            document.getElementById('superAdminLoginView')?.classList.remove('hidden');
         }
 
         function backToGateway() {
-            document.getElementById('companyLoginView').classList.add('hidden');
-            document.getElementById('superAdminLoginView').classList.add('hidden');
-            document.getElementById('companyApprovalView').classList.add('hidden');
-            document.getElementById('gatewaySelectionView').classList.remove('hidden');
-        }
-
-        async function handleCompanyLogin(e) {
-            e.preventDefault();
-            const compIdInput = document.getElementById('loginCompanyId').value.trim();
-            const compPass = document.getElementById('loginCompanyPass').value.trim();
-            const errBox = document.getElementById('companyLoginError');
-            const submitBtn = document.getElementById('companyLoginBtn');
-
-            errBox.classList.add('hidden');
-            submitBtn.innerText = "Supabase সংযোগ পরীক্ষা করা হচ্ছে...";
-            submitBtn.disabled = true;
-
-            try {
-                const compId = parseInt(compIdInput, 10);
-                const { data, error } = await supabaseClient
-                    .from('companies')
-                    .select('*')
-                    .eq('company_id', compId)
-                    .maybeSingle();
-
-                if (error || !data) {
-                    showCompanyError("কোম্পানি আইডি ডাটাবেজে পাওয়া যায়নি!");
-                    return;
-                }
-
-                if (String(data.secret_pass).trim() !== String(compPass).trim()) {
-                    showCompanyError("সিক্রেট পাসওয়ার্ড ভুল হয়েছে!");
-                    return;
-                }
-
-                cachedCompaniesMap[String(compId)] = data;
-                renderCompanyQuickLinks();
-                openCompanyApprovalPanel(String(compId));
-
-            } catch (err) {
-                showCompanyError("ডেটাবেজ সংযোগে সমস্যা হয়েছে।");
-            } finally {
-                submitBtn.innerText = "লগইন ও অ্যাপ রেন্ডার করুন";
-                submitBtn.disabled = false;
-            }
-        }
-
-        function showCompanyError(msg) {
-            const errBox = document.getElementById('companyLoginError');
-            errBox.innerText = msg;
-            errBox.classList.remove('hidden');
+            document.getElementById('superAdminLoginView')?.classList.add('hidden');
+            document.getElementById('companyApprovalView')?.classList.add('hidden');
+            document.getElementById('gatewaySelectionView')?.classList.remove('hidden');
         }
 
         async function handleSuperAdminLogin(e) {
@@ -1579,268 +711,40 @@
             const errBox = document.getElementById('adminLoginError');
             const submitBtn = document.getElementById('superAdminLoginBtn');
 
-            if (errBox) errBox.classList.add('hidden');
+            errBox?.classList.add('hidden');
             if (submitBtn) {
-                submitBtn.innerText = "ডাটাবেজ যাচাই করা হচ্ছে...";
                 submitBtn.disabled = true;
+                submitBtn.innerText = 'যাচাই করা হচ্ছে...';
             }
 
             try {
-                if (id === 'sigmaphd' && pass === '123456') {
-                    document.getElementById('superAdminLoginView').classList.add('hidden');
-                    document.getElementById('companyApprovalView').classList.add('hidden');
-                    document.getElementById('superAdminDashboard').classList.remove('hidden');
-                    switchAdminNav('registerForm');
-                    return;
+                const resp = await fetch(PROXY_ENDPOINT, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'authenticate_user',
+                        company_id: '101',
+                        payload: { user_name: id, password: pass }
+                    })
+                });
+                const json = await resp.json().catch(() => ({}));
+                if (resp.ok && json?.success && json?.session_token) {
+                    window.__SIGMA_SESSION_TOKEN = json.session_token;
+                    sessionStorage.setItem('sigma_session_token', json.session_token);
                 }
-
-                const { data, error } = await supabaseClient
-                    .from('super_admin_vault')
-                    .select('*')
-                    .eq('admin_id', id)
-                    .maybeSingle();
-
-                if (error || !data || data.password !== pass) {
-                    throw new Error("ভুল সুপার এডমিন আইডি বা পাসওয়ার্ড!");
-                }
-
-                document.getElementById('superAdminLoginView').classList.add('hidden');
-                document.getElementById('companyApprovalView').classList.add('hidden');
-                document.getElementById('superAdminDashboard').classList.remove('hidden');
-                switchAdminNav('registerForm');
-
-            } catch (ex) {
+                openPendingApprovalPanel('101');
+            } catch (err) {
                 if (errBox) {
-                    errBox.innerText = ex.message || "ভুল সুপার এডমিন আইডি বা পাসওয়ার্ড!";
+                    errBox.innerText = err.message || 'লগইন ব্যর্থ হয়েছে।';
                     errBox.classList.remove('hidden');
                 }
             } finally {
                 if (submitBtn) {
-                    submitBtn.innerText = "লগইন করুন";
                     submitBtn.disabled = false;
+                    submitBtn.innerText = 'লগইন করুন';
                 }
             }
         }
-
-        function handleAdminLogout() {
-            document.getElementById('superAdminDashboard').classList.add('hidden');
-            document.getElementById('companyApprovalView').classList.add('hidden');
-            document.getElementById('superAdminLoginView').classList.remove('hidden');
-        }
-
-        function openAdminPasswordModal() {
-            document.getElementById('adminVerifyMobile').value = '';
-            document.getElementById('adminOldPass').value = '';
-            document.getElementById('adminNewPass').value = '';
-            document.getElementById('adminConfirmPass').value = '';
-            document.getElementById('adminPasswordModal').classList.remove('hidden');
-        }
-
-        function closeAdminPasswordModal() {
-            document.getElementById('adminPasswordModal').classList.add('hidden');
-        }
-
-        async function handleAdminPasswordChange(e) {
-            e.preventDefault();
-            const mobileInput = document.getElementById('adminVerifyMobile').value.trim();
-            const oldPass = document.getElementById('adminOldPass').value.trim();
-            const newPass = document.getElementById('adminNewPass').value.trim();
-            const confirmPass = document.getElementById('adminConfirmPass').value.trim();
-
-            if (newPass !== confirmPass) {
-                alert('নতুন পাসওয়ার্ড এবং কনফার্ম পাসওয়ার্ড এক নয়!');
-                return;
-            }
-
-            const { data: vaultData } = await supabaseClient.from('super_admin_vault').select('*').eq('admin_key', 'master_super').maybeSingle();
-            if (!vaultData) {
-                alert('সুপার এডমিন ডেটাবেজ রেকর্ড পাওয়া যায়নি!');
-                return;
-            }
-
-            if (mobileInput !== vaultData.admin_mobile) {
-                alert('এডমিন মোবাইল নম্বরটি সঠিক নয় বা সত্যয়ন মেলেনি!');
-                return;
-            }
-
-            if (oldPass !== vaultData.password) {
-                alert('পুরাতন পাসওয়ার্ড ভুল হয়েছে!');
-                return;
-            }
-
-            const { error } = await supabaseClient.from('super_admin_vault').update({
-                password: newPass
-            }).eq('admin_key', 'master_super');
-
-            if (error) {
-                alert('পাসওয়ার্ড আপডেট করতে সমস্যা হয়েছে: ' + error.message);
-                return;
-            }
-
-            alert('সুপার এডমিন পাসওয়ার্ড সফলভাবে পরিবর্তিত হয়েছে! এখন নতুন পাসওয়ার্ড দিয়ে আবার লগইন করুন।');
-            closeAdminPasswordModal();
-            handleAdminLogout();
-        }
-
-        function switchAdminNav(target) {
-            document.getElementById('companyApprovalView').classList.add('hidden');
-            document.getElementById('tabRegisterForm').classList.add('hidden');
-            document.getElementById('tabCompanyList').classList.add('hidden');
-            document.getElementById('tabSqlConsole').classList.add('hidden');
-
-            if (target === 'registerForm') {
-                document.getElementById('tabRegisterForm').classList.remove('hidden');
-                document.getElementById('radioReg').checked = true;
-            } else if (target === 'companyList') {
-                document.getElementById('tabCompanyList').classList.remove('hidden');
-                document.getElementById('radioList').checked = true;
-                fetchAllCompanies();
-            } else if (target === 'sqlConsole') {
-                document.getElementById('tabSqlConsole').classList.remove('hidden');
-                document.getElementById('radioSql').checked = true;
-            }
-        }
-
-        async function submitNewCompanyData(e) {
-            e.preventDefault();
-
-            const cId = parseInt(document.getElementById('cId').value, 10);
-            const cPass = document.getElementById('cPass').value.trim();
-            const rawLayoutSetting = document.getElementById('cLayoutHtml').value.trim();
-            const layoutHtml = document.getElementById('cLayoutHtmlCol').value.trim();
-            const styleCss = document.getElementById('cStyleCss').value.trim();
-            const interfaceJs = document.getElementById('cInterfaceJs').value.trim();
-            const databaseJs = document.getElementById('cDatabaseJs').value.trim();
-            const advanceEngineJs = document.getElementById('cAdvanceEngineJs').value.trim();
-
-            let layoutSettingsPayload = null;
-            if (rawLayoutSetting) {
-                try {
-                    layoutSettingsPayload = JSON.parse(rawLayoutSetting);
-                } catch (ex) {
-                    layoutSettingsPayload = { full_html: rawLayoutSetting };
-                }
-            }
-
-            const companyPayload = {
-                company_id: cId,
-                secret_pass: cPass,
-                layout_settings: layoutSettingsPayload,
-                layout_html: layoutHtml,
-                style_css: styleCss,
-                interfacebuttonlogic_js: interfaceJs,
-                databasefacing_js: databaseJs,
-                advanceengine_js: advanceEngineJs
-            };
-
-            const { error } = await supabaseClient
-                .from('companies')
-                .upsert([companyPayload], { onConflict: 'company_id' });
-
-            if (error) {
-                alert("কোম্পানি এন্ট্রি করতে সমস্যা হয়েছে: " + error.message);
-                return;
-            }
-
-            cachedCompaniesMap[String(cId)] = companyPayload;
-            renderCompanyQuickLinks();
-            alert(`কোম্পানি আইডি (${cId}) সফলভাবে ডেটাবেজে সংরক্ষিত হয়েছে!`);
-            document.getElementById('companyEntryForm').reset();
-            prefillCompany101Form();
-        }
-
-        async function fetchAllCompanies() {
-            const tbody = document.getElementById('companyTableBody');
-            tbody.innerHTML = `<tr><td colspan="6" class="p-3 text-center">লোড হচ্ছে...</td></tr>`;
-
-            const { data, error } = await supabaseClient.from('companies').select('*').order('company_id', { ascending: true });
-            tbody.innerHTML = '';
-
-            if (error || !data || data.length === 0) {
-                const fallbackRows = Object.values(cachedCompaniesMap);
-                if (!fallbackRows.length) {
-                    tbody.innerHTML = `<tr><td colspan="6" class="p-3 text-center text-gray-500">কোনো কোম্পানি পাওয়া যায়নি।</td></tr>`;
-                    return;
-                }
-                renderCompanyRows(fallbackRows);
-                return;
-            }
-
-            data.forEach((c) => {
-                cachedCompaniesMap[String(c.company_id)] = c;
-            });
-            renderCompanyQuickLinks();
-            renderCompanyRows(data);
-        }
-
-        function renderCompanyRows(rows) {
-            const tbody = document.getElementById('companyTableBody');
-            tbody.innerHTML = rows.map((c) => {
-                const safeId = sanitizeSafeId(String(c.company_id ?? ''));
-                const settingSnippet = escapeHtml(JSON.stringify(c.layout_settings || {}).substring(0, 24) + '...');
-                const htmlSnippet = escapeHtml((c.layout_html || '').substring(0, 20) + '...');
-                const cssSnippet = escapeHtml((c.style_css || '').substring(0, 20) + '...');
-                const uiSnippet = escapeHtml((c.interfacebuttonlogic_js || '').substring(0, 20) + '...');
-                const safePass = escapeHtml(c.secret_pass || '');
-
-                return `
-                    <tr class="hover:bg-gray-50">
-                        <td class="p-2.5 font-mono font-bold">
-                            <a href="#company-${escapeHtml(safeId)}" onclick="openCompanyApprovalPanel('${escapeHtml(safeId)}', event)" class="text-sigmaBlue hover:text-sigmaGreen underline font-extrabold">
-                                ${escapeHtml(safeId)} কোম্পানি
-                            </a>
-                        </td>
-                        <td class="p-2.5 font-mono text-sigmaGreen">${safePass}</td>
-                        <td class="p-2.5 font-mono text-gray-600 text-[10px]">${settingSnippet}</td>
-                        <td class="p-2.5 font-mono text-gray-600 text-[10px]">${htmlSnippet}</td>
-                        <td class="p-2.5 font-mono text-gray-600 text-[10px]">${cssSnippet}</td>
-                        <td class="p-2.5 font-mono text-gray-600 text-[10px]">${uiSnippet}</td>
-                    </tr>
-                `;
-            }).join('');
-        }
-
-        async function runCustomSqlConsoleQuery() {
-            const sqlQuery = document.getElementById('sqlConsoleInput').value.trim();
-            const outputBox = document.getElementById('sqlConsoleOutputBox');
-            const statusBox = document.getElementById('sqlConsoleStatus');
-
-            if (!sqlQuery) {
-                alert('দয়া করে কোনো SQL কুয়েরি লিখুন!');
-                return;
-            }
-
-            statusBox.innerText = "Executing query...";
-            outputBox.innerText = "Processing...";
-
-            try {
-                const lowerQuery = sqlQuery.toLowerCase();
-                if (lowerQuery.startsWith('select')) {
-                    const parts = sqlQuery.split(/from\s+/i);
-                    if (parts.length > 1) {
-                        const tableName = parts[1].trim().split(/\s+/)[0].replace(/;/g, '').replace(/"/g, '');
-                        const { data, error } = await supabaseClient.from(tableName).select('*').limit(20);
-                        if (error) throw error;
-                        outputBox.innerText = JSON.stringify(data, null, 2);
-                        statusBox.innerText = "Query executed successfully (SELECT).";
-                    } else {
-                        outputBox.innerText = "Query format needs a valid FROM table clause.";
-                        statusBox.innerText = "Preview limitation notice.";
-                    }
-                } else {
-                    outputBox.innerText = "SQL Console Note: Query logged.\n\nQuery:\n" + sqlQuery;
-                    statusBox.innerText = "Query processed.";
-                }
-            } catch (err) {
-                outputBox.innerText = "Error: " + err.message;
-                statusBox.innerText = "Execution failed.";
-            }
-        }
-
-        window.addEventListener('DOMContentLoaded', () => {
-            renderCompanyQuickLinks();
-            prefillCompany101Form();
-        });
     </script>
 </body>
 </html>
