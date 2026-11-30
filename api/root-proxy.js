@@ -120,33 +120,7 @@ function extractDeleteIds(body, payload) {
 
     return raw
         .map((v) => (typeof v === 'object' && v !== null ? (v.id ?? v.row_id ?? v.entry_id) : v))
-        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
-        .map((v) => String(v).trim().slice(0, 64));
-}
-
-async function findRecipientAccount(recipientId, companyId) {
-    const cleanId = String(recipientId || '').trim().slice(0, 64);
-    if (!cleanId) return null;
-
-    const columns = 'id, user_id, user_name, composite_user_id, wallet_balance, status';
-    const candidates = [
-        { col: 'composite_user_id', val: cleanId },
-        { col: 'user_id', val: cleanId },
-        { col: 'user_name', val: cleanId }
-    ];
-
-    for (const c of candidates) {
-        const { data } = await supabaseServer
-            .from('accounts_master')
-            .select(columns)
-            .eq('company_id', companyId)
-            .eq(c.col, c.val)
-            .neq('status', 'Pending')
-            .limit(1)
-            .maybeSingle();
-        if (data) return data;
-    }
-    return null;
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '');
 }
 
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
@@ -174,77 +148,6 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
     }
 
     return { account, isExpired };
-}
-
-function isAdminRole(roleVal) {
-    const clean = String(roleVal || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
-    return clean === 'admin' || clean === 'superadmin';
-}
-
-function isSupervisorRow(row = {}) {
-    const roleStr = String(row.role || '').trim().toLowerCase();
-    const userStr = String(row.user_id || row.user_name || '').trim().toLowerCase();
-    return roleStr.includes('supervisor') || roleStr.includes('সুপারভাইজার') || userStr.includes('sup');
-}
-
-function normalizeCompanyFilter(rawCompanyId, fallback = '101') {
-    const targetCompId = String(rawCompanyId || fallback || '101').trim();
-    const compFilter = /^\d+$/.test(targetCompId) ? Number(targetCompId) : targetCompId;
-    return { targetCompId, compFilter };
-}
-
-async function findLoginAccount({ companyId, identifier, password }) {
-    const { compFilter, targetCompId } = normalizeCompanyFilter(companyId, '101');
-    const cleanId = String(identifier || '').trim();
-    const cleanPass = String(password || '').trim();
-
-    const searchCols = ['user_name', 'user_id', 'composite_user_id'];
-    for (const col of searchCols) {
-        const { data } = await supabaseServer
-            .from('accounts_master')
-            .select('*')
-            .eq('company_id', compFilter)
-            .eq(col, cleanId)
-            .limit(1)
-            .maybeSingle();
-
-        if (data && String(data.password || '').trim() === cleanPass) {
-            return data;
-        }
-    }
-
-    // Fallback if composite_user_id was typed directly without matching company_id filter
-    if (cleanId.includes('_')) {
-        const { data } = await supabaseServer
-            .from('accounts_master')
-            .select('*')
-            .eq('composite_user_id', cleanId)
-            .limit(1)
-            .maybeSingle();
-
-        if (data && String(data.password || '').trim() === cleanPass) {
-            return data;
-        }
-    }
-
-    // Fallback if company_id in DB was stored as text instead of int
-    if (typeof compFilter === 'number') {
-        for (const col of searchCols) {
-            const { data } = await supabaseServer
-                .from('accounts_master')
-                .select('*')
-                .eq('company_id', targetCompId)
-                .eq(col, cleanId)
-                .limit(1)
-                .maybeSingle();
-
-            if (data && String(data.password || '').trim() === cleanPass) {
-                return data;
-            }
-        }
-    }
-
-    return null;
 }
 
 export default async function handler(req, res) {
@@ -277,247 +180,50 @@ export default async function handler(req, res) {
 
         switch (action) {
             case 'authenticate_user': {
-                const userName = String(
-                    payload.user_name ?? payload.username ?? payload.user_id ?? body.user_name ?? body.username ?? ''
-                ).trim();
-                const password = String(payload.password ?? body.password ?? '').trim();
-
+                const userName = String(payload.user_name || '').trim();
+                const password = String(payload.password || '').trim();
                 if (!userName || !password) {
                     return res.status(200).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড উভয়ই দিন।' });
                 }
 
-                const matched = await findLoginAccount({
-                    companyId: payload.company_id || company_id,
-                    identifier: userName,
-                    password
-                });
+                const { data, error } = await supabaseServer
+                    .from('accounts_master')
+                    .select('*')
+                    .eq('company_id', company_id)
+                    .eq('user_name', userName)
+                    .eq('password', password)
+                    .single();
 
-                if (!matched) {
+                if (error || !data) {
                     return res.status(200).json({ success: false, message: 'ভুল ইউজারনেম অথবা পাসওয়ার্ড!' });
                 }
-                if (matched.status === 'Pending') {
+                if (data.status === 'Pending') {
                     return res.status(200).json({ success: false, message: 'আপনার অ্যাকাউন্টটি এখনো পেন্ডিং রয়েছে।' });
                 }
 
-                const expiryMs = getValidityExpiryMs(matched);
+                const expiryMs = getValidityExpiryMs(data);
                 const isExpired = !expiryMs || Date.now() >= expiryMs;
                 const sessionToken = signSessionToken({
-                    composite_user_id: matched.composite_user_id,
-                    company_id: matched.company_id,
-                    role: matched.role || 'User',
+                    composite_user_id: data.composite_user_id,
+                    company_id: data.company_id,
+                    role: data.role || 'User',
                     exp: Date.now() + 24 * 60 * 60 * 1000
                 });
 
-                const { password: _omit, ...safeUser } = matched;
+                const { password: _omit, ...safeUser } = data;
                 return res.status(200).json({
                     success: true,
                     session_token: sessionToken,
-                    coupon_code: safeUser.user_id || '',
                     user: {
                         ...safeUser,
-                        coupon_code: safeUser.user_id || '',
                         is_validity_expired: isExpired,
-                        pending_validity_days: Number(matched.pending_validity_days || 0),
-                        validity_approval_status: matched.validity_approval_status || 'NONE'
+                        pending_validity_days: Number(data.pending_validity_days || 0),
+                        validity_approval_status: data.validity_approval_status || 'NONE'
                     }
                 });
-            }
-
-            case 'fetch_supervisors_and_accounts': {
-                const { targetCompId, compFilter } = normalizeCompanyFilter(
-                    payload.company_id || company_id,
-                    actor?.company_id || '101'
-                );
-
-                let query = supabaseServer
-                    .from('accounts_master')
-                    .select('id, company_id, user_id, user_name, composite_user_id, role, status, buyer_name, buyer_mobile, buyer_email, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status, created_at')
-                    .eq('company_id', compFilter)
-                    .order('created_at', { ascending: true });
-
-                if (!isAdminRole(actor?.role)) {
-                    query = query.neq('status', 'Pending');
-                }
-
-                const { data, error } = await query;
-                if (error) throw error;
-
-                const rows = (data || []).map((acc) => ({
-                    ...acc,
-                    email: acc.buyer_email || acc.email || 'N/A',
-                    mobile: acc.buyer_mobile || acc.mobile || 'N/A',
-                    coupon_code: acc.user_id || ''
-                }));
-
-                const supervisors = rows.filter(isSupervisorRow);
-                const others = rows.filter((r) => !isSupervisorRow(r));
-
-                return res.status(200).json({
-                    success: true,
-                    company_id: targetCompId,
-                    supervisors,
-                    accounts: [...supervisors, ...others]
-                });
-            }
-
-            case 'fetch_pending_approvals': {
-                if (!isAdminRole(actor.role)) {
-                    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
-                }
-                const { targetCompId, compFilter } = normalizeCompanyFilter(
-                    payload.company_id || company_id,
-                    actor.company_id || '101'
-                );
-
-                const [pendingLicensesRes, pendingValidityRes] = await Promise.all([
-                    supabaseServer
-                        .from('accounts_master')
-                        .select('id, company_id, user_id, user_name, password, composite_user_id, role, status, buyer_name, buyer_mobile, buyer_email, created_at')
-                        .eq('company_id', compFilter)
-                        .eq('status', 'Pending')
-                        .order('created_at', { ascending: true }),
-                    supabaseServer
-                        .from('validity_extension_requests')
-                        .select('*')
-                        .eq('company_id', compFilter)
-                        .eq('status', 'Admin Approval')
-                        .order('created_at', { ascending: true })
-                ]);
-
-                if (pendingLicensesRes.error) throw pendingLicensesRes.error;
-                if (pendingValidityRes.error) throw pendingValidityRes.error;
-
-                const pendingLicenses = pendingLicensesRes.data || [];
-                const pendingValidity = pendingValidityRes.data || [];
-
-                const compositeKeys = [...new Set(pendingValidity.map((r) => r.composite_user_id).filter(Boolean))];
-                const accountLookupMap = new Map();
-                if (compositeKeys.length > 0) {
-                    const { data: matchedAccounts } = await supabaseServer
-                        .from('accounts_master')
-                        .select('composite_user_id, user_id, user_name, password, buyer_email, buyer_mobile')
-                        .in('composite_user_id', compositeKeys);
-                    for (const acc of matchedAccounts || []) {
-                        if (acc.composite_user_id) {
-                            accountLookupMap.set(String(acc.composite_user_id), acc);
-                        }
-                    }
-                }
-
-                const enrichedValidity = pendingValidity.map((reqRow) => {
-                    const acc = accountLookupMap.get(String(reqRow.composite_user_id || '')) || {};
-                    return {
-                        ...reqRow,
-                        user_name: reqRow.user_name || acc.user_name || acc.user_id || 'N/A',
-                        password: acc.password || '••••',
-                        email: reqRow.email || acc.buyer_email || 'N/A',
-                        mobile: reqRow.mobile || acc.buyer_mobile || 'N/A'
-                    };
-                });
-
-                return res.status(200).json({
-                    success: true,
-                    company_id: targetCompId,
-                    pending_licenses: pendingLicenses,
-                    pending_validity: enrichedValidity
-                });
-            }
-
-            case 'decide_pending_approval': {
-                if (!isAdminRole(actor.role)) {
-                    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
-                }
-
-                const approvalType = String(payload.approval_type || '').trim();
-                const decision = payload.decision === 'Rejected' ? 'Rejected' : 'Approved';
-                const requestId = Number(payload.request_id);
-                const { compFilter } = normalizeCompanyFilter(
-                    payload.company_id || company_id,
-                    actor.company_id || '101'
-                );
-
-                if (!requestId) {
-                    return res.status(200).json({ success: false, message: 'Request ID প্রয়োজন।' });
-                }
-
-                if (approvalType === 'license') {
-                    if (decision === 'Approved') {
-                        const nowIso = new Date().toISOString();
-                        const expiryIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-                        const { error } = await supabaseServer
-                            .from('accounts_master')
-                            .update({
-                                status: 'Active',
-                                activated_at: nowIso,
-                                validity_days: 30,
-                                validity_expires_at: expiryIso
-                            })
-                            .eq('id', requestId)
-                            .eq('company_id', compFilter);
-                        if (error) throw error;
-                    } else {
-                        const { error } = await supabaseServer
-                            .from('accounts_master')
-                            .update({ status: 'Rejected' })
-                            .eq('id', requestId)
-                            .eq('company_id', compFilter);
-                        if (error) throw error;
-                    }
-                    return res.status(200).json({ success: true, approval_type: 'license', decision });
-                }
-
-                if (approvalType === 'validity') {
-                    if (decision === 'Approved') {
-                        const { data, error } = await supabaseServer.rpc('approve_validity_extension', {
-                            p_request_id: requestId
-                        });
-                        if (error) throw error;
-                        return res.status(200).json({
-                            success: true,
-                            approval_type: 'validity',
-                            decision,
-                            approved: Array.isArray(data) ? data[0] : data
-                        });
-                    } else {
-                        const { data: reqRow } = await supabaseServer
-                            .from('validity_extension_requests')
-                            .select('id, account_id, days_requested')
-                            .eq('id', requestId)
-                            .eq('company_id', compFilter)
-                            .single();
-
-                        const { error } = await supabaseServer
-                            .from('validity_extension_requests')
-                            .update({ status: 'Rejected' })
-                            .eq('id', requestId)
-                            .eq('company_id', compFilter);
-                        if (error) throw error;
-
-                        if (reqRow?.account_id) {
-                            const { data: acc } = await supabaseServer
-                                .from('accounts_master')
-                                .select('pending_validity_days')
-                                .eq('id', reqRow.account_id)
-                                .single();
-                            const nextPending = Math.max(0, Number(acc?.pending_validity_days || 0) - Number(reqRow.days_requested || 0));
-                            await supabaseServer
-                                .from('accounts_master')
-                                .update({
-                                    pending_validity_days: nextPending,
-                                    validity_approval_status: nextPending > 0 ? 'Admin Approval' : 'Rejected'
-                                })
-                                .eq('id', reqRow.account_id);
-                        }
-
-                        return res.status(200).json({ success: true, approval_type: 'validity', decision });
-                    }
-                }
-
-                return res.status(200).json({ success: false, message: 'Invalid approval type.' });
             }
 
             case 'fetch_dashboard_data': {
-                const activeCompId = actor.company_id || company_id;
                 const [incExp, loansRec, loansPay, marketExp, accounts, chats] = await Promise.all([
                     supabaseServer.from('income_expense').select('*').eq('composite_user_id', compUserId)
                         .order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
@@ -529,9 +235,9 @@ export default async function handler(req, res) {
                         .eq('income_expense_type', 'expense').order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
                     supabaseServer.from('accounts_master')
                         .select('id, company_id, user_id, user_name, composite_user_id, role, status, lot_id, owner_id, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status')
-                        .eq('company_id', activeCompId),
+                        .eq('company_id', actor.company_id || company_id),
                     supabaseServer.from('forum_chat').select('*')
-                        .eq('company_id', activeCompId).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true })
+                        .eq('company_id', actor.company_id || company_id).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true })
                 ]);
 
                 const norm = (rows) => (rows || []).map((r) => ({
@@ -539,19 +245,13 @@ export default async function handler(req, res) {
                     loan_records_status: normalizeLoanStatus(r.loan_records_status, r.loan_records_settled_date)
                 }));
 
-                const accountRows = (accounts.data || []).map((acc) => ({
-                    ...acc,
-                    coupon_code: acc.user_id || ''
-                }));
-
                 return res.status(200).json({
                     success: true,
-                    coupon_code: actor.user_id || '',
                     income_expenses: incExp.data || [],
                     loans_receivable: norm(loansRec.data),
                     loans_payable: norm(loansPay.data),
                     daily_expenses: marketExp.data || [],
-                    accounts: accountRows,
+                    accounts: accounts.data || [],
                     public_chats: chats.data || []
                 });
             }
@@ -657,11 +357,10 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
                 }
 
-                const rawDir = String(rec.direction || rec.category || rec.loan_type || rec.loan_records_direction || 'receivable').trim().toLowerCase();
+                const rawDir = String(rec.direction || rec.category || rec.loan_type || rec.loan_records_direction || 'receivable').toLowerCase();
                 const direction = rawDir === 'payable' ? 'payable' : 'receivable';
                 const settledDate = rec.settled_date || rec.settle_date || rec.loan_records_settled_date || null;
                 const status = normalizeLoanStatus(rec.status ?? rec.loan_records_status ?? 'Due', settledDate);
-                const entryDate = rec.entry_date || rec.date || rec.loan_records_entry_date || new Date().toISOString().slice(0, 10);
 
                 const { data: inserted, error } = await supabaseServer
                     .from('loan_records')
@@ -670,7 +369,7 @@ export default async function handler(req, res) {
                         loan_records_direction: direction,
                         loan_records_description: desc,
                         loan_records_amount: amount,
-                        loan_records_entry_date: entryDate,
+                        loan_records_entry_date: rec.entry_date || rec.date || rec.loan_records_entry_date || new Date().toISOString().slice(0, 10),
                         loan_records_settled_date: settledDate,
                         loan_records_extra_amount: Number(rec.extra_amount ?? rec.loan_records_extra_amount ?? 0) || 0,
                         loan_records_status: status,
@@ -763,14 +462,7 @@ export default async function handler(req, res) {
             case 'delete_loans': {
                 const ids = extractDeleteIds(body, payload);
                 if (!ids.length) return res.status(400).json({ success: false, message: 'ids array is required.' });
-
-                const rawCat = String(body?.category ?? payload?.category ?? '').trim().toLowerCase();
-                let query = supabaseServer.from('loan_records').delete().in('id', ids).eq('composite_user_id', compUserId);
-                if (rawCat === 'payable' || rawCat === 'receivable') {
-                    query = query.eq('loan_records_direction', rawCat);
-                }
-
-                const { data, error } = await query.select('id');
+                const { data, error } = await supabaseServer.from('loan_records').delete().in('id', ids).eq('composite_user_id', compUserId).select('id');
                 if (error) throw error;
                 return res.status(200).json({ ok: true, success: true, deleted: (data || []).length, ids });
             }
@@ -908,10 +600,10 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'নাম ও মোবাইল নম্বর দিন।' });
                 }
 
-                const { compFilter } = normalizeCompanyFilter(payload.company_id || company_id, '101');
-                const adminId = `${compFilter}_admin`;
+                const compId = String(company_id || '101');
+                const adminId = `${compId}_admin`;
                 const { error } = await supabaseServer.from('accounts_master').insert([{
-                    company_id: compFilter,
+                    company_id: compId,
                     user_id: 'user_' + Math.floor(1000 + Math.random() * 9000),
                     user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
                     password: 'pass' + Math.floor(1000 + Math.random() * 9000),
@@ -993,7 +685,7 @@ export default async function handler(req, res) {
             }
 
             case 'approve_validity_request': {
-                if (!isAdminRole(actor.role)) {
+                if (!['Admin', 'SuperAdmin'].includes(String(actor.role || ''))) {
                     return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
                 }
                 const requestId = Number(payload.request_id);
@@ -1012,12 +704,15 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'সঠিক প্রাপক এবং অ্যামাউন্ট দিন।' });
                 }
 
-                const activeCompId = actor.company_id || company_id;
-                const recipient = await findRecipientAccount(recipientId, activeCompId);
-                if (!recipient) {
+                const { data: recipient, error: recErr } = await supabaseServer
+                    .from('accounts_master')
+                    .select('id, composite_user_id, wallet_balance')
+                    .or(`user_name.eq.${recipientId},user_id.eq.${recipientId},composite_user_id.eq.${recipientId}`)
+                    .single();
+                if (recErr || !recipient) {
                     return res.status(200).json({ success: false, message: 'প্রাপক পাওয়া যায়নি।' });
                 }
-                if (recipient.composite_user_id === compUserId || recipient.id === actor.id) {
+                if (recipient.composite_user_id === compUserId) {
                     return res.status(200).json({ success: false, message: 'নিজের অ্যাকাউন্টে ট্রান্সফার করা যাবে না।' });
                 }
 
@@ -1026,82 +721,28 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'পর্যাপ্ত ব্যালেন্স নেই!' });
                 }
 
-                const nextSenderBal = Number((senderBal - amount).toFixed(2));
-                const nextRecipientBal = Number((Number(recipient.wallet_balance || 0) + amount).toFixed(2));
+                await supabaseServer.from('accounts_master').update({ wallet_balance: senderBal - amount }).eq('id', actor.id);
+                await supabaseServer.from('accounts_master').update({ wallet_balance: Number(recipient.wallet_balance || 0) + amount }).eq('id', recipient.id);
 
-                const { error: senderErr } = await supabaseServer
-                    .from('accounts_master')
-                    .update({ wallet_balance: nextSenderBal })
-                    .eq('id', actor.id);
-                if (senderErr) throw senderErr;
-
-                const { error: recErr } = await supabaseServer
-                    .from('accounts_master')
-                    .update({ wallet_balance: nextRecipientBal })
-                    .eq('id', recipient.id);
-                if (recErr) {
-                    await supabaseServer.from('accounts_master').update({ wallet_balance: senderBal }).eq('id', actor.id);
-                    throw recErr;
-                }
-
-                return res.status(200).json({
-                    success: true,
-                    message: 'সফলভাবে ব্যালেন্স ট্রান্সফার সম্পন্ন হয়েছে!',
-                    wallet_balance: nextSenderBal
-                });
-            }
-
-            case 'fetch_chats': {
-                const channel = String(payload.channel || body.channel || payload.chat_channel || body.chat_channel || 'Public_Forum').trim();
-                const compId = actor.company_id || company_id;
-
-                const { data, error } = await supabaseServer
-                    .from('forum_chat')
-                    .select('*')
-                    .eq('company_id', compId)
-                    .eq('chat_channel', channel)
-                    .order('created_at', { ascending: true });
-
-                if (error) throw error;
-
-                return res.status(200).json({
-                    success: true,
-                    channel,
-                    messages: data || []
-                });
+                return res.status(200).json({ success: true, message: 'সফলভাবে ব্যালেন্স ট্রান্সফার সম্পন্ন হয়েছে!' });
             }
 
             case 'send_chat': {
                 const message = String(payload.message || '').trim();
-                const channel = String(payload.channel || payload.chat_channel || 'Public_Forum').trim();
+                const channel = String(payload.channel || 'Public_Forum').trim();
                 if (!message) return res.status(200).json({ success: false, message: 'মেসেজ খালি রাখা যাবে না।' });
 
-                const senderLabel = String(payload.user_name || payload.sender_name || actor.user_name || actor.user_id || compUserId || 'User').trim();
-                const insertPayload = {
-                    company_id: actor.company_id || company_id,
+                const { error } = await supabaseServer.from('forum_chat').insert([{
+                    company_id: actor.company_id,
                     user_id: actor.user_id,
                     composite_user_id: compUserId,
                     sender_role: actor.role || 'User',
                     chat_channel: channel,
                     message
-                };
-
-                const { data: insertedRow, error } = await supabaseServer
-                    .from('forum_chat')
-                    .insert([insertPayload])
-                    .select()
-                    .single();
+                }]);
                 if (error) throw error;
 
-                return res.status(200).json({
-                    success: true,
-                    message: 'Message dispatched.',
-                    data: {
-                        ...(insertedRow || insertPayload),
-                        sender_name: senderLabel,
-                        user_name: senderLabel
-                    }
-                });
+                return res.status(200).json({ success: true, message: 'Message dispatched.' });
             }
 
             default:
