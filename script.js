@@ -1,12 +1,11 @@
-const PROXY_ENDPOINTS = ['/api/route-proxy', '/api/root-proxy'];
+const PROXY_ENDPOINT = '/api/root-proxy';
 const TOKEN_KEYS = ['sigma_admin_session_token', 'sigma_session_token'];
 
 const approvalState = {
     companyId: '101',
     pendingLicenses: [],
     pendingValidity: [],
-    revealedKeys: new Set(),
-    activeProxy: null
+    revealedKeys: new Set()
 };
 
 export function setAdminSessionToken(token) {
@@ -71,49 +70,27 @@ async function callProxy(action, payload = {}, companyId = approvalState.company
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    const bodyStr = JSON.stringify({
-        action,
-        company_id: sanitizeId(companyId || '101') || '101',
-        session_token: token || undefined,
-        payload
+    const res = await fetch(PROXY_ENDPOINT, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            action,
+            company_id: sanitizeId(companyId || '101') || '101',
+            session_token: token || undefined,
+            payload
+        })
     });
 
-    const candidates = approvalState.activeProxy
-        ? [approvalState.activeProxy, ...PROXY_ENDPOINTS.filter((u) => u !== approvalState.activeProxy)]
-        : PROXY_ENDPOINTS;
-
-    let lastErr = null;
-    for (const url of candidates) {
-        try {
-            const res = await fetch(url, {
-                method: 'POST',
-                headers,
-                body: bodyStr
-            });
-
-            if (res.status === 404) {
-                lastErr = new Error(`Proxy route not found (${url})`);
-                continue;
-            }
-
-            const data = await res.json().catch(() => ({}));
-            approvalState.activeProxy = url;
-
-            if (data?.session_token) {
-                setAdminSessionToken(data.session_token);
-            }
-
-            if (!res.ok || data?.success === false) {
-                throw new Error(data?.message || `Proxy request failed (${res.status})`);
-            }
-
-            return data;
-        } catch (err) {
-            lastErr = err;
-        }
+    const data = await res.json().catch(() => ({}));
+    if (data?.session_token) {
+        setAdminSessionToken(data.session_token);
     }
 
-    throw lastErr || new Error('Proxy request failed');
+    if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || `Proxy request failed (${res.status})`);
+    }
+
+    return data;
 }
 
 export async function loginAdminForPendingApprovals(userName, password, companyId = '101') {
