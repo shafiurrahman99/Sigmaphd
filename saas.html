@@ -540,22 +540,25 @@
 
             </div>
 
-            <!-- 5. 4-HEADER COMPANY APPROVAL & CHAT PANEL (101 COMPANY TARGET) -->
+            <!-- 5. BLOCK-BASED COMPANY MODULE WORKSPACE (101 COMPANY TARGET) -->
             <div id="companyApprovalView" class="hidden space-y-4 fade-in w-full">
-                <!-- Company Top Menubar -->
+                <!-- Company Top Menubar & Module Navigation -->
                 <div class="bg-sigmaNavy text-white rounded-xl p-3.5 shadow-lg border border-emerald-500/40 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                     <div class="flex items-center gap-3">
                         <div class="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center font-mono font-extrabold text-sm shadow">
                             <span id="approvalCompanyIdBadge">101</span>
                         </div>
                         <div>
-                            <h3 id="approvalCompanyTitle" class="text-base font-extrabold text-white">101 কোম্পানি — অ্যাডমিন অ্যাপ্রুভাল ও সিস্টেম প্যানেল</h3>
-                            <p class="text-[11px] text-emerald-300 font-mono">Ascending Order (Oldest → Recent) • Approved / Rejected + Save</p>
+                            <h3 id="approvalCompanyTitle" class="text-base font-extrabold text-white">101 কোম্পানি — মডিউল ব্লক নেভিগেশন</h3>
+                            <p class="text-[11px] text-emerald-300 font-mono">Click Any Block / Nav Button to Open Module • Ascending (Oldest → Recent)</p>
                         </div>
                     </div>
                     <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <button type="button" onclick="showAllCompanyBlocks()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold border border-slate-600">
+                            <i class="fa-solid fa-border-all"></i> ব্লক মেনু
+                        </button>
                         <button type="button" onclick="refreshAllCompanySections()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow flex items-center gap-1">
-                            <i class="fa-solid fa-rotate"></i> সব রিফ্রেশ
+                            <i class="fa-solid fa-rotate"></i> রিফ্রেশ
                         </button>
                         <button type="button" onclick="returnToAdminPanel()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold border border-white/20">
                             <i class="fa-solid fa-arrow-left"></i> অ্যাডমিন প্যানেলে ফিরুন
@@ -563,16 +566,117 @@
                     </div>
                 </div>
 
+                <!-- QUICK MODULE NAVIGATION BAR -->
+                <div class="bg-white/95 rounded-xl p-2.5 shadow border border-slate-200 flex flex-wrap items-center gap-2 text-xs">
+                    <button type="button" id="navBtnBlockValidity" onclick="navigateToCompanyModule('validity')" class="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-extrabold border border-amber-300 transition">
+                        <i class="fa-solid fa-calendar-check"></i> ভ্যালিডিটি অ্যাপ্রুভাল (<span id="navCountValidity">0</span>)
+                    </button>
+                    <button type="button" id="navBtnBlockLicense" onclick="navigateToCompanyModule('license')" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-950 font-extrabold border border-emerald-300 transition">
+                        <i class="fa-solid fa-user-plus"></i> নতুন লাইসেন্স অ্যাপ্রুভাল (<span id="navCountLicense">0</span>)
+                    </button>
+                    <button type="button" id="navBtnBlockAccounts" onclick="navigateToCompanyModule('accounts')" class="px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-950 font-extrabold border border-blue-300 transition">
+                        <i class="fa-solid fa-users-gear"></i> কোম্পানি অ্যাকাউন্ট (<span id="navCountAccounts">0</span>)
+                    </button>
+                    <button type="button" id="navBtnBlockChat" onclick="navigateToCompanyModule('chat')" class="px-3 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-950 font-extrabold border border-indigo-300 transition">
+                        <i class="fa-solid fa-messages"></i> ফোরাম চ্যাট
+                    </button>
+                </div>
+
                 <div id="approvalActionStatusBar" class="hidden p-2.5 rounded-lg text-xs font-bold"></div>
 
-                <!-- HEADER 1: BUY VALIDITY EXTENSION APPROVAL ('Admin Approval') -->
-                <section class="bg-white/95 rounded-2xl p-5 shadow-xl border border-amber-300 space-y-3 text-xs">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                <!-- 4 CLICKABLE BLOCKS GRID (SHOWN WHEN ON BLOCK MENU) -->
+                <div id="companyBlocksGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <!-- BLOCK 1: BUY VALIDITY -->
+                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('validity')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('validity');}" class="cursor-pointer bg-white/95 hover:bg-amber-50/80 rounded-2xl p-5 shadow-lg border-2 border-amber-300 hover:border-amber-500 transition flex flex-col justify-between gap-3">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg font-bold">
+                                <i class="fa-solid fa-calendar-check"></i>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full bg-amber-500 text-white font-mono font-extrabold text-xs">
+                                Pending: <span id="blockBadgeValidity">0</span>
+                            </span>
+                        </div>
+                        <div>
+                            <h4 id="blockCard1Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল</h4>
+                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">buy_validity → Admin Approval • পুরাতন → রিসেন্ট</p>
+                        </div>
+                        <div class="text-xs font-extrabold text-amber-700 flex items-center justify-between pt-2 border-t border-amber-100">
+                            <span>মডিউলে যান</span>
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </div>
+                    </div>
+
+                    <!-- BLOCK 2: NEW LICENSE -->
+                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('license')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('license');}" class="cursor-pointer bg-white/95 hover:bg-emerald-50/80 rounded-2xl p-5 shadow-lg border-2 border-emerald-300 hover:border-emerald-500 transition flex flex-col justify-between gap-3">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg font-bold">
+                                <i class="fa-solid fa-user-plus"></i>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-xs">
+                                Pending: <span id="blockBadgeLicense">0</span>
+                            </span>
+                        </div>
+                        <div>
+                            <h4 id="blockCard2Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট</h4>
+                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">register_new_license → Pending • পুরাতন → রিসেন্ট</p>
+                        </div>
+                        <div class="text-xs font-extrabold text-emerald-700 flex items-center justify-between pt-2 border-t border-emerald-100">
+                            <span>মডিউলে যান</span>
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </div>
+                    </div>
+
+                    <!-- BLOCK 3: COMPANY ACCOUNTS -->
+                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('accounts')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('accounts');}" class="cursor-pointer bg-white/95 hover:bg-blue-50/80 rounded-2xl p-5 shadow-lg border-2 border-blue-300 hover:border-blue-500 transition flex flex-col justify-between gap-3">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="w-11 h-11 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center text-lg font-bold">
+                                <i class="fa-solid fa-users-gear"></i>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full bg-sigmaBlue text-white font-mono font-extrabold text-xs">
+                                Accounts: <span id="blockBadgeAccounts">0</span>
+                            </span>
+                        </div>
+                        <div>
+                            <h4 id="blockCard3Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট</h4>
+                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">fetch_dashboard_data → accounts_master</p>
+                        </div>
+                        <div class="text-xs font-extrabold text-sigmaBlue flex items-center justify-between pt-2 border-t border-blue-100">
+                            <span>মডিউলে যান</span>
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </div>
+                    </div>
+
+                    <!-- BLOCK 4: FORUM CHAT -->
+                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('chat')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('chat');}" class="cursor-pointer bg-white/95 hover:bg-indigo-50/80 rounded-2xl p-5 shadow-lg border-2 border-indigo-300 hover:border-indigo-500 transition flex flex-col justify-between gap-3">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="w-11 h-11 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-lg font-bold">
+                                <i class="fa-solid fa-messages"></i>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full bg-indigo-600 text-white font-mono font-extrabold text-xs">
+                                Live Chat
+                            </span>
+                        </div>
+                        <div>
+                            <h4 id="blockCard4Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ফোরাম চ্যাট ও কনভারসেশন</h4>
+                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">send_chat & fetch_chats • Admin Moderation</p>
+                        </div>
+                        <div class="text-xs font-extrabold text-indigo-700 flex items-center justify-between pt-2 border-t border-indigo-100">
+                            <span>মডিউলে যান</span>
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MODULE VIEW 1: BUY VALIDITY EXTENSION APPROVAL ('Admin Approval') -->
+                <section id="modulePanelValidity" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-amber-300 space-y-3 text-xs fade-in">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                         <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
                             <i class="fa-solid fa-calendar-check text-amber-600"></i>
                             <span id="header1ValidityTitle">101 কোম্পানি — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল (buy_validity → Admin Approval)</span>
                         </h4>
-                        <span class="text-[11px] font-mono text-gray-500">পুরাতন → রিসেন্ট</span>
+                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
+                            <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
+                        </button>
                     </div>
 
                     <div class="overflow-x-auto custom-scrollbar">
@@ -597,14 +701,16 @@
                     </div>
                 </section>
 
-                <!-- HEADER 2: NEW LICENSE / USER REQUEST APPROVAL ('Pending') -->
-                <section class="bg-white/95 rounded-2xl p-5 shadow-xl border border-emerald-300 space-y-3 text-xs">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                <!-- MODULE VIEW 2: NEW LICENSE / USER REQUEST APPROVAL ('Pending') -->
+                <section id="modulePanelLicense" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-emerald-300 space-y-3 text-xs fade-in">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                         <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
                             <i class="fa-solid fa-user-plus text-sigmaGreen"></i>
                             <span id="header2LicenseTitle">101 কোম্পানি — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট অ্যাপ্রুভাল (register_new_license → Pending)</span>
                         </h4>
-                        <span class="text-[11px] font-mono text-gray-500">পুরাতন → রিসেন্ট</span>
+                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
+                            <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
+                        </button>
                     </div>
 
                     <div class="overflow-x-auto custom-scrollbar">
@@ -629,14 +735,16 @@
                     </div>
                 </section>
 
-                <!-- HEADER 3: COMPANY ACCOUNTS & NETWORK VISIBILITY (fetch_dashboard_data -> accounts_master) -->
-                <section class="bg-white/95 rounded-2xl p-5 shadow-xl border border-blue-300 space-y-3 text-xs">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                <!-- MODULE VIEW 3: COMPANY ACCOUNTS & NETWORK VISIBILITY (fetch_dashboard_data -> accounts_master) -->
+                <section id="modulePanelAccounts" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-blue-300 space-y-3 text-xs fade-in">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                         <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
                             <i class="fa-solid fa-users-gear text-sigmaBlue"></i>
                             <span id="header3AccountsTitle">101 কোম্পানি — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট (accounts_master)</span>
                         </h4>
-                        <span class="text-[11px] font-mono text-gray-500">পুরাতন → রিসেন্ট</span>
+                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
+                            <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
+                        </button>
                     </div>
 
                     <div class="overflow-x-auto custom-scrollbar">
@@ -660,8 +768,8 @@
                     </div>
                 </section>
 
-                <!-- HEADER 4: FORUM CHAT & CONVERSATION (send_chat & fetch_chats) -->
-                <section class="bg-white/95 rounded-2xl p-5 shadow-xl border border-indigo-300 space-y-3 text-xs">
+                <!-- MODULE VIEW 4: FORUM CHAT & CONVERSATION (send_chat & fetch_chats) -->
+                <section id="modulePanelChat" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-indigo-300 space-y-3 text-xs fade-in">
                     <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                         <div class="flex items-center gap-2 flex-wrap">
                             <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
@@ -680,6 +788,9 @@
                                     কনভারসেশন
                                 </button>
                             </div>
+                            <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
+                                <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
+                            </button>
                         </div>
                     </div>
 
@@ -758,6 +869,7 @@
             '101': { company_id: 101, secret_pass: '101pass', layout_settings: { company_name: '101 কোম্পানি' } }
         };
         let activeApprovalCompanyId = '101';
+        let activeCompanyModule = 'blocks';
         let validityApprovalsList = [];
         let licenseApprovalsList = [];
         let companyAccountsList = [];
@@ -794,6 +906,50 @@
             else if (type === 'error') bar.classList.add('bg-rose-100', 'text-rose-800');
             else bar.classList.add('bg-amber-100', 'text-amber-800');
             bar.textContent = sanitizeText(msg, 220);
+        }
+
+        function updateModuleCounts() {
+            const valCount = String(validityApprovalsList.length);
+            const licCount = String(licenseApprovalsList.length);
+            const accCount = String(companyAccountsList.length);
+
+            const elMap = {
+                blockBadgeValidity: valCount,
+                navCountValidity: valCount,
+                blockBadgeLicense: licCount,
+                navCountLicense: licCount,
+                blockBadgeAccounts: accCount,
+                navCountAccounts: accCount
+            };
+            Object.entries(elMap).forEach(([id, txt]) => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = txt;
+            });
+        }
+
+        function showAllCompanyBlocks() {
+            activeCompanyModule = 'blocks';
+            document.getElementById('companyBlocksGrid')?.classList.remove('hidden');
+            document.getElementById('modulePanelValidity')?.classList.add('hidden');
+            document.getElementById('modulePanelLicense')?.classList.add('hidden');
+            document.getElementById('modulePanelAccounts')?.classList.add('hidden');
+            document.getElementById('modulePanelChat')?.classList.add('hidden');
+        }
+
+        function navigateToCompanyModule(moduleKey) {
+            const validKeys = ['validity', 'license', 'accounts', 'chat'];
+            const target = validKeys.includes(moduleKey) ? moduleKey : 'blocks';
+            activeCompanyModule = target;
+
+            document.getElementById('companyBlocksGrid')?.classList.add('hidden');
+            document.getElementById('modulePanelValidity')?.classList.toggle('hidden', target !== 'validity');
+            document.getElementById('modulePanelLicense')?.classList.toggle('hidden', target !== 'license');
+            document.getElementById('modulePanelAccounts')?.classList.toggle('hidden', target !== 'accounts');
+            document.getElementById('modulePanelChat')?.classList.toggle('hidden', target !== 'chat');
+
+            if (target === 'chat') {
+                loadWorkspaceChatHistory(activeWorkspaceChatChannel);
+            }
         }
 
         function renderCompanyQuickLinks() {
@@ -845,12 +1001,19 @@
             const compName = sanitizeText(cachedCompaniesMap[cleanId]?.layout_settings?.company_name || `${cleanId} কোম্পানি`, 80);
             document.getElementById('activeNavCompanyBadge').textContent = cleanId;
             document.getElementById('approvalCompanyIdBadge').textContent = cleanId;
-            document.getElementById('approvalCompanyTitle').textContent = `${compName} — অ্যাডমিন অ্যাপ্রুভাল ও সিস্টেম প্যানেল`;
+            document.getElementById('approvalCompanyTitle').textContent = `${compName} — মডিউল ব্লক নেভিগেশন`;
+
+            document.getElementById('blockCard1Title').textContent = `${compName} — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল`;
+            document.getElementById('blockCard2Title').textContent = `${compName} — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট`;
+            document.getElementById('blockCard3Title').textContent = `${compName} — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট`;
+            document.getElementById('blockCard4Title').textContent = `${compName} — ফোরাম চ্যাট ও কনভারসেশন`;
+
             document.getElementById('header1ValidityTitle').textContent = `${compName} — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল (buy_validity → Admin Approval)`;
             document.getElementById('header2LicenseTitle').textContent = `${compName} — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট অ্যাপ্রুভাল (register_new_license → Pending)`;
             document.getElementById('header3AccountsTitle').textContent = `${compName} — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট (accounts_master)`;
             document.getElementById('header4ChatTitle').textContent = `${compName} — ফোরাম চ্যাট ও কনভারসেশন`;
 
+            showAllCompanyBlocks();
             refreshAllCompanySections();
         }
 
@@ -869,9 +1032,12 @@
         async function refreshAllCompanySections() {
             await Promise.all([
                 loadValidityAndLicenseApprovals(),
-                loadCompanyAccountsOverview(),
-                loadWorkspaceChatHistory(activeWorkspaceChatChannel)
+                loadCompanyAccountsOverview()
             ]);
+            updateModuleCounts();
+            if (activeCompanyModule === 'chat') {
+                await loadWorkspaceChatHistory(activeWorkspaceChatChannel);
+            }
         }
 
         async function loadValidityAndLicenseApprovals() {
@@ -885,7 +1051,6 @@
             const licRows = [];
 
             try {
-                // 1. Pending License / User Requests (register_new_license -> status = 'Pending')
                 const { data: pendingAccounts } = await supabaseClient
                     .from('accounts_master')
                     .select('*')
@@ -907,7 +1072,6 @@
                     });
                 });
 
-                // 2. Pending Validity Extension Requests (buy_validity -> status = 'Admin Approval')
                 const { data: pendingValidity } = await supabaseClient
                     .from('validity_extension_requests')
                     .select('*')
@@ -954,6 +1118,7 @@
 
             validityApprovalsList = valRows;
             licenseApprovalsList = licRows;
+            updateModuleCounts();
 
             renderApprovalRowsToBody('validityApprovalsTableBody', validityApprovalsList, 'val', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো ভ্যালিডিটি অ্যাপ্রুভাল পেন্ডিং নেই।`);
             renderApprovalRowsToBody('licenseApprovalsTableBody', licenseApprovalsList, 'lic', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো নতুন লাইসেন্স/ইউজার রিকোয়েস্ট পেন্ডিং নেই।`);
@@ -980,6 +1145,8 @@
             } catch (_) {
                 companyAccountsList = [];
             }
+
+            updateModuleCounts();
 
             if (!companyAccountsList.length) {
                 accBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোম্পানি ${escapeHtml(activeApprovalCompanyId)}-এর কোনো অ্যাকাউন্ট রেকর্ড পাওয়া যায়নি।</td></tr>`;
@@ -1138,6 +1305,7 @@
 
                 setApprovalBanner(`✓ ${item.compositeUserId} (${item.userName}) — ${decision} Saved!`, 'success');
                 await Promise.all([loadValidityAndLicenseApprovals(), loadCompanyAccountsOverview()]);
+                updateModuleCounts();
             } catch (err) {
                 setApprovalBanner(`✕ Save ব্যর্থ হয়েছে: ${err.message || 'ত্রুটি ঘটেছে'}`, 'error');
             }
