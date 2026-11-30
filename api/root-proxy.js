@@ -9,6 +9,23 @@ const supabaseServer = createClient(
 const RATE_PER_MONTH = 100; // 1 month (30 days) = ৳100
 const SESSION_SECRET = process.env.SESSION_SECRET || 'CHANGE_THIS_IN_ENV';
 
+function computeFixedCouponCode(userId, fallbackMobile = '') {
+    const cleanUid = String(userId ?? '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '')
+        .slice(0, 24);
+
+    if (cleanUid) {
+        return cleanUid.startsWith('SIGMA_') || cleanUid.startsWith('SIGMA-')
+            ? cleanUid
+            : `SIGMA_${cleanUid}`;
+    }
+
+    const digits = String(fallbackMobile ?? '').replace(/\D/g, '').slice(-4);
+    return `SIGMA_${digits || '0000'}`;
+}
+
 function signSessionToken(payloadObj) {
     const data = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
     const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
@@ -211,11 +228,14 @@ export default async function handler(req, res) {
                 });
 
                 const { password: _omit, ...safeUser } = data;
+                const fixedCoupon = computeFixedCouponCode(data.user_id, data.buyer_mobile);
                 return res.status(200).json({
                     success: true,
                     session_token: sessionToken,
                     user: {
                         ...safeUser,
+                        coupon_code: data.coupon_code || fixedCoupon,
+                        fixed_coupon_code: fixedCoupon,
                         is_validity_expired: isExpired,
                         pending_validity_days: Number(data.pending_validity_days || 0),
                         validity_approval_status: data.validity_approval_status || 'NONE'
@@ -234,7 +254,7 @@ export default async function handler(req, res) {
                     supabaseServer.from('income_expense').select('*').eq('composite_user_id', compUserId)
                         .eq('income_expense_type', 'expense').order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
                     supabaseServer.from('accounts_master')
-                        .select('id, company_id, user_id, user_name, composite_user_id, role, status, lot_id, owner_id, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status')
+                        .select('id, company_id, user_id, user_name, password, composite_user_id, role, status, lot_id, owner_id, buyer_mobile, coupon_code, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status')
                         .eq('company_id', actor.company_id || company_id),
                     supabaseServer.from('forum_chat').select('*')
                         .eq('company_id', actor.company_id || company_id).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true })
@@ -245,13 +265,22 @@ export default async function handler(req, res) {
                     loan_records_status: normalizeLoanStatus(r.loan_records_status, r.loan_records_settled_date)
                 }));
 
+                const normalizedAccounts = (accounts.data || []).map((acc) => {
+                    const fixedCoupon = computeFixedCouponCode(acc.user_id, acc.buyer_mobile);
+                    return {
+                        ...acc,
+                        coupon_code: acc.coupon_code || fixedCoupon,
+                        fixed_coupon_code: fixedCoupon
+                    };
+                });
+
                 return res.status(200).json({
                     success: true,
                     income_expenses: incExp.data || [],
                     loans_receivable: norm(loansRec.data),
                     loans_payable: norm(loansPay.data),
                     daily_expenses: marketExp.data || [],
-                    accounts: accounts.data || [],
+                    accounts: normalizedAccounts,
                     public_chats: chats.data || []
                 });
             }
@@ -514,19 +543,23 @@ export default async function handler(req, res) {
                 if (!lotId) return res.status(200).json({ success: false, message: 'Lot ID প্রয়োজন।' });
 
                 const compId = actor.company_id || company_id;
-                const rows = Array.from({ length: qty }, (_, i) => ({
-                    company_id: compId,
-                    user_id: `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`,
-                    user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
-                    password: 'pass' + Math.floor(1000 + Math.random() * 9000),
-                    role: 'User',
-                    status: 'In_Stock',
-                    request_type: 'Lot',
-                    lot_id: lotId,
-                    owner_id: compUserId,
-                    upline_id: compUserId,
-                    wallet_balance: 0.0
-                }));
+                const rows = Array.from({ length: qty }, (_, i) => {
+                    const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
+                    return {
+                        company_id: compId,
+                        user_id: generatedUserId,
+                        user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
+                        password: 'pass' + Math.floor(1000 + Math.random() * 9000),
+                        coupon_code: computeFixedCouponCode(generatedUserId),
+                        role: 'User',
+                        status: 'In_Stock',
+                        request_type: 'Lot',
+                        lot_id: lotId,
+                        owner_id: compUserId,
+                        upline_id: compUserId,
+                        wallet_balance: 0.0
+                    };
+                });
 
                 const { error } = await supabaseServer.from('accounts_master').insert(rows);
                 if (error) throw error;
@@ -534,12 +567,12 @@ export default async function handler(req, res) {
             }
 
             case 'process_id_sale_cashback': {
-                const { sold_item_id, buyer_name, buyer_mobile, buyer_email, coupon_code } = payload;
+                const { sold_item_id, buyer_name, buyer_mobile, buyer_email } = payload;
                 if (!sold_item_id) return res.status(200).json({ success: false, message: 'Sold item required.' });
 
                 const { data: soldItem, error: soldErr } = await supabaseServer
                     .from('accounts_master')
-                    .select('id, owner_id, status')
+                    .select('id, user_id, owner_id, status')
                     .eq('id', sold_item_id)
                     .eq('owner_id', compUserId)
                     .eq('status', 'In_Stock')
@@ -548,9 +581,10 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'Stock item not found or already sold.' });
                 }
 
+                const fixedCoupon = computeFixedCouponCode(actor.user_id, actor.buyer_mobile);
                 const { error: updErr } = await supabaseServer
                     .from('accounts_master')
-                    .update({ status: 'Active', buyer_name, buyer_mobile, buyer_email, coupon_code })
+                    .update({ status: 'Active', buyer_name, buyer_mobile, buyer_email, coupon_code: fixedCoupon })
                     .eq('id', sold_item_id);
                 if (updErr) throw updErr;
 
@@ -602,11 +636,13 @@ export default async function handler(req, res) {
 
                 const compId = String(company_id || '101');
                 const adminId = `${compId}_admin`;
+                const generatedUserId = 'user_' + Math.floor(1000 + Math.random() * 9000);
                 const { error } = await supabaseServer.from('accounts_master').insert([{
                     company_id: compId,
-                    user_id: 'user_' + Math.floor(1000 + Math.random() * 9000),
+                    user_id: generatedUserId,
                     user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
                     password: 'pass' + Math.floor(1000 + Math.random() * 9000),
+                    coupon_code: computeFixedCouponCode(generatedUserId, mobile),
                     role: 'User',
                     status: 'Pending',
                     request_type: 'Single',
