@@ -170,30 +170,53 @@
     </div>
 
     <!-- ================= GLOBAL / SHARED MODALS ================= -->
-    <!-- Buy License Landing Modal -->
+    <!-- Buy License Landing Modal (Dynamic from DB pricing_rules + Online Payment Gateway) -->
     <div id="buyLicenseLandingModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 text-xs">
-            <button type="button" onclick="closeBuyLicenseLandingModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+            <button type="button" onclick="closeBuyLicenseLandingModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
             <h3 class="text-base font-bold text-white">Buy New ID / License</h3>
 
             <form onsubmit="handleLandingBuySubmit(event)" class="space-y-2.5">
                 <div>
                     <label class="block text-slate-400 mb-1">Buyer Name</label>
-                    <input type="text" id="landingBuyerName" maxlength="100" placeholder="Full Name" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="text" id="landingBuyerName" maxlength="100" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
                 </div>
                 <div>
                     <label class="block text-slate-400 mb-1">Mobile Number</label>
-                    <input type="tel" id="landingBuyMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" placeholder="01XXXXXXXXX" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="tel" id="landingBuyerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
                 </div>
                 <div>
                     <label class="block text-slate-400 mb-1">Email Address</label>
-                    <input type="email" id="landingBuyEmail" maxlength="120" placeholder="email@domain.com" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="email" id="landingBuyerEmail" maxlength="120" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
                 </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Payment TrxID</label>
-                    <input type="text" id="landingBuyPaymentId" maxlength="64" pattern="[A-Za-z0-9_-]+" placeholder="TrxID" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+
+                <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-1.5">
+                    <div class="flex justify-between text-slate-300">
+                        <span>Base Price:</span>
+                        <span id="singleBasePriceText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between text-emerald-400">
+                        <span>Discount:</span>
+                        <span id="singleDiscountText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between border-t border-slate-800 pt-1.5 font-semibold text-white">
+                        <span>Subtotal:</span>
+                        <span id="singleSubtotalText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between text-sky-300">
+                        <span>VAT:</span>
+                        <span id="singleVatText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
+                        <span>Net Payable:</span>
+                        <span id="singlePayableText" class="font-mono"></span>
+                    </div>
                 </div>
-                <button type="submit" class="w-full buy-btn-gradient text-slate-950 font-black py-3 rounded-xl mt-2">Complete Payment</button>
+
+                <button type="submit" id="singleOnlinePayBtn" class="w-full buy-btn-gradient text-slate-950 font-black py-3 rounded-xl mt-2 cursor-pointer flex items-center justify-center space-x-1.5">
+                    <i class="fa-solid fa-credit-card"></i>
+                    <span id="singleOnlinePayBtnText">Online Payment Gateway</span>
+                </button>
             </form>
         </div>
     </div>
@@ -220,7 +243,7 @@
             <div id="universalChatView" class="flex-1 flex flex-col overflow-hidden space-y-3">
                 <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-2.5 space-y-2">
                     <div class="relative">
-                        <input type="text" id="chatUserSearchInput" maxlength="64" oninput="handleChatUserSearch()" placeholder="Search User ID to start private chat..."
+                        <input type="text" id="chatUserSearchInput" maxlength="64" oninput="handleChatUserSearch()"
                             class="w-full bg-[#131822] border border-slate-700 focus:border-indigo-500 rounded-xl py-2 px-3 text-slate-200 text-xs outline-none">
                     </div>
                     <div id="chatSearchResultsContainer" class="hidden flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pt-0.5"></div>
@@ -229,7 +252,7 @@
                 <div class="flex-1 bg-[#080a0f] border border-slate-800 rounded-2xl p-3 overflow-y-auto space-y-2.5 text-xs" id="universalChatBox"></div>
 
                 <form onsubmit="sendUniversalMessage(event)" novalidate class="flex items-center space-x-2">
-                    <input type="text" id="universalMsgInput" maxlength="500" placeholder="Write to Universal Chat..."
+                    <input type="text" id="universalMsgInput" maxlength="500"
                         class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 text-xs focus:outline-none focus:border-emerald-500">
                     <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-2.5 px-4 rounded-xl text-xs flex items-center space-x-1 shadow cursor-pointer">
                         <span>Send</span>
@@ -242,7 +265,7 @@
                 <div class="bg-indigo-950/30 border border-indigo-500/30 rounded-xl px-3 py-2 flex items-center justify-between text-xs">
                     <span class="text-indigo-300 font-semibold flex items-center space-x-1.5">
                         <span class="w-2 h-2 bg-emerald-400 rounded-full animate-pulse"></span>
-                        <span>Private Chat with <strong id="activeChatPartnerName" class="text-white">User</strong></span>
+                        <span>Private Chat with <strong id="activeChatPartnerName" class="text-white"></strong></span>
                     </span>
                     <button type="button" onclick="exitIndividualChat()" class="bg-rose-600/20 hover:bg-rose-600/40 text-rose-400 border border-rose-500/30 px-2.5 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer">
                         Exit Chat
@@ -252,7 +275,7 @@
                 <div class="flex-1 bg-[#080a0f] border border-slate-800 rounded-2xl p-3 overflow-y-auto space-y-2.5 text-xs" id="individualChatBox"></div>
 
                 <form onsubmit="sendIndividualMessage(event)" novalidate class="flex items-center space-x-2">
-                    <input type="text" id="individualMsgInput" maxlength="500" placeholder="Write a private message..."
+                    <input type="text" id="individualMsgInput" maxlength="500"
                         class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 text-xs focus:outline-none focus:border-indigo-500">
                     <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center space-x-1 shadow cursor-pointer">
                         <span>Send</span>
@@ -278,25 +301,25 @@
                     <button type="button" id="lockBusinessSetupBtn" onclick="lockBusinessSetup()" class="bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold px-2 py-0.5 rounded text-[10px]">Lock Setup</button>
                 </div>
                 <div class="space-y-1.5">
-                    <input type="text" id="memoHeaderConfig" maxlength="160" placeholder="Company Name & Address (Centered Header)" value="My Develop App Store | Dhaka, Bangladesh" class="w-full bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
-                    <input type="text" id="memoFooterConfig" maxlength="160" placeholder="Mobile & Web Address (Centered Footer)" value="Mobile: 01818 589423 | Web: mydevelopapp.com" class="w-full bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-300">
+                    <input type="text" id="memoHeaderConfig" maxlength="160" class="w-full bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="text" id="memoFooterConfig" maxlength="160" class="w-full bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-300">
                 </div>
             </div>
 
             <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
                 <p class="text-emerald-400 font-bold text-[11px] uppercase tracking-wider">Customer Details (Open)</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input type="text" id="memoCustomerName" maxlength="100" placeholder="Customer Name" class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
-                    <input type="tel" id="memoCustomerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" placeholder="Customer Mobile" class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="text" id="memoCustomerName" maxlength="100" class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="tel" id="memoCustomerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
                 </div>
             </div>
 
             <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
                 <p class="text-indigo-400 font-bold text-[11px] uppercase tracking-wider">Add Product (Open)</p>
                 <div class="grid grid-cols-12 gap-1.5">
-                    <input type="text" id="memoProdDesc" maxlength="140" placeholder="Description" class="col-span-6 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2.5 text-slate-200">
-                    <input type="number" id="memoProdQty" placeholder="Qty" min="1" max="100000" value="1" class="col-span-2 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2 text-center text-slate-200">
-                    <input type="number" id="memoProdRate" placeholder="Rate" min="0" max="100000000" step="0.01" class="col-span-4 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2.5 text-emerald-400">
+                    <input type="text" id="memoProdDesc" maxlength="140" class="col-span-6 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2.5 text-slate-200">
+                    <input type="number" id="memoProdQty" min="1" max="100000" class="col-span-2 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2 text-center text-slate-200">
+                    <input type="number" id="memoProdRate" min="0" max="100000000" step="0.01" class="col-span-4 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2.5 text-emerald-400">
                 </div>
                 <button type="button" onclick="addProductToMemoCart()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 rounded-xl text-xs">Add Item to Cart</button>
 
@@ -316,7 +339,7 @@
                 </div>
                 <div class="flex justify-between items-center pt-1 font-extrabold text-sm">
                     <span class="text-slate-300">Grand Total:</span>
-                    <span id="memoCartGrandTotal" class="text-emerald-400 font-mono">৳ 0.00</span>
+                    <span id="memoCartGrandTotal" class="text-emerald-400 font-mono"></span>
                 </div>
             </div>
 
