@@ -176,6 +176,11 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
     return { account, isExpired };
 }
 
+function isAdminRole(roleVal) {
+    const clean = String(roleVal || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+    return clean === 'admin' || clean === 'superadmin';
+}
+
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         res.setHeader('Allow', ['POST']);
@@ -249,6 +254,159 @@ export default async function handler(req, res) {
                         validity_approval_status: data.validity_approval_status || 'NONE'
                     }
                 });
+            }
+
+            case 'fetch_pending_approvals': {
+                if (!isAdminRole(actor.role)) {
+                    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
+                }
+                const targetCompId = String(payload.company_id || company_id || actor.company_id || '101').trim();
+                const compFilter = /^\d+$/.test(targetCompId) ? Number(targetCompId) : targetCompId;
+
+                const [pendingLicensesRes, pendingValidityRes] = await Promise.all([
+                    supabaseServer
+                        .from('accounts_master')
+                        .select('id, company_id, user_id, user_name, password, composite_user_id, role, status, buyer_name, buyer_mobile, buyer_email, created_at')
+                        .eq('company_id', compFilter)
+                        .eq('status', 'Pending')
+                        .order('created_at', { ascending: true }),
+                    supabaseServer
+                        .from('validity_extension_requests')
+                        .select('*')
+                        .eq('company_id', compFilter)
+                        .eq('status', 'Admin Approval')
+                        .order('created_at', { ascending: true })
+                ]);
+
+                if (pendingLicensesRes.error) throw pendingLicensesRes.error;
+                if (pendingValidityRes.error) throw pendingValidityRes.error;
+
+                const pendingLicenses = pendingLicensesRes.data || [];
+                const pendingValidity = pendingValidityRes.data || [];
+
+                // Enrich validity requests with matching account info (user_name, password, email, mobile)
+                const compositeKeys = [...new Set(pendingValidity.map((r) => r.composite_user_id).filter(Boolean))];
+                let accountLookupMap = new Map();
+                if (compositeKeys.length > 0) {
+                    const { data: matchedAccounts } = await supabaseServer
+                        .from('accounts_master')
+                        .select('composite_user_id, user_id, user_name, password, buyer_email, buyer_mobile')
+                        .in('composite_user_id', compositeKeys);
+                    for (const acc of matchedAccounts || []) {
+                        if (acc.composite_user_id) {
+                            accountLookupMap.set(String(acc.composite_user_id), acc);
+                        }
+                    }
+                }
+
+                const enrichedValidity = pendingValidity.map((reqRow) => {
+                    const acc = accountLookupMap.get(String(reqRow.composite_user_id || '')) || {};
+                    return {
+                        ...reqRow,
+                        user_name: reqRow.user_name || acc.user_name || acc.user_id || 'N/A',
+                        password: acc.password || '••••',
+                        email: reqRow.email || acc.buyer_email || 'N/A',
+                        mobile: reqRow.mobile || acc.buyer_mobile || 'N/A'
+                    };
+                });
+
+                return res.status(200).json({
+                    success: true,
+                    company_id: targetCompId,
+                    pending_licenses: pendingLicenses,
+                    pending_validity: enrichedValidity
+                });
+            }
+
+            case 'decide_pending_approval': {
+                if (!isAdminRole(actor.role)) {
+                    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
+                }
+
+                const approvalType = String(payload.approval_type || '').trim();
+                const decision = payload.decision === 'Rejected' ? 'Rejected' : 'Approved';
+                const requestId = Number(payload.request_id);
+                const targetCompId = String(payload.company_id || company_id || actor.company_id || '101').trim();
+                const compFilter = /^\d+$/.test(targetCompId) ? Number(targetCompId) : targetCompId;
+
+                if (!requestId) {
+                    return res.status(200).json({ success: false, message: 'Request ID প্রয়োজন।' });
+                }
+
+                if (approvalType === 'license') {
+                    if (decision === 'Approved') {
+                        const nowIso = new Date().toISOString();
+                        const expiryIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+                        const { error } = await supabaseServer
+                            .from('accounts_master')
+                            .update({
+                                status: 'Active',
+                                activated_at: nowIso,
+                                validity_days: 30,
+                                validity_expires_at: expiryIso
+                            })
+                            .eq('id', requestId)
+                            .eq('company_id', compFilter);
+                        if (error) throw error;
+                    } else {
+                        const { error } = await supabaseServer
+                            .from('accounts_master')
+                            .update({ status: 'Rejected' })
+                            .eq('id', requestId)
+                            .eq('company_id', compFilter);
+                        if (error) throw error;
+                    }
+                    return res.status(200).json({ success: true, approval_type: 'license', decision });
+                }
+
+                if (approvalType === 'validity') {
+                    if (decision === 'Approved') {
+                        const { data, error } = await supabaseServer.rpc('approve_validity_extension', {
+                            p_request_id: requestId
+                        });
+                        if (error) throw error;
+                        return res.status(200).json({
+                            success: true,
+                            approval_type: 'validity',
+                            decision,
+                            approved: Array.isArray(data) ? data[0] : data
+                        });
+                    } else {
+                        const { data: reqRow } = await supabaseServer
+                            .from('validity_extension_requests')
+                            .select('id, account_id, days_requested')
+                            .eq('id', requestId)
+                            .eq('company_id', compFilter)
+                            .single();
+
+                        const { error } = await supabaseServer
+                            .from('validity_extension_requests')
+                            .update({ status: 'Rejected' })
+                            .eq('id', requestId)
+                            .eq('company_id', compFilter);
+                        if (error) throw error;
+
+                        if (reqRow?.account_id) {
+                            const { data: acc } = await supabaseServer
+                                .from('accounts_master')
+                                .select('pending_validity_days')
+                                .eq('id', reqRow.account_id)
+                                .single();
+                            const nextPending = Math.max(0, Number(acc?.pending_validity_days || 0) - Number(reqRow.days_requested || 0));
+                            await supabaseServer
+                                .from('accounts_master')
+                                .update({
+                                    pending_validity_days: nextPending,
+                                    validity_approval_status: nextPending > 0 ? 'Admin Approval' : 'Rejected'
+                                })
+                                .eq('id', reqRow.account_id);
+                        }
+
+                        return res.status(200).json({ success: true, approval_type: 'validity', decision });
+                    }
+                }
+
+                return res.status(200).json({ success: false, message: 'Invalid approval type.' });
             }
 
             case 'fetch_dashboard_data': {
