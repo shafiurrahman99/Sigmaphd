@@ -70,8 +70,8 @@
                     </div>
                     <div>
                         <h2 class="text-xs font-bold text-white flex items-center space-x-1">
-                            <span id="activeDeviceCount">1</span> Device Active
-                            <span class="text-slate-400 font-normal">(Max 2)</span>
+                            <span id="activeDeviceCount">0</span> Device Active
+                            <span class="text-slate-400 font-normal" id="maxDeviceLabel"></span>
                         </h2>
                     </div>
                 </div>
@@ -79,7 +79,7 @@
                 <div class="flex items-center space-x-1.5">
                     <div class="text-right">
                         <span class="text-[10px] text-slate-400 block font-medium">Balance</span>
-                        <span id="walletBalanceText" class="text-emerald-400 font-extrabold text-xs font-mono">৳ 0.00</span>
+                        <span id="walletBalanceText" class="text-emerald-400 font-extrabold text-xs font-mono"></span>
                     </div>
                     <button type="button" onclick="openBalanceTransferModal()" class="w-7 h-7 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg flex items-center justify-center text-xs shadow transition-all cursor-pointer" title="Balance Transfer to User">
                         <i class="fa-solid fa-right-left"></i>
@@ -96,7 +96,7 @@
                         </div>
                         <div>
                             <h3 class="text-xs font-bold text-white">User: <strong id="currentLoggedInUser" class="text-emerald-400"></strong></h3>
-                            <p class="text-[10px] text-slate-400 font-medium mt-0.5" id="validityStatusText">Validity Countdown</p>
+                            <p class="text-[10px] text-slate-400 font-medium mt-0.5" id="validityStatusText"></p>
                         </div>
                     </div>
 
@@ -115,22 +115,22 @@
                 <!-- Validity Countdown Clock Display with Plus Button -->
                 <div class="bg-[#080a0f] border border-amber-500/30 rounded-xl p-2.5 flex items-center justify-around text-center relative">
                     <div>
-                        <span id="countdownDays" class="text-amber-400 font-extrabold text-base block font-mono">00</span>
+                        <span id="countdownDays" class="text-amber-400 font-extrabold text-base block font-mono">--</span>
                         <span class="text-[9px] text-slate-400 uppercase tracking-wider font-bold">Days</span>
                     </div>
                     <span class="text-slate-600 font-bold text-sm">:</span>
                     <div>
-                        <span id="countdownHours" class="text-amber-400 font-extrabold text-base block font-mono">00</span>
+                        <span id="countdownHours" class="text-amber-400 font-extrabold text-base block font-mono">--</span>
                         <span class="text-[9px] text-slate-400 uppercase tracking-wider font-bold">Hours</span>
                     </div>
                     <span class="text-slate-600 font-bold text-sm">:</span>
                     <div>
-                        <span id="countdownMins" class="text-amber-400 font-extrabold text-base block font-mono">00</span>
+                        <span id="countdownMins" class="text-amber-400 font-extrabold text-base block font-mono">--</span>
                         <span class="text-[9px] text-slate-400 uppercase tracking-wider font-bold">Mins</span>
                     </div>
                     <span class="text-slate-600 font-bold text-sm">:</span>
                     <div>
-                        <span id="countdownSecs" class="text-emerald-400 font-extrabold text-base block font-mono animate-pulse">00</span>
+                        <span id="countdownSecs" class="text-emerald-400 font-extrabold text-base block font-mono animate-pulse">--</span>
                         <span class="text-[9px] text-slate-400 uppercase tracking-wider font-bold">Secs</span>
                     </div>
                     <button type="button" onclick="openBuyValidityModal()" class="absolute -top-2.5 -right-2.5 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-black w-7 h-7 rounded-full flex items-center justify-center text-xs shadow-lg transition-all cursor-pointer" title="Extend Validity">
@@ -190,7 +190,7 @@
         </div>
 
         <!-- ================= ACCOUNT MODALS ================= -->
-        <!-- Buy Validity Modal -->
+        <!-- Buy Validity Modal (Dynamic from DB pricing_rules) -->
         <div id="buyValidityModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
             <div class="bg-[#131822] border border-slate-700 w-full max-w-md rounded-3xl p-5 shadow-2xl relative space-y-3.5 text-xs">
                 <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
@@ -204,43 +204,40 @@
                 </div>
 
                 <div class="flex gap-2">
-                    <select id="validityPlanDropdown" class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-white focus:outline-none focus:border-emerald-500">
-                        <option value="1">1 Month (30 Days)</option>
-                        <option value="2">2 Months (60 Days)</option>
-                        <option value="3">3 Months (90 Days)</option>
-                        <option value="6">6 Months (180 Days)</option>
-                    </select>
+                    <select id="validityPlanDropdown" class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-white focus:outline-none focus:border-emerald-500"></select>
                     <button type="button" onclick="addValidityToCart()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-xl transition cursor-pointer">+ Add</button>
                 </div>
 
-                <div id="validityCartItems" class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 space-y-1.5 max-h-36 overflow-y-auto">
-                    <p class="text-slate-500 text-center py-2">Cart is empty. Select a plan &amp; click Add.</p>
-                </div>
+                <div id="validityCartItems" class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 space-y-1.5 max-h-36 overflow-y-auto"></div>
 
                 <div class="bg-[#080a0f] border border-slate-800 rounded-xl p-3 space-y-1.5">
                     <div class="flex justify-between">
                         <span class="text-slate-400">Total Validity:</span>
-                        <span id="validityTotalDaysText" class="font-mono text-amber-400">0 Days</span>
+                        <span id="validityTotalDaysText" class="font-mono text-amber-400"></span>
                     </div>
                     <div class="flex justify-between">
                         <span class="text-slate-400">Base Total:</span>
-                        <span id="validityBasePriceText" class="font-mono">৳ 0.00</span>
+                        <span id="validityBasePriceText" class="font-mono"></span>
                     </div>
                     <div class="flex justify-between">
                         <span class="text-slate-400">Discount:</span>
-                        <span id="validityDiscountText" class="font-mono text-emerald-400">- ৳ 0.00</span>
+                        <span id="validityDiscountText" class="font-mono text-emerald-400"></span>
                     </div>
                     <div class="flex justify-between border-t border-slate-800 pt-1.5 font-semibold">
                         <span class="text-slate-300">Subtotal:</span>
-                        <span id="validitySubtotalText" class="font-mono text-white">৳ 0.00</span>
+                        <span id="validitySubtotalText" class="font-mono text-white"></span>
                     </div>
                     <div class="flex justify-between text-amber-300">
                         <span>Wallet Deduction:</span>
-                        <span id="validityWalletDeductText" class="font-mono">- ৳ 0.00</span>
+                        <span id="validityWalletDeductText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between text-sky-300">
+                        <span>VAT:</span>
+                        <span id="validityVatText" class="font-mono"></span>
                     </div>
                     <div class="flex justify-between border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
                         <span>Grand Total Payable:</span>
-                        <span id="validityPayableText" class="font-mono">৳ 0.00</span>
+                        <span id="validityPayableText" class="font-mono"></span>
                     </div>
                 </div>
 
@@ -249,26 +246,19 @@
                         <input type="checkbox" id="useCouponWalletCheckbox" onchange="refreshValiditySummaryDisplay(validityCart)" class="rounded border-slate-600 bg-slate-800 text-emerald-500">
                         <span>Use Wallet Balance</span>
                     </label>
-                    <span class="text-emerald-400 font-mono font-bold">Balance: <span id="validityWalletBalanceText">৳ 0.00</span></span>
+                    <span class="text-emerald-400 font-mono font-bold">Balance: <span id="validityWalletBalanceText"></span></span>
                 </div>
 
-                <div id="validityTrxBox">
-                    <label for="validityTrxId" class="block text-slate-400 mb-1">Transaction ID</label>
-                    <input type="text" id="validityTrxId" required maxlength="64" pattern="[A-Za-z0-9_-]+" placeholder="Enter Payment TrxID (bKash/Nagad)" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 focus:outline-none focus:border-emerald-500">
-                </div>
-
-                <div class="grid grid-cols-2 gap-2 pt-1">
-                    <button type="button" onclick="handleCashPayValidity()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-2.5 rounded-xl transition cursor-pointer">
-                        Cash Pay
-                    </button>
-                    <button type="button" disabled title="Online payment is currently closed" class="bg-slate-800 text-slate-500 border border-slate-700 font-bold py-2.5 rounded-xl cursor-not-allowed">
-                        Online Pay (Closed)
+                <div class="pt-1">
+                    <button type="button" id="validityOnlinePayBtn" onclick="handleCashPayValidity()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-credit-card"></i>
+                        <span id="validityOnlinePayBtnText">Online Payment Gateway</span>
                     </button>
                 </div>
             </div>
         </div>
 
-        <!-- Buy New Lot Modal -->
+        <!-- Buy New Lot Modal (Dynamic from DB pricing_rules) -->
         <div id="buyLotModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
             <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3">
                 <button type="button" onclick="closeBuyLotModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
@@ -284,29 +274,45 @@
                     </div>
                     <div class="flex justify-between items-center">
                         <span class="text-slate-400">Select Quantity:</span>
-                        <select id="lotQuantitySelect" onchange="calculateLotPrice()" class="bg-[#131822] border border-slate-700 rounded-lg px-2 py-1 text-emerald-400 font-bold">
-                            <option value="5">5 IDs</option>
-                            <option value="10" selected>10 IDs</option>
-                            <option value="20">20 IDs</option>
-                        </select>
+                        <select id="lotQuantitySelect" onchange="calculateLotPrice()" class="bg-[#131822] border border-slate-700 rounded-lg px-2 py-1 text-emerald-400 font-bold"></select>
                     </div>
                     <div class="flex justify-between items-center text-slate-300">
                         <span>Sub Total:</span>
-                        <span id="lotSubTotalText" class="font-mono">৳ 0.00</span>
+                        <span id="lotSubTotalText" class="font-mono"></span>
                     </div>
                     <div class="flex justify-between items-center text-emerald-400">
-                        <span>Admin Discount:</span>
-                        <span id="lotDiscountText" class="font-mono">- ৳ 0.00</span>
+                        <span>Discount:</span>
+                        <span id="lotDiscountText" class="font-mono"></span>
                     </div>
-                    <div class="flex justify-between items-center border-t border-slate-800 pt-1.5 text-sm font-extrabold text-white">
+                    <div class="flex justify-between items-center border-t border-slate-800 pt-1.5 font-semibold text-white">
+                        <span>Subtotal:</span>
+                        <span id="lotSubtotalAfterDiscText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between items-center text-amber-300">
+                        <span>Wallet Deduction:</span>
+                        <span id="lotWalletDeductText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between items-center text-sky-300">
+                        <span>VAT:</span>
+                        <span id="lotVatText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between items-center border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
                         <span>Net Payable:</span>
-                        <span id="lotNetTotalText" class="font-mono">৳ 0.00</span>
+                        <span id="lotNetTotalText" class="font-mono"></span>
                     </div>
                 </div>
 
-                <button type="button" onclick="handleCashPayLot()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-3 rounded-xl text-xs flex items-center justify-center space-x-1 shadow cursor-pointer">
-                    <i class="fa-solid fa-money-bill-wave"></i>
-                    <span>Confirm &amp; Buy Lot</span>
+                <div class="flex items-center justify-between bg-[#080a0f] border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                    <label class="flex items-center space-x-2 text-slate-300 cursor-pointer">
+                        <input type="checkbox" id="useLotWalletCheckbox" onchange="calculateLotPrice()" class="rounded border-slate-600 bg-slate-800 text-emerald-500">
+                        <span>Use Wallet Balance</span>
+                    </label>
+                    <span class="text-emerald-400 font-mono font-bold">Balance: <span id="lotWalletBalanceText"></span></span>
+                </div>
+
+                <button type="button" id="lotOnlinePayBtn" onclick="handleCashPayLot()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-3 rounded-xl text-xs flex items-center justify-center space-x-1.5 shadow cursor-pointer">
+                    <i class="fa-solid fa-credit-card"></i>
+                    <span id="lotOnlinePayBtnText">Online Payment Gateway</span>
                 </button>
             </div>
         </div>
@@ -320,16 +326,7 @@
                     <span>Sell New ID (From Lot)</span>
                 </h3>
 
-                <div class="bg-[#080a0f] border border-emerald-500/30 p-2.5 rounded-xl text-[11px] text-slate-300 space-y-1">
-                    <div class="flex justify-between font-semibold text-emerald-400">
-                        <span>Direct Bonus:</span>
-                        <span>৳ 8.00 (Fixed)</span>
-                    </div>
-                    <div class="flex justify-between text-amber-400">
-                        <span>Chain Pool:</span>
-                        <span>৳ 2.00 (Proportional Ratio)</span>
-                    </div>
-                </div>
+                <div id="sellBonusInfoBox" class="bg-[#080a0f] border border-emerald-500/30 p-2.5 rounded-xl text-[11px] text-slate-300 space-y-1"></div>
 
                 <form onsubmit="handleSellNewIdSubmit(event)" class="space-y-2.5 text-xs">
                     <div>
@@ -338,7 +335,7 @@
                     </div>
                     <div class="form-group">
                         <label for="lotPassword">Lot Password</label>
-                        <input type="text" id="lotPassword" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-emerald-400 font-bold" placeholder="Password will show here" readonly>
+                        <input type="text" id="lotPassword" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-emerald-400 font-bold" readonly>
                     </div>
                     <div>
                         <label class="block text-slate-400 mb-1">Coupon Code (Auto)</label>
@@ -346,17 +343,17 @@
                     </div>
                     <div>
                         <label class="block text-slate-400 mb-1">Buyer Name</label>
-                        <input type="text" id="sellBuyerName" maxlength="100" placeholder="Buyer Full Name" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                        <input type="text" id="sellBuyerName" maxlength="100" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
                     </div>
                     <div>
                         <label class="block text-slate-400 mb-1">Buyer Mobile Number</label>
-                        <input type="tel" id="sellBuyerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" placeholder="01XXXXXXXXX" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                        <input type="tel" id="sellBuyerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
                     </div>
                     <div>
                         <label class="block text-slate-400 mb-1">Buyer Email Address</label>
-                        <input type="email" id="sellBuyerEmail" maxlength="120" placeholder="buyer@domain.com" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                        <input type="email" id="sellBuyerEmail" maxlength="120" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
                     </div>
-                    <button type="submit" class="w-full bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-extrabold py-3 rounded-xl text-xs shadow-lg mt-1 cursor-pointer">Submit &amp; Sell ID (৳8 + ৳2 Chain)</button>
+                    <button type="submit" id="sellIdSubmitBtn" class="w-full bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-extrabold py-3 rounded-xl text-xs shadow-lg mt-1 cursor-pointer">Submit &amp; Sell ID</button>
                 </form>
             </div>
         </div>
@@ -367,8 +364,8 @@
                 <button type="button" onclick="closeBalanceTransferModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
                 <h3 class="text-lg font-bold text-white">Balance Transfer</h3>
                 <form onsubmit="handleBalanceTransferSubmit(event)" class="space-y-3 text-xs">
-                    <input type="text" id="transferRecipientId" maxlength="64" pattern="[A-Za-z0-9_@.-]+" placeholder="Recipient ID" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-emerald-400">
-                    <input type="number" id="transferAmount" placeholder="Amount (৳)" min="1" max="10000000" step="0.01" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-amber-400">
+                    <input type="text" id="transferRecipientId" maxlength="64" pattern="[A-Za-z0-9_@.-]+" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-emerald-400">
+                    <input type="number" id="transferAmount" min="1" max="10000000" step="0.01" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-amber-400">
                     <button type="submit" class="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl text-xs cursor-pointer">Transfer</button>
                 </form>
             </div>
@@ -380,7 +377,7 @@
                 <button type="button" onclick="closeAddDeviceModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
                 <h3 class="text-lg font-bold text-white">Add Device</h3>
                 <form onsubmit="handleAddDeviceSubmit(event)" class="space-y-3 text-xs">
-                    <input type="text" id="deviceNameInput" maxlength="80" placeholder="Device Name" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200">
+                    <input type="text" id="deviceNameInput" maxlength="80" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200">
                     <button type="submit" class="w-full bg-emerald-600 text-slate-950 font-bold py-3 rounded-xl cursor-pointer">Add Device</button>
                 </form>
             </div>
@@ -397,7 +394,7 @@
                 <div style="background: #0f172a; padding: 10px 12px; border-radius: 8px; margin-bottom: 15px; font-size: 13px;">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <span style="color: #94a3b8;">Account Email:</span>
-                        <span id="modalAutoEmail" style="color: #fbbf24; font-weight: 500;">--</span>
+                        <span id="modalAutoEmail" style="color: #fbbf24; font-weight: 500;"></span>
                     </div>
                     <div style="font-size: 11px; color: #64748b; margin-top: 6px; text-align: right;">
                         * পরিবর্তনের কনফার্মেশন নোটিফিকেশন এই ইমেইলে পাঠানো হবে।
@@ -407,22 +404,22 @@
                 <div style="display: flex; flex-direction: column; gap: 12px;">
                     <div>
                         <label style="font-size: 12px; color: #cbd5e1; display: block; margin-bottom: 4px;">নতুন ইউজারনেম (New Username)</label>
-                        <input type="text" id="newUsernameInput" maxlength="64" pattern="[A-Za-z0-9_@.-]+" autocomplete="off" placeholder="নতুন ইউজারনেম লিখুন" style="width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; box-sizing: border-box;">
+                        <input type="text" id="newUsernameInput" maxlength="64" pattern="[A-Za-z0-9_@.-]+" autocomplete="off" style="width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; box-sizing: border-box;">
                     </div>
 
                     <div>
                         <label style="font-size: 12px; color: #cbd5e1; display: block; margin-bottom: 4px;">পুরাতন পাসওয়ার্ড (Old Password) *</label>
-                        <input type="password" id="oldPasswordInput" minlength="4" maxlength="128" autocomplete="current-password" placeholder="বর্তমান পাসওয়ার্ড দিন" required style="width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; box-sizing: border-box;">
+                        <input type="password" id="oldPasswordInput" minlength="4" maxlength="128" autocomplete="current-password" required style="width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; box-sizing: border-box;">
                     </div>
 
                     <div>
                         <label style="font-size: 12px; color: #cbd5e1; display: block; margin-bottom: 4px;">নতুন পাসওয়ার্ড (New Password) *</label>
-                        <input type="password" id="newPasswordInput" minlength="4" maxlength="128" autocomplete="new-password" placeholder="নতুন পাসওয়ার্ড দিন" required style="width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; box-sizing: border-box;">
+                        <input type="password" id="newPasswordInput" minlength="4" maxlength="128" autocomplete="new-password" required style="width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; box-sizing: border-box;">
                     </div>
 
                     <div>
                         <label style="font-size: 12px; color: #cbd5e1; display: block; margin-bottom: 4px;">পুনরায় নতুন পাসওয়ার্ড (Confirm New Password) *</label>
-                        <input type="password" id="confirmPasswordInput" minlength="4" maxlength="128" autocomplete="new-password" placeholder="নতুন পাসওয়ার্ডটি আবার লিখুন" required style="width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; box-sizing: border-box;">
+                        <input type="password" id="confirmPasswordInput" minlength="4" maxlength="128" autocomplete="new-password" required style="width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white; box-sizing: border-box;">
                     </div>
                 </div>
 
