@@ -1,46 +1,35 @@
-const PROXY_ENDPOINT = '/api/root-proxy';
-const TOKEN_KEYS = ['sigma_admin_session_token', 'sigma_session_token'];
+/**
+ * =========================================================================
+ * SIGMA PhD™ - CLIENT SCRIPT (UI, Rendering, Modals & API Connector)
+ * =========================================================================
+ */
 
-const approvalState = {
-    companyId: '101',
-    pendingLicenses: [],
-    pendingValidity: [],
-    revealedKeys: new Set()
-};
+const BRIDGE_CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
+const PROXY_URL = '/api/root-proxy';
+const TRUSTED_ORIGIN = window.location.origin;
 
-export function setAdminSessionToken(token) {
-    const clean = String(token || '').trim();
-    if (!clean) return;
-    window.__SIGMA_ADMIN_TOKEN = clean;
-    window.__SIGMA_SESSION_TOKEN = clean;
-    try {
-        TOKEN_KEYS.forEach((k) => sessionStorage.setItem(k, clean));
-    } catch (_) {}
-}
+let GLOBAL_COMPANY_ID = "101";
+let currentUserName = "";
+let currentCompositeUserId = "";
+let validityExpiryTime = 0;
+let validityCountdownTimer = null;
+let isValidityExpiredSession = false;
+let activeDevices = 1;
 
-export function getAdminSessionToken() {
-    if (window.__SIGMA_ADMIN_TOKEN) return window.__SIGMA_ADMIN_TOKEN;
-    if (window.__SIGMA_SESSION_TOKEN) return window.__SIGMA_SESSION_TOKEN;
-    try {
-        for (const k of TOKEN_KEYS) {
-            const stored = sessionStorage.getItem(k);
-            if (stored) {
-                window.__SIGMA_ADMIN_TOKEN = stored;
-                window.__SIGMA_SESSION_TOKEN = stored;
-                return stored;
-            }
-        }
-    } catch (_) {}
-    return '';
-}
+let accountsMasterRecords = [];
+let incomeExpenseRecords = [];
+let loanGivenRecords = [];
+let loanTakenRecords = [];
+let marketExpenses = [];
+let memoCart = [];
+let validityCart = [];
 
-function clearAdminSessionToken() {
-    window.__SIGMA_ADMIN_TOKEN = '';
-    window.__SIGMA_SESSION_TOKEN = '';
-    try {
-        TOKEN_KEYS.forEach((k) => sessionStorage.removeItem(k));
-    } catch (_) {}
-}
+let activePrivatePartner = null;
+let universalMessages = [];
+let privateMessagesMap = {};
+
+const expandedSummaryYears = {};
+const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function escapeHtml(val) {
     return String(val ?? '')
@@ -51,355 +40,1334 @@ function escapeHtml(val) {
         .replace(/'/g, '&#39;');
 }
 
-function sanitizeId(val) {
+function sanitizeSafeId(val) {
     return String(val ?? '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
 }
 
-function setStatusBanner(msg, type = 'info') {
-    const banner = document.getElementById('pendingApprovalStatusBanner');
-    if (!banner) return;
-    banner.classList.remove('hidden', 'bg-emerald-100', 'text-emerald-800', 'bg-rose-100', 'text-rose-800', 'bg-amber-100', 'text-amber-800');
-    if (type === 'success') banner.classList.add('bg-emerald-100', 'text-emerald-800');
-    else if (type === 'error') banner.classList.add('bg-rose-100', 'text-rose-800');
-    else banner.classList.add('bg-amber-100', 'text-amber-800');
-    banner.textContent = String(msg || '');
+function sanitizeTextInput(val, maxLen = 200) {
+    return String(val ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
 }
 
-async function callProxy(action, payload = {}, companyId = approvalState.companyId) {
-    const token = getAdminSessionToken();
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) headers.Authorization = `Bearer ${token}`;
-
-    const res = await fetch(PROXY_ENDPOINT, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-            action,
-            company_id: sanitizeId(companyId || '101') || '101',
-            session_token: token || undefined,
-            payload
-        })
-    });
-
-    const data = await res.json().catch(() => ({}));
-    if (data?.session_token) {
-        setAdminSessionToken(data.session_token);
-    }
-
-    if (!res.ok || data?.success === false) {
-        throw new Error(data?.message || `Proxy request failed (${res.status})`);
-    }
-
-    return data;
+function sanitizePositiveAmount(val, maxVal = 100000000) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0 || num > maxVal) return null;
+    return Math.round(num * 100) / 100;
 }
 
-export async function loginAdminForPendingApprovals(userName, password, companyId = '101') {
-    const cleanComp = sanitizeId(companyId || '101') || '101';
-    const data = await callProxy('authenticate_user', {
-        user_name: String(userName || '').trim(),
-        password: String(password || '').trim()
-    }, cleanComp);
+function sanitizeNonNegativeAmount(val, maxVal = 100000000) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num < 0 || num > maxVal) return null;
+    return Math.round(num * 100) / 100;
+}
 
-    if (data?.session_token) {
-        setAdminSessionToken(data.session_token);
-    }
-    approvalState.companyId = cleanComp;
+function sanitizeDateInput(val) {
+    const str = String(val ?? '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    return new Date().toISOString().split('T')[0];
+}
+
+function isValidEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email ?? '').trim());
+}
+
+function isValidPhone(phone) {
+    return /^[0-9+\-\s]{7,20}$/.test(String(phone ?? '').trim());
+}
+
+function getSessionToken() {
+    return window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
+}
+
+function setSessionToken(token) {
+    window.__SIGMA_SESSION_TOKEN = token || '';
     try {
-        sessionStorage.setItem('active_company_id', cleanComp);
-        if (data?.user) {
-            sessionStorage.setItem('sigma_current_user', JSON.stringify(data.user));
-        }
+        if (token) sessionStorage.setItem('sigma_session_token', token);
+        else sessionStorage.removeItem('sigma_session_token');
+    } catch (_) {}
+}
+
+function formatDisplayDate(rawDate) {
+    if (!rawDate) return '-';
+    const str = String(rawDate).trim();
+    if (!str || str === '-') return '-';
+
+    const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (isoMatch) {
+        const mIdx = Math.max(0, Math.min(11, parseInt(isoMatch[2], 10) - 1));
+        const dStr = String(parseInt(isoMatch[3], 10)).padStart(2, '0');
+        return `${dStr} ${MONTH_SHORT_NAMES[mIdx]} ${isoMatch[1].slice(-2)}`;
+    }
+
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+        const dStr = String(parsed.getUTCDate()).padStart(2, '0');
+        const mStr = MONTH_SHORT_NAMES[parsed.getUTCMonth()];
+        return `${dStr} ${mStr} ${String(parsed.getUTCFullYear()).slice(-2)}`;
+    }
+    return str;
+}
+
+function formatMonthPeriodLabel(yearStr, monthNumStr) {
+    const mIdx = Math.max(0, Math.min(11, parseInt(monthNumStr, 10) - 1));
+    return `${MONTH_SHORT_NAMES[mIdx]} ${String(yearStr || '').slice(-2)}`;
+}
+
+function toggleSummaryYearGroup(yearKey) {
+    const key = sanitizeSafeId(yearKey);
+    if (!key) return;
+    expandedSummaryYears[key] = !(expandedSummaryYears[key] !== false);
+    renderMonthlySummaryTable();
+    notifyParentFrameHeight();
+}
+
+function normalizeStatusLabel(rawStatus, settledDate = null) {
+    const clean = String(rawStatus ?? '').trim().toLowerCase();
+    if (clean === 'paid' || clean === 'settled' || clean === 'completed') return 'Paid';
+    if (clean === 'due received' || clean === 'received') return 'Due Received';
+    if (settledDate && String(settledDate).trim() !== '' && clean !== 'due') return 'Paid';
+    return 'Due';
+}
+
+function formatMoney(num) {
+    return '৳ ' + Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/* =========================================================================
+ * COMPOSITE USER ID (Hidden from DOM, Kept in Memory/Session) & BRIDGE
+ * ========================================================================= */
+function resolveCompositeUserId() {
+    const urlParams = new URLSearchParams(window.location.search);
+    const fromUrl = sanitizeSafeId((urlParams.get('composite_user_id') || '').trim());
+    const fromWindow = sanitizeSafeId(String(window.ACTIVE_COMPOSITE_USER_ID || '').trim());
+    const fromState = sanitizeSafeId(String(currentCompositeUserId || '').trim());
+    let fromStorage = '';
+    try {
+        fromStorage = sanitizeSafeId(String(sessionStorage.getItem('composite_user_id') || '').trim());
     } catch (_) {}
 
-    return data;
+    const resolved = fromState || fromWindow || fromUrl || fromStorage || '';
+    if (resolved) {
+        currentCompositeUserId = resolved;
+        window.ACTIVE_COMPOSITE_USER_ID = resolved;
+        try { sessionStorage.setItem('composite_user_id', resolved); } catch (_) {}
+    }
+    return resolved;
 }
 
-export async function loadPendingApprovals(companyId = approvalState.companyId) {
-    const cleanComp = sanitizeId(companyId || '101') || '101';
-    approvalState.companyId = cleanComp;
+function syncCompositeIdToIframe(compId) {
+    const cleanId = sanitizeSafeId(String(compId || '').trim());
+    if (!cleanId) return;
+    currentCompositeUserId = cleanId;
+    window.ACTIVE_COMPOSITE_USER_ID = cleanId;
+    try { sessionStorage.setItem('composite_user_id', cleanId); } catch (_) {}
 
-    const compLabel = document.getElementById('pendingCompanyIdLabel');
-    if (compLabel) compLabel.textContent = cleanComp;
-
-    try {
-        const res = await callProxy('fetch_pending_approvals', { company_id: cleanComp }, cleanComp);
-        approvalState.pendingLicenses = Array.isArray(res.pending_licenses) ? res.pending_licenses : [];
-        approvalState.pendingValidity = Array.isArray(res.pending_validity) ? res.pending_validity : [];
-
-        renderPendingSection(
-            'pendingLicenseRowsBody',
-            approvalState.pendingLicenses,
-            'lic',
-            `কোম্পানি ${cleanComp}-এর কোনো পেন্ডিং লাইসেন্স অ্যাপ্রুভাল নেই।`
-        );
-        renderPendingSection(
-            'pendingValidityRowsBody',
-            approvalState.pendingValidity,
-            'val',
-            `কোম্পানি ${cleanComp}-এর কোনো পেন্ডিং ভ্যালিডিটি অ্যাপ্রুভাল নেই।`
-        );
-    } catch (err) {
-        setStatusBanner(`ডাটা লোড করা যায়নি: ${err.message}`, 'error');
+    if (typeof window.syncDashboardIframeUser === 'function') {
+        window.syncDashboardIframeUser(cleanId);
+    } else {
+        const frame = document.getElementById('dashboardFrame');
+        frame?.contentWindow?.postMessage({
+            channel: BRIDGE_CHANNEL,
+            type: 'SET_USER_SCOPE',
+            compositeUserId: cleanId,
+            payload: { composite_user_id: cleanId }
+        }, TRUSTED_ORIGIN);
     }
 }
 
-function renderPendingSection(tbodyId, rows, prefix, emptyMsg) {
-    const tbody = document.getElementById(tbodyId);
-    if (!tbody) return;
+function notifyParentFrameHeight() {
+    if (window.self !== window.top && window.parent) {
+        const shell = document.getElementById('dashboard-app-shell') || document.body;
+        const height = shell ? shell.scrollHeight + 24 : document.documentElement.scrollHeight;
+        window.parent.postMessage({
+            channel: BRIDGE_CHANNEL,
+            type: 'FRAME_HEIGHT',
+            compositeUserId: resolveCompositeUserId(),
+            height
+        }, TRUSTED_ORIGIN);
+    }
+}
 
-    if (!rows.length) {
-        tbody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">${escapeHtml(emptyMsg)}</td></tr>`;
+/* =========================================================================
+ * API CONNECTOR (Attaches Session Token & Hidden Composite User ID)
+ * ========================================================================= */
+async function callBackendApi(action, payload = {}) {
+    try {
+        const activeCompId = resolveCompositeUserId() || sanitizeSafeId(payload?.composite_user_id || '');
+        const token = getSessionToken();
+
+        const response = await fetch(PROXY_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({
+                action,
+                company_id: GLOBAL_COMPANY_ID,
+                composite_user_id: activeCompId,
+                session_token: token,
+                payload: { ...(payload || {}), ...(activeCompId ? { composite_user_id: activeCompId } : {}) }
+            })
+        });
+        return await response.json();
+    } catch (err) {
+        console.error('Database API Error:', err);
+        return { success: false, message: 'Network or database connection error.' };
+    }
+}
+
+/* =========================================================================
+ * TOAST & MODALS
+ * ========================================================================= */
+function showToast(text, variant = 'success') {
+    const safeText = sanitizeTextInput(text, 220);
+    if (window.self !== window.top && window.parent) {
+        window.parent.postMessage({
+            channel: BRIDGE_CHANNEL,
+            type: 'TOAST',
+            compositeUserId: resolveCompositeUserId(),
+            message: safeText,
+            variant
+        }, TRUSTED_ORIGIN);
+    }
+
+    const toast = document.getElementById('toast');
+    if (toast && document.getElementById('toast-text')) {
+        document.getElementById('toast-text').textContent = safeText;
+        toast.classList.remove('hidden');
+        clearTimeout(window.__sigmaToastTimer);
+        window.__sigmaToastTimer = setTimeout(hideToast, 3500);
         return;
     }
 
-    tbody.innerHTML = rows.map((row, idx) => {
-        const rawUser = row.user_name || row.user_id || row.buyer_name || 'user';
-        const compositeId = row.composite_user_id || `${approvalState.companyId}_${rawUser}`;
-        const passwordVal = row.password || '••••';
-        const emailVal = row.email || row.buyer_email || 'N/A';
-        const mobileVal = row.mobile || row.buyer_mobile || 'N/A';
-        const rowKey = `${prefix}_${row.id || idx}`;
-        const isShown = approvalState.revealedKeys.has(rowKey);
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const el = document.createElement('div');
+    const cls = variant === 'error'
+        ? 'bg-rose-600 text-white border-rose-400/40'
+        : variant === 'warn'
+        ? 'bg-amber-500 text-slate-950 border-amber-300/40'
+        : 'bg-emerald-500 text-slate-950 border-emerald-300/40';
+    el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border shadow-2xl text-xs sm:text-sm font-bold transition-all ${cls}`;
+    el.textContent = safeText;
+    container.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 250); }, 3000);
+}
 
+function hideToast() {
+    document.getElementById('toast')?.classList.add('hidden');
+}
+
+function openModal(modalId) {
+    const safeId = sanitizeSafeId(modalId);
+    resolveCompositeUserId();
+    const modal = document.getElementById(safeId);
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    modal.style.display = 'flex';
+    notifyParentFrameHeight();
+}
+
+function closeModal(modalId) {
+    const safeId = sanitizeSafeId(modalId);
+    const modal = document.getElementById(safeId);
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+    modal.style.display = 'none';
+}
+
+function setIEModalType(type = 'income') {
+    const normalized = type === 'expense' ? 'expense' : 'income';
+    const btnInc = document.getElementById('btn-type-income');
+    const btnExp = document.getElementById('btn-type-expense');
+    if (btnInc && btnExp) {
+        if (normalized === 'income') {
+            btnInc.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 cursor-pointer transition-all';
+            btnExp.className = 'py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white cursor-pointer transition-all';
+        } else {
+            btnExp.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold bg-rose-500 text-white cursor-pointer transition-all';
+            btnInc.className = 'py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white cursor-pointer transition-all';
+        }
+    }
+    if (document.getElementById('incomeEntryType')) {
+        document.getElementById('incomeEntryType').value = normalized === 'expense' ? 'Expense' : 'Income';
+    }
+    window.__currentIEModalType = normalized;
+}
+
+function updateLoanEntryHint() {
+    const dir = document.getElementById('loan-direction')?.value || 'receivable';
+    const dateLabel = document.getElementById('loan-date-label');
+    if (dateLabel) dateLabel.textContent = dir === 'payable' ? 'Payable Date' : 'Receivable Date';
+}
+
+function openIncomeExpenseModal(type = 'income') {
+    const d = document.getElementById('ie-date');
+    if (d && !d.value) d.value = new Date().toISOString().split('T')[0];
+    setIEModalType(type);
+    openModal('modal-income-expense');
+}
+
+function openLoanEntryModal() {
+    const d = document.getElementById('loan-date');
+    if (d && !d.value) d.value = new Date().toISOString().split('T')[0];
+    updateLoanEntryHint();
+    openModal('modal-loan-entry');
+}
+
+function openDailyExpenseModal() {
+    const d = document.getElementById('dexp-date');
+    if (d && !d.value) d.value = new Date().toISOString().split('T')[0];
+    openModal('modal-daily-expense');
+}
+
+function updateDeleteCounter(btnId, countId, selector) {
+    const btn = document.getElementById(btnId);
+    const cnt = document.getElementById(countId);
+    const checkedCount = document.querySelectorAll(`${selector}:checked`).length;
+    if (cnt) cnt.textContent = String(checkedCount);
+    if (btn) btn.classList.toggle('hidden', checkedCount === 0);
+}
+
+/* =========================================================================
+ * AUTH, SESSION & VALIDITY COUNTDOWN
+ * ========================================================================= */
+async function handleMainSignIn(e) {
+    if (e?.preventDefault) e.preventDefault();
+    const uname = sanitizeTextInput(document.getElementById('mainUserName')?.value || '', 64);
+    const pass = String(document.getElementById('mainUserPassword')?.value || '').trim();
+    if (!uname || !pass || pass.length < 4) {
+        showToast('সঠিক ইউজারনেম এবং পাসওয়ার্ড দিন।', 'warn');
+        return;
+    }
+
+    const res = await callBackendApi('authenticate_user', { user_name: uname, password: pass });
+    if (res?.success && res.user) {
+        const user = res.user;
+        if (res.session_token) setSessionToken(res.session_token);
+
+        currentUserName = sanitizeTextInput(user.user_name || uname, 64);
+        currentCompositeUserId = sanitizeSafeId(user.composite_user_id || '');
+        const mobile = sanitizeTextInput(user.buyer_mobile || '', 20);
+        const last4 = mobile.replace(/\D/g, '').slice(-4) || '0000';
+
+        try {
+            if (currentCompositeUserId) sessionStorage.setItem('composite_user_id', currentCompositeUserId);
+            sessionStorage.setItem('user_name', currentUserName);
+            sessionStorage.setItem('buyer_email', sanitizeTextInput(user.buyer_email || '', 120));
+        } catch (_) {}
+
+        if (document.getElementById('currentLoggedInUser')) document.getElementById('currentLoggedInUser').textContent = currentUserName;
+        if (currentCompositeUserId) syncCompositeIdToIframe(currentCompositeUserId);
+        if (document.getElementById('userCouponCode')) document.getElementById('userCouponCode').textContent = 'SIGMA_' + last4;
+        if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(user.wallet_balance || 0);
+        if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(user.wallet_balance || 0);
+
+        document.getElementById('page1')?.classList.add('hidden');
+        document.getElementById('page2')?.classList.remove('hidden');
+
+        if (user.validity_expires_at || user.activated_at) {
+            if (!applyValidityStateFromUser(user)) return;
+        }
+
+        await loadAllDatabaseRecords();
+        notifyParentFrameHeight();
+        showToast('স্বাগতম ' + currentUserName + '! সফলভাবে লগইন হয়েছে।');
+    } else {
+        showToast(res?.message || 'ভুল ইউজারনেম অথবা পাসওয়ার্ড!', 'error');
+    }
+}
+
+function handleLogOut() {
+    if (validityCountdownTimer) { clearInterval(validityCountdownTimer); validityCountdownTimer = null; }
+    isValidityExpiredSession = false;
+    validityExpiryTime = 0;
+    currentUserName = '';
+    currentCompositeUserId = '';
+    window.ACTIVE_COMPOSITE_USER_ID = '';
+    setSessionToken('');
+    try {
+        localStorage.removeItem('sigma_session_token');
+        localStorage.removeItem('composite_user_id');
+        sessionStorage.clear();
+    } catch (_) {}
+    document.getElementById('page2')?.classList.add('hidden');
+    document.getElementById('page1')?.classList.remove('hidden');
+    showToast('সফলভাবে লগআউট করা হয়েছে।');
+}
+
+function getValidityExpiryTimestamp(user = {}) {
+    if (user.validity_expires_at) {
+        const ts = new Date(user.validity_expires_at).getTime();
+        if (!Number.isNaN(ts)) return ts;
+    }
+    if (user.activated_at) {
+        const baseTs = new Date(user.activated_at).getTime();
+        const days = Number(user.validity_days) || 0;
+        if (!Number.isNaN(baseTs) && days > 0) return baseTs + days * 24 * 60 * 60 * 1000;
+    }
+    return 0;
+}
+
+function syncValidityPendingUI(pendingDays = 0, approvalStatus = 'NONE') {
+    const days = Number(pendingDays || 0);
+    const hasPending = days > 0 || approvalStatus === 'Admin Approval';
+    const badge = document.getElementById('validityPendingBadge');
+    if (badge) {
+        badge.textContent = hasPending ? `Wait for Validity Approval (${days} Days Pending)` : '';
+        badge.classList.toggle('hidden', !hasPending);
+    }
+    const notice = document.getElementById('validityModalPendingNotice');
+    const details = document.getElementById('validityModalPendingDetails');
+    if (notice) {
+        notice.classList.toggle('hidden', !hasPending);
+        if (details) details.textContent = hasPending ? `Pending Extension: ${days} Days • Status: Wait for Validity Approval` : '';
+    }
+}
+
+function enforceExpiredValidityFlow(user = {}) {
+    const pendingDays = Number(user.pending_validity_days || 0);
+    const approvalStatus = user.validity_approval_status || 'NONE';
+    isValidityExpiredSession = true;
+    syncValidityPendingUI(pendingDays, approvalStatus);
+
+    currentUserName = '';
+    try { sessionStorage.removeItem('user_name'); } catch (_) {}
+    document.getElementById('page2')?.classList.add('hidden');
+    document.getElementById('page1')?.classList.remove('hidden');
+    openBuyValidityModal();
+
+    showToast(
+        (pendingDays > 0 || approvalStatus === 'Admin Approval')
+            ? 'Wait for Validity Approval — আপনার ভ্যালিডিটি এক্সটেন্ড পেন্ডিং রয়েছে।'
+            : 'আপনার ভ্যালিডিটি শেষ হয়ে গেছে! অনুগ্রহ করে Validity Extend করুন।',
+        'warn'
+    );
+}
+
+function applyValidityStateFromUser(user = {}) {
+    const expiryTs = getValidityExpiryTimestamp(user);
+    validityExpiryTime = expiryTs;
+    syncValidityPendingUI(user.pending_validity_days || 0, user.validity_approval_status || 'NONE');
+
+    if (!expiryTs || Date.now() >= expiryTs) {
+        enforceExpiredValidityFlow(user);
+        return false;
+    }
+    isValidityExpiredSession = false;
+    startValidityCountdown();
+    return true;
+}
+
+function startValidityCountdown() {
+    if (validityCountdownTimer) { clearInterval(validityCountdownTimer); validityCountdownTimer = null; }
+    const tick = () => {
+        if (!validityExpiryTime) return;
+        const diff = validityExpiryTime - Date.now();
+        if (diff <= 0) {
+            clearInterval(validityCountdownTimer);
+            validityCountdownTimer = null;
+            ['countdownDays', 'countdownHours', 'countdownMins', 'countdownSecs'].forEach((id) => {
+                if (document.getElementById(id)) document.getElementById(id).textContent = '00';
+            });
+            enforceExpiredValidityFlow({});
+            return;
+        }
+        const d = Math.floor(diff / 86400000);
+        const h = Math.floor((diff % 86400000) / 3600000);
+        const m = Math.floor((diff % 3600000) / 60000);
+        const s = Math.floor((diff % 60000) / 1000);
+        if (document.getElementById('countdownDays')) {
+            document.getElementById('countdownDays').textContent = String(d).padStart(2, '0');
+            document.getElementById('countdownHours').textContent = String(h).padStart(2, '0');
+            document.getElementById('countdownMins').textContent = String(m).padStart(2, '0');
+            document.getElementById('countdownSecs').textContent = String(s).padStart(2, '0');
+        }
+    };
+    tick();
+    validityCountdownTimer = setInterval(tick, 1000);
+}
+
+/* =========================================================================
+ * DATA FETCH & TABLE RENDERERS (Safe Event Delegation + Escaped Content)
+ * ========================================================================= */
+async function loadAllDatabaseRecords() {
+    const activeCompId = resolveCompositeUserId();
+    const res = await callBackendApi('fetch_dashboard_data', { composite_user_id: activeCompId });
+    if (res?.success) {
+        incomeExpenseRecords = res.income_expenses || [];
+        loanGivenRecords = (res.loans_receivable || []).map((r) => ({
+            ...r,
+            loan_records_status: normalizeStatusLabel(r.loan_records_status ?? r.status, r.loan_records_settled_date),
+            status: normalizeStatusLabel(r.loan_records_status ?? r.status, r.loan_records_settled_date)
+        }));
+        loanTakenRecords = (res.loans_payable || []).map((r) => ({
+            ...r,
+            loan_records_status: normalizeStatusLabel(r.loan_records_status ?? r.status, r.loan_records_settled_date),
+            status: normalizeStatusLabel(r.loan_records_status ?? r.status, r.loan_records_settled_date)
+        }));
+        marketExpenses = res.daily_expenses || [];
+        accountsMasterRecords = res.accounts || [];
+        universalMessages = res.public_chats || [];
+
+        const me = accountsMasterRecords.find((a) => a.composite_user_id === activeCompId);
+        if (me) {
+            if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(me.wallet_balance || 0);
+            if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(me.wallet_balance || 0);
+            if ((me.validity_expires_at || me.activated_at) && !applyValidityStateFromUser(me)) return;
+        }
+    }
+    renderMonthlySummaryTable();
+    renderLoanTables();
+    renderMarketExpensesTable();
+    renderLotInventory();
+    notifyParentFrameHeight();
+}
+
+function renderMonthlySummaryTable() {
+    const tbody = document.getElementById('monthly-summary-body') || document.getElementById('monthlyRowsContainer');
+    if (!tbody) return;
+
+    let totalInc = 0, totalExp = 0;
+    const yearGroups = {};
+    const seenExpenseIds = new Set();
+
+    const ensureBucket = (y, m) => {
+        if (!yearGroups[y]) yearGroups[y] = { year: y, inc: 0, exp: 0, months: {} };
+        if (!yearGroups[y].months[m]) yearGroups[y].months[m] = { inc: 0, exp: 0 };
+    };
+
+    const parseYM = (rawDate) => {
+        const match = String(rawDate || '2026-11').trim().match(/^(\d{4})[-/](\d{1,2})/);
+        if (match) return { year: match[1], month: String(parseInt(match[2], 10)).padStart(2, '0') };
+        return { year: '2026', month: '11' };
+    };
+
+    (incomeExpenseRecords || []).forEach((item) => {
+        const type = String(item.entry_type || item.income_expense_type || 'Income').toLowerCase();
+        const amt = Number(item.amount ?? item.income_expense_amount ?? 0) || 0;
+        const st = String(item.status || item.income_expense_status || 'Paid').toLowerCase();
+        const { year, month } = parseYM(item.entry_date || item.income_expense_date);
+
+        if (type === 'income') {
+            ensureBucket(year, month);
+            totalInc += amt; yearGroups[year].inc += amt; yearGroups[year].months[month].inc += amt;
+        } else if (type === 'incomededuction') {
+            ensureBucket(year, month);
+            totalInc -= amt; yearGroups[year].inc -= amt; yearGroups[year].months[month].inc -= amt;
+        } else if (type === 'expense' && st === 'paid') {
+            ensureBucket(year, month);
+            if (item.id != null) seenExpenseIds.add(String(item.id));
+            totalExp += amt; yearGroups[year].exp += amt; yearGroups[year].months[month].exp += amt;
+        }
+    });
+
+    (marketExpenses || []).forEach((m) => {
+        if (m.id != null && seenExpenseIds.has(String(m.id))) return;
+        if (String(m.status || m.income_expense_status || 'Paid').toLowerCase() === 'paid') {
+            const { year, month } = parseYM(m.expense_date || m.income_expense_date);
+            const amt = Number(m.amount ?? m.income_expense_amount ?? 0) || 0;
+            ensureBucket(year, month);
+            totalExp += amt; yearGroups[year].exp += amt; yearGroups[year].months[month].exp += amt;
+        }
+    });
+
+    const net = totalInc - totalExp;
+    const setTxt = (id, v) => { if (document.getElementById(id)) document.getElementById(id).textContent = formatMoney(v); };
+    setTxt('totalIncomeAll', totalInc); setTxt('totalExpenseAll', totalExp); setTxt('totalSurplusAll', net);
+    setTxt('memo-total-income', totalInc); setTxt('memo-total-expense', totalExp); setTxt('memo-net-surplus', net);
+
+    const years = Object.keys(yearGroups).sort((a, b) => Number(b) - Number(a));
+    if (!years.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="py-4 text-center text-slate-400 text-xs">No summary records found yet.</td></tr>';
+        return;
+    }
+
+    const rows = [];
+    years.forEach((yr) => {
+        const safeYr = sanitizeSafeId(yr);
+        const grp = yearGroups[yr];
+        const expanded = expandedSummaryYears[yr] !== false;
+        const yrSurplus = grp.inc - grp.exp;
+        rows.push(`
+            <tr class="bg-navy-850/90 text-white border-y border-slate-700/70">
+                <td class="py-2.5 pl-3 pr-2 font-mono text-xs sm:text-sm font-bold whitespace-nowrap">
+                    <button type="button" data-toggle-year="${escapeHtml(safeYr)}" class="js-year-toggle inline-flex items-center justify-center w-5 h-5 mr-2 rounded bg-slate-700 hover:bg-emerald-500 hover:text-slate-950 text-white font-bold text-xs cursor-pointer">${expanded ? '−' : '+'}</button>
+                    <span>${escapeHtml(yr)}</span>
+                </td>
+                <td class="py-2.5 px-2.5 font-bold text-emerald-400 whitespace-nowrap">${formatMoney(grp.inc)}</td>
+                <td class="py-2.5 px-2.5 font-bold text-rose-400 whitespace-nowrap">${formatMoney(grp.exp)}</td>
+                <td class="py-2.5 px-3 text-right font-extrabold whitespace-nowrap ${yrSurplus >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${formatMoney(yrSurplus)}</td>
+            </tr>
+        `);
+        if (expanded) {
+            Object.keys(grp.months).sort((a, b) => Number(b) - Number(a)).forEach((m) => {
+                const mItem = grp.months[m];
+                const mSurplus = mItem.inc - mItem.exp;
+                rows.push(`
+                    <tr class="text-slate-200 hover:bg-navy-850/50">
+                        <td class="py-2 pl-9 pr-2 font-mono text-xs sm:text-sm text-slate-300 whitespace-nowrap">${escapeHtml(formatMonthPeriodLabel(yr, m))}</td>
+                        <td class="py-2 px-2.5 font-semibold text-emerald-400 whitespace-nowrap">${formatMoney(mItem.inc)}</td>
+                        <td class="py-2 px-2.5 font-semibold text-rose-400 whitespace-nowrap">${formatMoney(mItem.exp)}</td>
+                        <td class="py-2 px-3 text-right font-bold whitespace-nowrap ${mSurplus >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${formatMoney(mSurplus)}</td>
+                    </tr>
+                `);
+            });
+        }
+    });
+    tbody.innerHTML = rows.join('');
+    tbody.querySelectorAll('.js-year-toggle').forEach((btn) => {
+        btn.addEventListener('click', () => toggleSummaryYearGroup(btn.dataset.toggleYear));
+    });
+}
+
+function renderLoanTables() {
+    const recBody = document.getElementById('receivable-list-body');
+    const payBody = document.getElementById('payable-list-body');
+    const extraOf = (l, amt) => {
+        const direct = Number(l.loan_records_extra_amount ?? l.extra_amount ?? 0);
+        if (!Number.isNaN(direct) && direct > 0) return direct;
+        const settled = Number(l.loan_records_settled_amount ?? NaN);
+        return (!Number.isNaN(settled) && settled > amt) ? (settled - amt) : 0;
+    };
+
+    const buildRows = (list, cat, amtColor, btnClass, btnLabel, actionType) => {
+        let dueSum = 0, dueCnt = 0;
+        const html = (list || []).map((l) => {
+            const safeId = sanitizeSafeId(l.id || '');
+            const name = escapeHtml(l.person_name || l.description || l.loan_records_description || 'Party');
+            const rawSettled = l.loan_records_settled_date || l.settle_date || null;
+            const eDate = escapeHtml(formatDisplayDate(l.entry_date || l.date || l.loan_records_entry_date));
+            const sDateRaw = rawSettled ? formatDisplayDate(rawSettled) : '-';
+            const sDate = escapeHtml(sDateRaw);
+            const amt = Number(l.amount ?? l.loan_records_amount ?? 0) || 0;
+            const extra = extraOf(l, amt);
+            const st = normalizeStatusLabel(l.status ?? l.loan_records_status ?? 'Due', rawSettled);
+            const settled = st === 'Paid' || st === 'Due Received';
+            if (!settled) { dueSum += amt; dueCnt += 1; }
+            return `
+                <tr class="text-slate-200 hover:bg-navy-850/60">
+                    <td class="py-2 pl-2.5 pr-1 row-select-cb"><input type="checkbox" class="loan-row-cb js-loan-cb accent-rose-500" data-cat="${escapeHtml(cat)}" value="${escapeHtml(safeId)}" /></td>
+                    <td class="py-2 px-2 font-semibold break-words max-w-[130px] sm:max-w-none">${name}</td>
+                    <td class="py-2 px-2 font-mono font-bold whitespace-nowrap ${amtColor}">${formatMoney(amt)}</td>
+                    <td class="py-2 px-2 font-mono text-[11px] text-slate-400 whitespace-nowrap hidden sm:table-cell">${eDate}</td>
+                    <td class="py-2 px-2 font-mono text-[11px] whitespace-nowrap hidden sm:table-cell ${sDateRaw !== '-' ? 'text-emerald-300 font-semibold' : 'text-slate-400'}">${sDate}</td>
+                    <td class="py-2 px-2 font-mono text-[11px] whitespace-nowrap hidden sm:table-cell ${extra > 0 ? 'text-amber-300 font-bold' : 'text-slate-300'}">${formatMoney(extra)}</td>
+                    <td class="py-2 pl-1.5 pr-2 text-right whitespace-nowrap">
+                        ${!settled ? `<button type="button" data-loan-id="${escapeHtml(safeId)}" data-settle-type="${escapeHtml(actionType)}" class="js-settle-loan-btn ${btnClass} font-bold px-1.5 py-0.5 rounded text-[10px] sm:text-[11px] cursor-pointer">${escapeHtml(btnLabel)}</button>` : `<span class="text-emerald-400 font-semibold text-[10px] sm:text-[11px]">${escapeHtml(st)}</span>`}
+                    </td>
+                </tr>
+            `;
+        });
+        return { html, dueSum, dueCnt };
+    };
+
+    const rec = buildRows(loanGivenRecords, 'receivable', 'text-emerald-400', 'bg-emerald-500 hover:bg-emerald-400 text-slate-950', 'Receive', 'receivable');
+    if (recBody) {
+        recBody.innerHTML = rec.html.length ? rec.html.join('') : '<tr><td colspan="7" class="py-4 text-center text-slate-400 text-xs">No Receivable records found.</td></tr>';
+        recBody.querySelectorAll('.js-loan-cb').forEach((cb) => cb.addEventListener('change', () => updateDeleteCounter('btn-delete-receivable', 'count-del-receivable', ".loan-row-cb[data-cat='receivable']")));
+        recBody.querySelectorAll('.js-settle-loan-btn').forEach((btn) => btn.addEventListener('click', () => openReceivableSettleModalById(btn.dataset.loanId)));
+    }
+    if (document.getElementById('receivable-total-display')) document.getElementById('receivable-total-display').textContent = 'Total Due: ' + formatMoney(rec.dueSum);
+    if (document.getElementById('receivable-due-count-badge')) document.getElementById('receivable-due-count-badge').textContent = `${rec.dueCnt} Due`;
+
+    const pay = buildRows(loanTakenRecords, 'payable', 'text-rose-400', 'bg-rose-500 hover:bg-rose-400 text-white', 'Pay', 'payable');
+    if (payBody) {
+        payBody.innerHTML = pay.html.length ? pay.html.join('') : '<tr><td colspan="7" class="py-4 text-center text-slate-400 text-xs">No Payable records found.</td></tr>';
+        payBody.querySelectorAll('.js-loan-cb').forEach((cb) => cb.addEventListener('change', () => updateDeleteCounter('btn-delete-payable', 'count-del-payable', ".loan-row-cb[data-cat='payable']")));
+        payBody.querySelectorAll('.js-settle-loan-btn').forEach((btn) => btn.addEventListener('click', () => openPayableSettleModalById(btn.dataset.loanId)));
+    }
+    if (document.getElementById('payable-total-display')) document.getElementById('payable-total-display').textContent = 'Total Due: ' + formatMoney(pay.dueSum);
+    if (document.getElementById('payable-due-count-badge')) document.getElementById('payable-due-count-badge').textContent = `${pay.dueCnt} Due`;
+
+    updateDeleteCounter('btn-delete-receivable', 'count-del-receivable', ".loan-row-cb[data-cat='receivable']");
+    updateDeleteCounter('btn-delete-payable', 'count-del-payable', ".loan-row-cb[data-cat='payable']");
+}
+
+function renderMarketExpensesTable() {
+    const tbody = document.getElementById('daily-expenses-body') || document.getElementById('marketExpenseList');
+    if (!tbody) return;
+    if (!marketExpenses?.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400 text-xs">No daily expenses recorded.</td></tr>';
+        updateDeleteCounter('btn-delete-expenses', 'count-del-expenses', '.expense-row-cb');
+        return;
+    }
+    tbody.innerHTML = marketExpenses.map((m) => {
+        const safeId = sanitizeSafeId(m.id || '');
+        const d = escapeHtml(formatDisplayDate(m.expense_date || m.date || m.income_expense_date));
+        const desc = escapeHtml(m.description || m.desc || m.income_expense_description || '');
+        const amt = Number(m.amount ?? m.income_expense_amount ?? 0) || 0;
+        const st = normalizeStatusLabel(m.status ?? m.income_expense_status ?? 'Paid');
         return `
-            <tr class="hover:bg-slate-50">
-                <td class="p-2.5 font-mono font-bold text-slate-900">${escapeHtml(compositeId)}</td>
-                <td class="p-2.5 font-semibold text-slate-800">${escapeHtml(rawUser)}</td>
-                <td class="p-2.5 font-mono text-slate-700">
-                    <span class="mr-1.5">${isShown ? escapeHtml(passwordVal) : '••••••••'}</span>
-                    <button type="button" data-toggle-secret="${escapeHtml(rowKey)}" class="px-1.5 py-0.5 text-[10px] rounded bg-slate-200 hover:bg-slate-300 font-bold">
-                        ${isShown ? 'Hide' : 'Show'}
-                    </button>
-                </td>
-                <td class="p-2.5 font-mono text-slate-700">${escapeHtml(emailVal)}</td>
-                <td class="p-2.5 font-mono text-slate-700">${escapeHtml(mobileVal)}</td>
-                <td class="p-2.5">
-                    <select id="${prefix}_decision_${idx}" class="border border-slate-300 rounded px-2 py-1 text-xs font-bold bg-white">
-                        <option value="Approved" selected>Approved</option>
-                        <option value="Rejected">Rejected</option>
-                    </select>
-                </td>
-                <td class="p-2.5 text-right">
-                    <button type="button" data-save-approval="${prefix}:${idx}" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow">
-                        Save
-                    </button>
+            <tr class="text-slate-200 hover:bg-navy-850/60">
+                <td class="py-2 pl-2.5 pr-1 row-select-cb"><input type="checkbox" class="expense-row-cb js-exp-cb accent-rose-500" value="${escapeHtml(safeId)}" /></td>
+                <td class="py-2 px-2 font-mono text-xs text-slate-400 whitespace-nowrap hidden sm:table-cell">${d}</td>
+                <td class="py-2 px-2 font-semibold text-xs break-words max-w-[130px] sm:max-w-none">${desc}</td>
+                <td class="py-2 px-2 font-mono text-xs text-rose-400 font-bold whitespace-nowrap">${formatMoney(amt)}</td>
+                <td class="py-2 pl-1.5 pr-2 text-right whitespace-nowrap">
+                    <button type="button" data-exp-id="${escapeHtml(safeId)}" class="js-toggle-exp-btn ${st === 'Paid' ? 'bg-emerald-950 text-emerald-400 border-emerald-700/50' : 'bg-amber-950 text-amber-400 border-amber-700/50'} border px-1.5 py-0.5 rounded text-[10px] sm:text-[11px] font-bold cursor-pointer">${escapeHtml(st)}</button>
                 </td>
             </tr>
         `;
     }).join('');
+    tbody.querySelectorAll('.js-exp-cb').forEach((cb) => cb.addEventListener('change', () => updateDeleteCounter('btn-delete-expenses', 'count-del-expenses', '.expense-row-cb')));
+    tbody.querySelectorAll('.js-toggle-exp-btn').forEach((btn) => btn.addEventListener('click', () => toggleMarketStatus(btn.dataset.expId)));
+    updateDeleteCounter('btn-delete-expenses', 'count-del-expenses', '.expense-row-cb');
 }
 
-export async function savePendingApproval(prefix, index) {
-    const isValidity = prefix === 'val';
-    const list = isValidity ? approvalState.pendingValidity : approvalState.pendingLicenses;
-    const row = list[index];
-    if (!row) return;
+/* =========================================================================
+ * FORM SUBMIT & DELETE HANDLERS (Strict Input Validation)
+ * ========================================================================= */
+async function handleIncomeExpenseSubmit(e) {
+    if (e?.preventDefault) e.preventDefault();
+    const type = window.__currentIEModalType === 'expense' ? 'Expense' : 'Income';
+    const date = sanitizeDateInput(document.getElementById('ie-date')?.value);
+    const amount = sanitizePositiveAmount(document.getElementById('ie-amount')?.value);
+    const desc = sanitizeTextInput(document.getElementById('ie-description')?.value || '', 200);
+    if (!desc || !amount) { showToast('সঠিক Amount এবং Description দিন।', 'warn'); return; }
 
-    const selectEl = document.getElementById(`${prefix}_decision_${index}`);
-    const decision = selectEl?.value === 'Rejected' ? 'Rejected' : 'Approved';
+    const res = await callBackendApi('save_income_expense', { type, date, desc, amount, status: 'Paid' });
+    if (res?.success) {
+        document.getElementById('form-income-expense')?.reset();
+        closeModal('modal-income-expense');
+        await loadAllDatabaseRecords();
+        showToast(`${type} এন্ট্রি ডাটাবেজে সংরক্ষিত হয়েছে!`);
+    } else showToast(res?.message || 'এন্ট্রি সংরক্ষণ ব্যর্থ হয়েছে।', 'error');
+}
 
-    try {
-        await callProxy('decide_pending_approval', {
-            approval_type: isValidity ? 'validity' : 'license',
-            request_id: Number(row.id),
-            decision,
-            company_id: approvalState.companyId
-        }, approvalState.companyId);
+async function handleLoanEntrySubmit(e) {
+    if (e?.preventDefault) e.preventDefault();
+    const rawDir = (document.getElementById('loan-direction')?.value || 'receivable').toLowerCase();
+    const direction = rawDir === 'payable' ? 'payable' : 'receivable';
+    const status = document.getElementById('loan-status')?.value === 'Paid' ? 'Paid' : 'Due';
+    const personName = sanitizeTextInput(document.getElementById('loan-description')?.value || '', 160);
+    const amount = sanitizePositiveAmount(document.getElementById('loan-amount')?.value);
+    const entryDate = sanitizeDateInput(document.getElementById('loan-date')?.value);
+    if (!personName || !amount) { showToast('Description এবং সঠিক Amount দিন।', 'warn'); return; }
 
-        const compIdDisplay = row.composite_user_id || `${approvalState.companyId}_${row.user_name || row.user_id || ''}`;
-        setStatusBanner(`✓ ${compIdDisplay} — ${decision} সেভ হয়েছে!`, 'success');
-        await loadPendingApprovals(approvalState.companyId);
-    } catch (err) {
-        setStatusBanner(`✕ সেভ করা যায়নি: ${err.message}`, 'error');
+    const res = await callBackendApi('save_loan', { direction, status, person_name: personName, amount, entry_date: entryDate });
+    if (res?.success) {
+        document.getElementById('form-loan-entry')?.reset();
+        closeModal('modal-loan-entry');
+        await loadAllDatabaseRecords();
+        showToast('লোন রেকর্ড ডাটাবেজে সংরক্ষিত হয়েছে!');
+    } else showToast(res?.message || 'লোন এন্ট্রি সংরক্ষণ ব্যর্থ হয়েছে।', 'error');
+}
+
+async function handleDailyExpenseSubmit(e) {
+    if (e?.preventDefault) e.preventDefault();
+    const date = sanitizeDateInput(document.getElementById('dexp-date')?.value);
+    const amount = sanitizePositiveAmount(document.getElementById('dexp-amount')?.value);
+    const desc = sanitizeTextInput(document.getElementById('dexp-description')?.value || '', 200);
+    const status = normalizeStatusLabel(document.getElementById('dexp-status')?.value || 'Paid');
+    if (!desc || !amount) { showToast('সঠিক Amount এবং Description দিন।', 'warn'); return; }
+
+    const res = await callBackendApi('save_market_expense', { expense_date: date, description: desc, amount, status });
+    if (res?.success) {
+        document.getElementById('form-daily-expense')?.reset();
+        closeModal('modal-daily-expense');
+        await loadAllDatabaseRecords();
+        showToast(status === 'Due' ? 'Due expense Payable লিস্টে যুক্ত হয়েছে।' : 'দৈনিক খরচ সংরক্ষিত হয়েছে!');
+    } else showToast(res?.message || 'খরচ সংরক্ষণ ব্যর্থ হয়েছে।', 'error');
+}
+
+function openReceivableSettleModalById(id) {
+    const cleanId = sanitizeSafeId(id);
+    const item = loanGivenRecords.find((x) => String(x.id) === cleanId);
+    if (!item) return;
+    if (document.getElementById('rec-settle-id')) document.getElementById('rec-settle-id').value = cleanId;
+    if (document.getElementById('rec-settle-desc')) document.getElementById('rec-settle-desc').textContent = item.person_name || item.loan_records_description || 'Party';
+    if (document.getElementById('rec-settle-principal')) document.getElementById('rec-settle-principal').textContent = formatMoney(item.amount ?? item.loan_records_amount ?? 0);
+    if (document.getElementById('rec-settle-date')) document.getElementById('rec-settle-date').value = new Date().toISOString().split('T')[0];
+    if (document.getElementById('rec-settle-extra')) document.getElementById('rec-settle-extra').value = '0';
+    openModal('modal-receivable-settle');
+}
+
+function openPayableSettleModalById(id) {
+    const cleanId = sanitizeSafeId(id);
+    const item = loanTakenRecords.find((x) => String(x.id) === cleanId);
+    if (!item) return;
+    if (document.getElementById('pay-settle-id')) document.getElementById('pay-settle-id').value = cleanId;
+    if (document.getElementById('pay-settle-desc')) document.getElementById('pay-settle-desc').textContent = item.person_name || item.loan_records_description || 'Party';
+    if (document.getElementById('pay-settle-principal')) document.getElementById('pay-settle-principal').textContent = formatMoney(item.amount ?? item.loan_records_amount ?? 0);
+    if (document.getElementById('pay-settle-source')) document.getElementById('pay-settle-source').textContent = item.loan_records_source || 'Ledger';
+    if (document.getElementById('pay-settle-date')) document.getElementById('pay-settle-date').value = new Date().toISOString().split('T')[0];
+    if (document.getElementById('pay-settle-extra')) document.getElementById('pay-settle-extra').value = '0';
+    openModal('modal-payable-settle');
+}
+
+async function handleReceivableSettleSubmit(e) {
+    if (e?.preventDefault) e.preventDefault();
+    const extra = sanitizeNonNegativeAmount(document.getElementById('rec-settle-extra')?.value ?? 0);
+    if (extra === null) { showToast('সঠিক Extra Amount দিন।', 'warn'); return; }
+    const res = await callBackendApi('settle_loan', {
+        id: sanitizeSafeId(document.getElementById('rec-settle-id')?.value || ''),
+        status: 'Paid',
+        settled_date: sanitizeDateInput(document.getElementById('rec-settle-date')?.value),
+        extra_amount: extra
+    });
+    if (res?.success) { closeModal('modal-receivable-settle'); await loadAllDatabaseRecords(); showToast('Receivable সেটেল সম্পন্ন হয়েছে!'); }
+    else showToast(res?.message || 'সেটেলমেন্ট ব্যর্থ হয়েছে।', 'error');
+}
+
+async function handlePayableSettleSubmit(e) {
+    if (e?.preventDefault) e.preventDefault();
+    const extra = sanitizeNonNegativeAmount(document.getElementById('pay-settle-extra')?.value ?? 0);
+    if (extra === null) { showToast('সঠিক Extra Amount দিন।', 'warn'); return; }
+    const res = await callBackendApi('settle_loan', {
+        id: sanitizeSafeId(document.getElementById('pay-settle-id')?.value || ''),
+        status: 'Paid',
+        settled_date: sanitizeDateInput(document.getElementById('pay-settle-date')?.value),
+        extra_amount: extra
+    });
+    if (res?.success) { closeModal('modal-payable-settle'); await loadAllDatabaseRecords(); showToast('Payable সেটেল সম্পন্ন হয়েছে!'); }
+    else showToast(res?.message || 'সেটেলমেন্ট ব্যর্থ হয়েছে।', 'error');
+}
+
+async function toggleMarketStatus(id) {
+    const cleanId = sanitizeSafeId(id);
+    if (!cleanId) return;
+    const cur = marketExpenses.find((m) => String(m.id) === cleanId);
+    const nextStatus = normalizeStatusLabel(cur?.status ?? cur?.income_expense_status ?? 'Due') === 'Paid' ? 'Due' : 'Paid';
+    const res = await callBackendApi('update_income_expense_status', { id: cleanId, status: nextStatus });
+    if (res?.success) { await loadAllDatabaseRecords(); showToast(`স্ট্যাটাস ${nextStatus} আপডেট হয়েছে!`); }
+    else showToast(res?.message || 'স্ট্যাটাস আপডেট ব্যর্থ হয়েছে।', 'error');
+}
+
+async function deleteSelectedIncomes() {
+    const ids = Array.from(document.querySelectorAll('.income-row-cb:checked')).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
+    if (!ids.length) return;
+    const res = await callBackendApi('delete_income_entries', { ids });
+    if (res?.success) { await loadAllDatabaseRecords(); openIncomeListModal(); showToast('নির্বাচিত Income মুছে ফেলা হয়েছে।'); }
+}
+
+async function deleteSelectedLoans(category) {
+    const safeCat = category === 'payable' ? 'payable' : 'receivable';
+    const ids = Array.from(document.querySelectorAll(`.loan-row-cb[data-cat="${safeCat}"]:checked`)).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
+    if (!ids.length) return;
+    const res = await callBackendApi('delete_loan_entries', { category: safeCat, ids });
+    if (res?.success) { await loadAllDatabaseRecords(); showToast('নির্বাচিত Loan মুছে ফেলা হয়েছে।'); }
+}
+
+async function deleteSelectedExpenses() {
+    const ids = Array.from(document.querySelectorAll('.expense-row-cb:checked')).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
+    if (!ids.length) return;
+    const res = await callBackendApi('delete_market_expenses', { ids });
+    if (res?.success) { await loadAllDatabaseRecords(); showToast('নির্বাচিত Expense মুছে ফেলা হয়েছে।'); }
+}
+
+function openIncomeListModal() {
+    const tbody = document.getElementById('income-list-modal-body');
+    if (tbody) {
+        const incomes = incomeExpenseRecords.filter((r) => String(r.entry_type || r.income_expense_type || 'Income').toLowerCase() === 'income');
+        tbody.innerHTML = !incomes.length
+            ? '<tr><td colspan="4" class="py-4 text-center text-slate-400">No income entries found.</td></tr>'
+            : incomes.map((r) => {
+                const safeId = sanitizeSafeId(r.id || '');
+                return `
+                    <tr>
+                        <td class="py-2 pl-3 pr-1"><input type="checkbox" class="income-row-cb js-inc-cb accent-emerald-500" value="${escapeHtml(safeId)}" /></td>
+                        <td class="py-2 px-2.5 font-mono text-xs whitespace-nowrap">${escapeHtml(formatDisplayDate(r.entry_date || r.income_expense_date))}</td>
+                        <td class="py-2 px-2.5">${escapeHtml(r.description || r.income_expense_description || '')}</td>
+                        <td class="py-2 pl-2.5 pr-3 text-right font-bold text-emerald-400 whitespace-nowrap">${formatMoney(r.amount ?? r.income_expense_amount ?? 0)}</td>
+                    </tr>
+                `;
+            }).join('');
+        tbody.querySelectorAll('.js-inc-cb').forEach((cb) => cb.addEventListener('change', () => updateDeleteCounter('btn-delete-incomes', 'count-del-incomes', '.income-row-cb')));
+    }
+    updateDeleteCounter('btn-delete-incomes', 'count-del-incomes', '.income-row-cb');
+    openModal('modal-income-list');
+}
+
+/* =========================================================================
+ * LOT, VALIDITY CART (Server-Priced), TRANSFER, CHAT & CASH MEMO
+ * ========================================================================= */
+function openBuyLotModal() {
+    if (document.getElementById('generatedLotNumber')) document.getElementById('generatedLotNumber').textContent = 'LT-' + Math.floor(1000 + Math.random() * 9000);
+    calculateLotPrice();
+    openModal('buyLotModal');
+}
+function closeBuyLotModal() { closeModal('buyLotModal'); }
+
+function calculateLotPrice() {
+    const qty = parseInt(document.getElementById('lotQuantitySelect')?.value) || 10;
+    const sub = qty * 100;
+    const disc = sub * 0.2;
+    if (document.getElementById('lotSubTotalText')) document.getElementById('lotSubTotalText').textContent = formatMoney(sub);
+    if (document.getElementById('lotDiscountText')) document.getElementById('lotDiscountText').textContent = '- ' + formatMoney(disc);
+    if (document.getElementById('lotNetTotalText')) document.getElementById('lotNetTotalText').textContent = formatMoney(sub - disc);
+}
+
+async function handleCashPayLot() {
+    const lotNo = sanitizeSafeId(document.getElementById('generatedLotNumber')?.textContent || '');
+    const qty = parseInt(document.getElementById('lotQuantitySelect')?.value) || 10;
+    if (!lotNo) { showToast('Lot ID পাওয়া যায়নি।', 'warn'); return; }
+    const res = await callBackendApi('buy_lot', { lot_id: lotNo, quantity: qty });
+    if (res?.success) { closeBuyLotModal(); await loadAllDatabaseRecords(); showToast(`${lotNo} লটের ${qty}টি আইডি যুক্ত হয়েছে!`); }
+    else showToast(res?.message || 'লট ক্রয় ব্যর্থ হয়েছে।', 'error');
+}
+
+function renderLotInventory() {
+    const compId = resolveCompositeUserId();
+    const inStock = accountsMasterRecords.filter((a) => a.owner_id === compId && a.status === 'In_Stock');
+    if (document.getElementById('availableLotIdsCount')) document.getElementById('availableLotIdsCount').textContent = String(inStock.length);
+    const listEl = document.getElementById('lotInventorySummaryList');
+    const selectEl = document.getElementById('sellLotIdSelect');
+    if (!inStock.length) {
+        if (listEl) listEl.innerHTML = '<p class="text-slate-500">No In_Stock IDs available.</p>';
+        if (selectEl) selectEl.innerHTML = '<option value="">No Stock Available</option>';
+        return;
+    }
+    if (listEl) listEl.innerHTML = inStock.map((i) => `<div class="flex justify-between items-center bg-[#131822] px-2 py-1 rounded border border-slate-800"><span class="text-amber-400 font-mono">${escapeHtml(i.lot_id)} • ${escapeHtml(i.user_name || i.user_id)}</span><span class="text-emerald-400 font-bold">In_Stock</span></div>`).join('');
+    if (selectEl) {
+        selectEl.innerHTML = '<option value="">-- Select Lot ID --</option>' + inStock.map((i) => `<option value="${escapeHtml(sanitizeSafeId(i.id))}" data-password="${escapeHtml(i.password || '')}">${escapeHtml(i.lot_id)} - ${escapeHtml(i.user_name || i.user_id)}</option>`).join('');
+        selectEl.onchange = () => {
+            const opt = selectEl.options[selectEl.selectedIndex];
+            if (document.getElementById('lotPassword')) {
+                document.getElementById('lotPassword').value = opt?.dataset?.password || '';
+            }
+        };
     }
 }
 
-function getActiveCompanyId() {
-    try {
-        const hashMatch = (window.location.hash || '').match(/company-([a-zA-Z0-9_.-]+)/i);
-        if (hashMatch?.[1]) return sanitizeId(hashMatch[1]) || '101';
-        const saved = sessionStorage.getItem('active_company_id');
-        if (saved) return sanitizeId(saved) || '101';
-    } catch (_) {}
-    return sanitizeId(approvalState.companyId || '101') || '101';
+function openSellLicenseModal() {
+    renderLotInventory();
+    if (document.getElementById('sellCouponCodeInput')) document.getElementById('sellCouponCodeInput').value = document.getElementById('userCouponCode')?.textContent || '';
+    openModal('sellLicenseModal');
 }
+function closeSellLicenseModal() { closeModal('sellLicenseModal'); }
 
-function showFormFeedback(form, message, isError = true) {
-    if (!form) return;
-    let box = form.querySelector('#erpInlineAuthFeedback');
-    if (!box) {
-        box = document.createElement('div');
-        box.id = 'erpInlineAuthFeedback';
-        box.className = 'mt-3 p-2.5 rounded-lg text-xs font-semibold text-center border';
-        form.appendChild(box);
-    }
-    box.classList.remove('hidden', 'bg-rose-500/20', 'text-rose-200', 'border-rose-400/40', 'bg-emerald-500/20', 'text-emerald-200', 'border-emerald-400/40');
-    if (isError) {
-        box.classList.add('bg-rose-500/20', 'text-rose-200', 'border-rose-400/40');
-    } else {
-        box.classList.add('bg-emerald-500/20', 'text-emerald-200', 'border-emerald-400/40');
-    }
-    box.textContent = String(message || '');
-}
+async function handleSellNewIdSubmit(e) {
+    e.preventDefault();
+    const soldId = sanitizeSafeId(document.getElementById('sellLotIdSelect')?.value || '');
+    const buyerName = sanitizeTextInput(document.getElementById('sellBuyerName')?.value || '', 100);
+    const buyerMobile = sanitizeTextInput(document.getElementById('sellBuyerMobile')?.value || '', 20);
+    const buyerEmail = sanitizeTextInput(document.getElementById('sellBuyerEmail')?.value || '', 120);
+    const couponCode = sanitizeTextInput(document.getElementById('sellCouponCodeInput')?.value || '', 32);
 
-async function handleBoundSignInSubmit(event) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const userInput = form.querySelector('input[type="text"], input[name*="user" i], #loginUsername, #username');
-    const passInput = form.querySelector('input[type="password"], input[name*="pass" i], #loginPassword, #password');
-    const submitBtn = form.querySelector('button[type="submit"], input[type="submit"]');
-
-    const userName = String(userInput?.value || '').trim();
-    const password = String(passInput?.value || '').trim();
-    const companyId = getActiveCompanyId();
-
-    if (!userName || !password) {
-        showFormFeedback(form, 'ইউজারনেম এবং পাসওয়ার্ড দিন।', true);
+    if (!soldId || !buyerName || !isValidPhone(buyerMobile) || !isValidEmail(buyerEmail)) {
+        showToast('সব তথ্য সঠিকভাবে দিন (সঠিক মোবাইল ও ইমেইল আবশ্যক)।', 'warn');
         return;
     }
 
-    const prevText = submitBtn ? submitBtn.textContent : 'Sign In';
-    if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.textContent = 'Signing In...';
-    }
-
-    try {
-        const res = await loginAdminForPendingApprovals(userName, password, companyId);
-        showFormFeedback(form, 'লগইন সফল হয়েছে!', false);
-
-        if (typeof window.onErpAuthenticated === 'function') {
-            window.onErpAuthenticated(res);
-        } else {
-            const loginBox = form.closest('[id*="login" i], [class*="login" i]') || form.parentElement;
-            const dashBox = document.getElementById('dashboardView') || document.getElementById('erpDashboard');
-            if (loginBox && dashBox) {
-                loginBox.classList.add('hidden');
-                dashBox.classList.remove('hidden');
-            }
-        }
-    } catch (err) {
-        clearAdminSessionToken();
-        showFormFeedback(form, err.message || 'লগইন ব্যর্থ হয়েছে।', true);
-    } finally {
-        if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.textContent = prevText;
-        }
-    }
+    const res = await callBackendApi('process_id_sale_cashback', {
+        sold_item_id: soldId,
+        coupon_code: couponCode,
+        buyer_name: buyerName,
+        buyer_mobile: buyerMobile,
+        buyer_email: buyerEmail
+    });
+    if (res?.success) { closeSellLicenseModal(); await loadAllDatabaseRecords(); showToast('আইডি বিক্রি ও ক্যাশব্যাক সফল হয়েছে!'); }
+    else showToast(res?.message || 'আইডি বিক্রি ব্যর্থ হয়েছে।', 'error');
 }
 
-function openBuyNewIdDialog() {
-    let modal = document.getElementById('erpBuyNewIdModal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'erpBuyNewIdModal';
-        modal.className = 'fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4';
-        modal.innerHTML = `
-            <div class="bg-slate-900 text-white border border-slate-700 rounded-2xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
-                <div class="flex items-center justify-between border-b border-slate-700 pb-2">
-                    <h3 class="text-sm font-bold text-emerald-400">নতুন আইডি / লাইসেন্স রিকোয়েস্ট</h3>
-                    <button type="button" id="closeErpBuyIdModal" class="text-slate-400 hover:text-white text-sm font-bold">✕</button>
-                </div>
-                <form id="erpBuyNewIdForm" class="space-y-2.5 text-xs">
-                    <input type="text" id="erpBuyName" required placeholder="আপনার পূর্ণ নাম" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white">
-                    <input type="text" id="erpBuyMobile" required placeholder="মোবাইল নম্বর" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white">
-                    <input type="email" id="erpBuyEmail" placeholder="ইমেইল (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white">
-                    <div id="erpBuyStatus" class="hidden p-2 rounded text-center font-semibold"></div>
-                    <button type="submit" id="erpBuySubmitBtn" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold text-white">রিকোয়েস্ট পাঠান</button>
-                </form>
+function openBuyValidityModal() { openModal('buyValidityModal'); refreshValiditySummaryDisplay(validityCart); }
+function closeBuyValidityModal() {
+    closeModal('buyValidityModal');
+    if (isValidityExpiredSession) { document.getElementById('page2')?.classList.add('hidden'); document.getElementById('page1')?.classList.remove('hidden'); }
+}
+
+function addValidityToCart() {
+    const months = Math.max(1, parseInt(document.getElementById('validityPlanDropdown')?.value, 10) || 1);
+    const found = validityCart.find((i) => i.months === months);
+    if (found) found.qty += 1;
+    else validityCart.push({ months, qty: 1 });
+    refreshValiditySummaryDisplay(validityCart);
+}
+
+function removeValidityCartItem(idx) {
+    validityCart.splice(idx, 1);
+    refreshValiditySummaryDisplay(validityCart);
+}
+
+async function refreshValiditySummaryDisplay(items = validityCart) {
+    const box = document.getElementById('validityCartItems');
+    const useWallet = Boolean(document.getElementById('useCouponWalletCheckbox')?.checked);
+    const res = await callBackendApi('preview_validity_cart', { items: items || [], use_coupon_wallet: useWallet });
+    if (!res?.success) { showToast(res?.message || 'হিসাব লোড করা যায়নি।', 'error'); return; }
+
+    const s = res.summary || {};
+    if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(s.walletBalance ?? 0);
+
+    if (!items?.length) {
+        if (box) box.innerHTML = `<p class="text-slate-500 text-center py-2">Cart is empty. Select a plan & click Add.</p>`;
+        ['validityBasePriceText', 'validityDiscountText', 'validitySubtotalText', 'validityWalletDeductText', 'validityPayableText'].forEach((id) => {
+            if (document.getElementById(id)) document.getElementById(id).textContent = (id.includes('Discount') || id.includes('Deduct') ? '- ' : '') + formatMoney(0);
+        });
+        if (document.getElementById('validityTotalDaysText')) document.getElementById('validityTotalDaysText').textContent = '0 Days';
+        return;
+    }
+
+    if (box && Array.isArray(s.items)) {
+        box.innerHTML = s.items.map((it, idx) => `
+            <div class="flex items-center justify-between bg-[#0f172a] border border-slate-800 rounded-lg px-2.5 py-1.5">
+                <div><span class="font-semibold text-white">${escapeHtml(it.months)} Month${it.months > 1 ? 's' : ''} (${escapeHtml(it.days)} Days)</span><span class="text-slate-400"> × ${escapeHtml(it.qty)}</span>${it.discountPct > 0 ? `<span class="ml-1 text-[11px] text-emerald-400">(-${escapeHtml(it.discountPct)}%)</span>` : ''}</div>
+                <div class="flex items-center gap-2"><span class="font-mono text-slate-200">${formatMoney(it.subtotal)}</span><button type="button" data-cart-idx="${idx}" class="js-rm-validity-btn text-rose-400 font-bold cursor-pointer">×</button></div>
             </div>
-        `;
-        document.body.appendChild(modal);
-
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal || e.target.id === 'closeErpBuyIdModal') {
-                modal.classList.add('hidden');
-            }
-        });
-
-        modal.querySelector('#erpBuyNewIdForm').addEventListener('submit', async (ev) => {
-            ev.preventDefault();
-            const statusEl = modal.querySelector('#erpBuyStatus');
-            const btnEl = modal.querySelector('#erpBuySubmitBtn');
-            const name = modal.querySelector('#erpBuyName').value.trim();
-            const mobile = modal.querySelector('#erpBuyMobile').value.trim();
-            const email = modal.querySelector('#erpBuyEmail').value.trim();
-
-            btnEl.disabled = true;
-            btnEl.textContent = 'পাঠানো হচ্ছে...';
-            statusEl.classList.remove('hidden', 'bg-rose-500/20', 'text-rose-200', 'bg-emerald-500/20', 'text-emerald-200');
-
-            try {
-                await callProxy('register_new_license', { name, mobile, email }, getActiveCompanyId());
-                statusEl.classList.add('bg-emerald-500/20', 'text-emerald-200');
-                statusEl.textContent = 'রিকোয়েস্ট জমা হয়েছে! অ্যাডমিন অ্যাপ্রুভ করলে আইডি সক্রিয় হবে।';
-                ev.target.reset();
-            } catch (err) {
-                statusEl.classList.add('bg-rose-500/20', 'text-rose-200');
-                statusEl.textContent = err.message || 'রিকোয়েস্ট পাঠানো যায়নি।';
-            } finally {
-                btnEl.disabled = false;
-                btnEl.textContent = 'রিকোয়েস্ট পাঠান';
-            }
-        });
+        `).join('');
+        box.querySelectorAll('.js-rm-validity-btn').forEach((btn) => btn.addEventListener('click', () => removeValidityCartItem(Number(btn.dataset.cartIdx))));
     }
-    modal.classList.remove('hidden');
+
+    if (document.getElementById('validityTotalDaysText')) document.getElementById('validityTotalDaysText').textContent = `${s.totalDays || 0} Days`;
+    if (document.getElementById('validityBasePriceText')) document.getElementById('validityBasePriceText').textContent = formatMoney(s.baseTotal || 0);
+    if (document.getElementById('validityDiscountText')) document.getElementById('validityDiscountText').textContent = '- ' + formatMoney(s.discountTotal || 0);
+    if (document.getElementById('validitySubtotalText')) document.getElementById('validitySubtotalText').textContent = formatMoney(s.subtotal || 0);
+    if (document.getElementById('validityWalletDeductText')) document.getElementById('validityWalletDeductText').textContent = '- ' + formatMoney(s.walletDeducted || 0);
+    if (document.getElementById('validityPayableText')) document.getElementById('validityPayableText').textContent = formatMoney(s.payableAmount || 0);
+    syncValidityPendingUI(s.pendingDays || 0, s.approvalStatus || 'NONE');
 }
 
-function bindLoginAndBuyControls() {
-    document.querySelectorAll('input[type="password"]').forEach((pwd) => {
-        const form = pwd.closest('form');
-        if (form && !form.dataset.sigmaAuthBound) {
-            form.dataset.sigmaAuthBound = '1';
-            form.addEventListener('submit', handleBoundSignInSubmit, true);
-        }
+async function handleCashPayValidity() {
+    if (!validityCart.length) { showToast('কার্টে অন্তত একটি প্ল্যান যোগ করুন।', 'warn'); return; }
+    document.getElementById('validityTrxBox')?.classList.remove('hidden');
+    const trxInput = document.getElementById('validityTrxId');
+    const trxId = sanitizeSafeId(trxInput?.value || '');
+    if (!trxId || trxId.length < 4) { showToast('সঠিক Transaction ID দিন।', 'warn'); trxInput?.focus(); return; }
+
+    const res = await callBackendApi('buy_validity', {
+        items: validityCart,
+        use_coupon_wallet: Boolean(document.getElementById('useCouponWalletCheckbox')?.checked),
+        trx_id: trxId,
+        payment_method: 'Cash Pay'
     });
+    if (res?.success) {
+        validityCart = [];
+        if (trxInput) trxInput.value = '';
+        await refreshValiditySummaryDisplay([]);
+        if (!isValidityExpiredSession && resolveCompositeUserId()) await loadAllDatabaseRecords();
+        showToast('Wait for Validity Approval — রিকোয়েস্ট পেন্ডিং রয়েছে।', 'warn');
+    } else showToast(res?.message || 'Validity extension failed.', 'error');
+}
 
-    document.querySelectorAll('button, a, input[type="button"]').forEach((el) => {
-        const txt = String(el.textContent || el.value || '').trim().toLowerCase();
-        if (txt.includes('buy new id') && !el.dataset.sigmaBuyBound) {
-            el.dataset.sigmaBuyBound = '1';
-            el.addEventListener('click', (e) => {
-                e.preventDefault();
-                openBuyNewIdDialog();
-            }, true);
-        }
+function openBalanceTransferModal() { openModal('balanceTransferModal'); }
+function closeBalanceTransferModal() { closeModal('balanceTransferModal'); }
+
+async function handleBalanceTransferSubmit(e) {
+    e.preventDefault();
+    const recipientId = sanitizeTextInput(document.getElementById('transferRecipientId')?.value || '', 64);
+    const amount = sanitizePositiveAmount(document.getElementById('transferAmount')?.value, 10000000);
+    if (!recipientId || !amount) { showToast('সঠিক Recipient ID এবং Amount দিন।', 'warn'); return; }
+
+    const res = await callBackendApi('balance_transfer', {
+        recipient_id: recipientId,
+        amount
     });
+    if (res?.success) { closeBalanceTransferModal(); await loadAllDatabaseRecords(); showToast('ব্যালেন্স ট্রান্সফার সফল হয়েছে!'); }
+    else showToast(res?.message || 'ব্যালেন্স ট্রান্সফার ব্যর্থ হয়েছে।', 'error');
 }
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bindLoginAndBuyControls);
-} else {
-    bindLoginAndBuyControls();
-}
+function openBuyLicenseLandingModal() { openModal('buyLicenseLandingModal'); }
+function closeBuyLicenseLandingModal() { closeModal('buyLicenseLandingModal'); }
 
-document.addEventListener('click', (e) => {
-    const toggleBtn = e.target.closest('[data-toggle-secret]');
-    if (toggleBtn) {
-        const key = toggleBtn.getAttribute('data-toggle-secret');
-        if (!key) return;
-        if (approvalState.revealedKeys.has(key)) approvalState.revealedKeys.delete(key);
-        else approvalState.revealedKeys.add(key);
+async function handleLandingBuySubmit(e) {
+    e.preventDefault();
+    const name = sanitizeTextInput(document.getElementById('landingBuyerName')?.value || '', 100);
+    const mobile = sanitizeTextInput(document.getElementById('landingBuyMobile')?.value || '', 20);
+    const email = sanitizeTextInput(document.getElementById('landingBuyEmail')?.value || '', 120);
+    const trxId = sanitizeSafeId(document.getElementById('landingBuyPaymentId')?.value || '');
 
-        renderPendingSection(
-            'pendingLicenseRowsBody',
-            approvalState.pendingLicenses,
-            'lic',
-            `কোম্পানি ${approvalState.companyId}-এর কোনো পেন্ডিং লাইসেন্স অ্যাপ্রুভাল নেই।`
-        );
-        renderPendingSection(
-            'pendingValidityRowsBody',
-            approvalState.pendingValidity,
-            'val',
-            `কোম্পানি ${approvalState.companyId}-এর কোনো পেন্ডিং ভ্যালিডিটি অ্যাপ্রুভাল নেই।`
-        );
+    if (!name || !isValidPhone(mobile) || !isValidEmail(email) || !trxId) {
+        showToast('নাম, মোবাইল, ইমেইল এবং TrxID সঠিকভাবে দিন।', 'warn');
         return;
     }
 
-    const saveBtn = e.target.closest('[data-save-approval]');
-    if (saveBtn) {
-        const [prefix, idxStr] = String(saveBtn.getAttribute('data-save-approval') || '').split(':');
-        savePendingApproval(prefix, Number(idxStr));
+    const res = await callBackendApi('register_new_license', {
+        name,
+        mobile,
+        email,
+        trx_id: trxId
+    });
+    if (res?.success) { closeBuyLicenseLandingModal(); showToast('নতুন আইডির আবেদন জমা হয়েছে!'); }
+    else showToast(res?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
+}
+
+function openAddDeviceModal() { openModal('addDeviceModal'); }
+function closeAddDeviceModal() { closeModal('addDeviceModal'); }
+
+async function handleAddDeviceSubmit(e) {
+    e.preventDefault();
+    const devName = sanitizeTextInput(document.getElementById('deviceNameInput')?.value || '', 80);
+    if (!devName) { showToast('ডিভাইসের নাম দিন।', 'warn'); return; }
+    if (activeDevices < 2) {
+        activeDevices++;
+        if (document.getElementById('activeDeviceCount')) document.getElementById('activeDeviceCount').textContent = String(activeDevices);
+        closeAddDeviceModal();
+        showToast('নতুন ডিভাইস যুক্ত হয়েছে!');
+    } else showToast('সর্বোচ্চ ২টি ডিভাইস যুক্ত করা যাবে!', 'warn');
+}
+
+/* =========================================================================
+ * CHAT & CASH MEMO (Pure Client UI)
+ * ========================================================================= */
+function openMyChatModal() {
+    exitIndividualChat();
+    const searchInput = document.getElementById('chatUserSearchInput');
+    if (searchInput) searchInput.value = '';
+    const resultsBox = document.getElementById('chatSearchResultsContainer');
+    if (resultsBox) {
+        resultsBox.innerHTML = '';
+        resultsBox.classList.add('hidden');
     }
+    renderUniversalMessages();
+    openModal('myChatModal');
+}
+
+function handleChatUserSearch() {
+    const input = document.getElementById('chatUserSearchInput');
+    const resultsBox = document.getElementById('chatSearchResultsContainer');
+    if (!input || !resultsBox) return;
+
+    const query = sanitizeTextInput(input.value || '', 64).toLowerCase();
+    if (!query) {
+        resultsBox.innerHTML = '';
+        resultsBox.classList.add('hidden');
+        return;
+    }
+
+    const matched = accountsMasterRecords.filter((u) => {
+        const uname = String(u.user_name || '').toLowerCase();
+        const uid = String(u.user_id || '').toLowerCase();
+        const isSelf = (u.user_name || u.user_id) === currentUserName;
+        return !isSelf && (uname.includes(query) || uid.includes(query));
+    });
+
+    resultsBox.classList.remove('hidden');
+    if (!matched.length) {
+        resultsBox.innerHTML = '<span class="text-[11px] text-slate-400 px-1">কোনো ম্যাচিং ID পাওয়া যায়নি।</span>';
+        return;
+    }
+
+    resultsBox.innerHTML = matched.slice(0, 12).map((u) => {
+        const targetId = sanitizeTextInput(u.user_name || u.user_id || '', 64);
+        return `
+            <button type="button" data-partner="${escapeHtml(targetId)}" class="js-open-dm-btn bg-[#131822] hover:bg-indigo-950/70 border border-indigo-500/40 rounded-lg px-2.5 py-1 flex items-center space-x-1.5 cursor-pointer">
+                <span class="w-2 h-2 bg-emerald-400 rounded-full"></span>
+                <span class="text-xs font-bold text-slate-100">${escapeHtml(targetId)}</span>
+            </button>
+        `;
+    }).join('');
+
+    resultsBox.querySelectorAll('.js-open-dm-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            openIndividualChat(btn.dataset.partner);
+            input.value = '';
+            resultsBox.innerHTML = '';
+            resultsBox.classList.add('hidden');
+        });
+    });
+}
+
+function renderUniversalMessages() {
+    const box = document.getElementById('universalChatBox');
+    if (!box) return;
+    box.innerHTML = universalMessages.map((m) => {
+        const isMe = m.user_name === currentUserName || m.user_id === currentUserName;
+        const sender = escapeHtml(m.user_name || m.user_id || 'User');
+        const msg = escapeHtml(m.message);
+        return `<div class="flex flex-col ${isMe ? 'items-end' : 'items-start'}"><span class="text-[10px] text-slate-400 mb-0.5 font-semibold">${isMe ? 'You (' + sender + ')' : sender}</span><div class="${isMe ? 'bg-emerald-600 text-slate-950 font-semibold' : 'bg-[#131822] text-slate-200 border border-slate-800'} px-3 py-2 rounded-2xl max-w-[82%] break-words">${msg}</div></div>`;
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+}
+
+async function sendUniversalMessage(e) {
+    e.preventDefault();
+    const input = document.getElementById('universalMsgInput');
+    const text = sanitizeTextInput(input?.value || '', 500);
+    if (!text) return;
+    const res = await callBackendApi('send_chat', { channel: 'Public_Forum', message: text });
+    if (res?.success) { universalMessages.push({ user_name: currentUserName, message: text }); input.value = ''; renderUniversalMessages(); }
+}
+
+function openIndividualChat(partnerName) {
+    const cleanPartner = sanitizeTextInput(partnerName || '', 64);
+    if (!cleanPartner) return;
+    activePrivatePartner = cleanPartner;
+    document.getElementById('universalChatView')?.classList.add('hidden');
+    document.getElementById('individualChatView')?.classList.remove('hidden');
+    document.getElementById('chatBackBtn')?.classList.remove('hidden');
+    if (document.getElementById('activeChatPartnerName')) document.getElementById('activeChatPartnerName').textContent = cleanPartner;
+    renderIndividualMessages();
+}
+
+function exitIndividualChat() {
+    activePrivatePartner = null;
+    document.getElementById('individualChatView')?.classList.add('hidden');
+    document.getElementById('universalChatView')?.classList.remove('hidden');
+    document.getElementById('chatBackBtn')?.classList.add('hidden');
+}
+
+function renderIndividualMessages() {
+    if (!activePrivatePartner) return;
+    const box = document.getElementById('individualChatBox');
+    if (!box) return;
+    const msgs = privateMessagesMap[activePrivatePartner] || [];
+    box.innerHTML = msgs.map((m) => {
+        const isMe = m.user_name === currentUserName || m.user_id === currentUserName;
+        const sender = escapeHtml(m.user_name || m.user_id);
+        const msg = escapeHtml(m.message);
+        return `<div class="flex flex-col ${isMe ? 'items-end' : 'items-start'}"><span class="text-[10px] text-slate-400 mb-0.5 font-semibold">${isMe ? 'You' : sender}</span><div class="${isMe ? 'bg-indigo-600 text-white font-medium' : 'bg-[#131822] text-slate-200 border border-slate-800'} px-3 py-2 rounded-2xl max-w-[82%] break-words">${msg}</div></div>`;
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+}
+
+async function sendIndividualMessage(e) {
+    e.preventDefault();
+    if (!activePrivatePartner) return;
+    const input = document.getElementById('individualMsgInput');
+    const text = sanitizeTextInput(input?.value || '', 500);
+    if (!text) return;
+    const channel = 'DM_' + [currentUserName, activePrivatePartner].map((s) => sanitizeSafeId(s)).sort().join('_');
+    const res = await callBackendApi('send_chat', { channel, message: text });
+    if (res?.success) {
+        if (!privateMessagesMap[activePrivatePartner]) privateMessagesMap[activePrivatePartner] = [];
+        privateMessagesMap[activePrivatePartner].push({ user_name: currentUserName, message: text });
+        input.value = '';
+        renderIndividualMessages();
+    }
+}
+
+function openCashMemoModal() { openModal('cashMemoModal'); }
+function openSettingsModal() { openModal('settingsModal'); }
+function toggleAccountsSection() {
+    const c = document.getElementById('accountsSectionContainer');
+    if (!c) return;
+    c.classList.toggle('hidden');
+    if (document.getElementById('accountsToggleText')) document.getElementById('accountsToggleText').textContent = c.classList.contains('hidden') ? 'Show Accounts' : 'Hide Accounts';
+    notifyParentFrameHeight();
+}
+function copyCouponCode() {
+    const code = document.getElementById('userCouponCode')?.textContent || '';
+    if (code && navigator.clipboard) navigator.clipboard.writeText(code);
+    showToast('Coupon Copied!');
+}
+function lockBusinessSetup() {
+    document.getElementById('memoHeaderConfig')?.setAttribute('readonly', true);
+    document.getElementById('memoFooterConfig')?.setAttribute('readonly', true);
+    showToast('বিজনেস সেটআপ লক করা হয়েছে!');
+}
+function addProductToMemoCart() {
+    const desc = sanitizeTextInput(document.getElementById('memoProdDesc')?.value || '', 140);
+    const qty = parseInt(document.getElementById('memoProdQty')?.value, 10);
+    const rate = sanitizeNonNegativeAmount(document.getElementById('memoProdRate')?.value ?? 0);
+    if (!desc || !Number.isFinite(qty) || qty < 1 || qty > 100000 || rate === null) {
+        showToast('সঠিক Item Description, Qty এবং Rate দিন।', 'warn');
+        return;
+    }
+    memoCart.push({ desc, qty, rate, total: Math.round(qty * rate * 100) / 100 });
+    renderMemoCart();
+}
+function renderMemoCart() {
+    const tbody = document.getElementById('memoCartTableBody');
+    if (!tbody) return;
+    let grand = 0;
+    tbody.innerHTML = memoCart.map((item, idx) => {
+        grand += item.total;
+        return `<tr><td class="py-1.5 px-2 text-slate-300">${escapeHtml(item.desc)}</td><td class="py-1.5 px-1 text-center">${escapeHtml(item.qty)}</td><td class="py-1.5 px-1 text-right whitespace-nowrap">৳ ${escapeHtml(item.rate)}</td><td class="py-1.5 px-2 text-right text-emerald-400 font-bold whitespace-nowrap">৳ ${escapeHtml(item.total)}</td><td class="py-1.5 px-1 text-center text-rose-400 cursor-pointer js-rm-memo-item" data-idx="${idx}">×</td></tr>`;
+    }).join('');
+    tbody.querySelectorAll('.js-rm-memo-item').forEach((cell) => {
+        cell.addEventListener('click', () => {
+            memoCart.splice(Number(cell.dataset.idx), 1);
+            renderMemoCart();
+        });
+    });
+    if (document.getElementById('memoCartGrandTotal')) document.getElementById('memoCartGrandTotal').textContent = formatMoney(grand);
+}
+function openA4PdfPreview() {
+    const header = escapeHtml(sanitizeTextInput(document.getElementById('memoHeaderConfig')?.value || '', 160));
+    const footer = escapeHtml(sanitizeTextInput(document.getElementById('memoFooterConfig')?.value || '', 160));
+    const custName = escapeHtml(sanitizeTextInput(document.getElementById('memoCustomerName')?.value || '', 100));
+    const custMob = escapeHtml(sanitizeTextInput(document.getElementById('memoCustomerMobile')?.value || '', 20));
+    const grand = memoCart.reduce((acc, i) => acc + i.total, 0);
+    const box = document.getElementById('a4PdfContentBox');
+    if (box) {
+        box.innerHTML = `
+            <div style="text-align:center;border-bottom:2px solid #333;padding-bottom:10px;margin-bottom:15px;"><h2 style="margin:0;font-size:20px;font-weight:bold;">${header}</h2><h3 style="margin:8px 0 0;font-size:14px;background:#eee;display:inline-block;padding:2px 20px;border-radius:4px;">CASH MEMO</h3></div>
+            <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:15px;"><div><strong>Customer:</strong> ${custName}<br><strong>Mobile:</strong> ${custMob}</div><div style="text-align:right;"><strong>Date:</strong> ${escapeHtml(formatDisplayDate(new Date().toISOString().split('T')[0]))}</div></div>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px;"><thead><tr style="background:#f1f5f9;border-bottom:1px solid #cbd5e1;"><th style="padding:8px;text-align:left;">Item</th><th style="padding:8px;text-align:center;">Qty</th><th style="padding:8px;text-align:right;">Rate</th><th style="padding:8px;text-align:right;">Total</th></tr></thead><tbody>${memoCart.map((i) => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:8px;">${escapeHtml(i.desc)}</td><td style="padding:8px;text-align:center;">${escapeHtml(i.qty)}</td><td style="padding:8px;text-align:right;">৳ ${escapeHtml(i.rate)}</td><td style="padding:8px;text-align:right;font-weight:bold;">৳ ${escapeHtml(i.total)}</td></tr>`).join('')}</tbody></table>
+            <div style="text-align:right;font-size:15px;font-weight:bold;margin-bottom:30px;">Grand Total: ৳ ${grand.toFixed(2)}</div>
+            <div style="text-align:center;font-size:11px;color:#64748b;border-top:1px dashed #cbd5e1;padding-top:8px;">${footer}</div>
+        `;
+    }
+    closeModal('cashMemoModal');
+    openModal('a4PdfPreviewModal');
+}
+function saveMemoToDevice() { showToast('ক্যাশ মেমো সেভ হয়েছে!'); closeModal('a4PdfPreviewModal'); }
+function printMemoPdf() {
+    const area = document.getElementById('a4MemoPrintArea');
+    const box = document.getElementById('a4PdfContentBox');
+    if (area && box) { area.innerHTML = box.innerHTML; area.classList.remove('hidden'); }
+    closeModal('a4PdfPreviewModal');
+    window.print();
+    if (area) area.classList.add('hidden');
+}
+
+/* =========================================================================
+ * PASSWORD CHANGE & LISTENERS
+ * ========================================================================= */
+function openUserPassModal() {
+    if (document.getElementById('modalAutoEmail')) document.getElementById('modalAutoEmail').textContent = sessionStorage.getItem('buyer_email') || 'N/A';
+    if (document.getElementById('newUsernameInput')) document.getElementById('newUsernameInput').value = sessionStorage.getItem('user_name') || currentUserName || '';
+    if (document.getElementById('userPassModal')) document.getElementById('userPassModal').style.display = 'flex';
+}
+function closeUserPassModal() {
+    if (document.getElementById('userPassModal')) document.getElementById('userPassModal').style.display = 'none';
+}
+async function submitUserPasswordChange() {
+    const newUsername = sanitizeTextInput(document.getElementById('newUsernameInput')?.value || '', 64);
+    const oldPassword = String(document.getElementById('oldPasswordInput')?.value || '').trim();
+    const newPassword = String(document.getElementById('newPasswordInput')?.value || '').trim();
+    const confirmPassword = String(document.getElementById('confirmPasswordInput')?.value || '').trim();
+    if (!oldPassword || !newPassword || newPassword.length < 4 || newPassword !== confirmPassword) {
+        alert('পাসওয়ার্ড যাচাই করে আবার দিন (কমপক্ষে ৪ অক্ষর এবং মিল থাকতে হবে)।');
+        return;
+    }
+
+    const res = await callBackendApi('user_password_change', { new_username: newUsername, old_password: oldPassword, new_password: newPassword });
+    if (res?.success) { alert(res.message); handleLogOut(); window.location.reload(); }
+    else alert(res?.message || 'পরিবর্তন ব্যর্থ হয়েছে!');
+}
+
+window.addEventListener('message', (event) => {
+    if (!event.origin || event.origin !== TRUSTED_ORIGIN) return;
+    const data = event.data;
+    if (!data || data.channel !== BRIDGE_CHANNEL) return;
+    if (data.type === 'SET_USER_SCOPE') {
+        const nextId = sanitizeSafeId(data.payload?.composite_user_id || data.compositeUserId || '');
+        if (nextId) {
+            syncCompositeIdToIframe(nextId);
+            if (
+                document.getElementById('monthly-summary-body') ||
+                document.getElementById('monthlyRowsContainer') ||
+                document.getElementById('receivable-list-body') ||
+                document.getElementById('daily-expenses-body')
+            ) {
+                loadAllDatabaseRecords();
+            }
+        }
+    } else if (data.type === 'REQUEST_USER_SCOPE') {
+        const activeId = resolveCompositeUserId();
+        if (activeId) syncCompositeIdToIframe(activeId);
+    } else if (data.type === 'TOAST' && data.message) {
+        showToast(data.message, data.variant || 'success');
+    }
+});
+
+window.addEventListener('DOMContentLoaded', () => {
+    const today = new Date().toISOString().split('T')[0];
+    ['incomeDate', 'loanDate', 'marketDate', 'settleDate', 'ie-date', 'loan-date', 'dexp-date'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el && !el.value) el.value = today;
+    });
+
+    const initialCompId = resolveCompositeUserId();
+    if (initialCompId) {
+        syncCompositeIdToIframe(initialCompId);
+        if (document.getElementById('monthly-summary-body') || document.getElementById('receivable-list-body') || document.getElementById('daily-expenses-body')) {
+            loadAllDatabaseRecords();
+        }
+    }
+    renderMemoCart();
+    notifyParentFrameHeight();
 });
