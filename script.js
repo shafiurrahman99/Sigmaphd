@@ -85,7 +85,8 @@ function sanitizeDateInput(val) {
 }
 
 function isValidEmail(email) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email ?? '').trim());
+    const clean = String(email ?? '').trim();
+    return /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(clean);
 }
 
 function isValidPhone(phone) {
@@ -1140,9 +1141,9 @@ function closeSellLicenseModal() { closeModal('sellLicenseModal'); }
 async function handleSellNewIdSubmit(e) {
     e.preventDefault();
     const soldId = sanitizeSafeId(document.getElementById('sellLotIdSelect')?.value || '');
-    const buyerName = sanitizeTextInput(document.getElementById('sellBuyerName')?.value || '', 100);
-    const buyerMobile = sanitizeTextInput(document.getElementById('sellBuyerMobile')?.value || '', 20);
-    const buyerEmail = sanitizeTextInput(document.getElementById('sellBuyerEmail')?.value || '', 120);
+    const buyerName = sanitizeTextInput(document.getElementById('sellBuyerName')?.value || '', 120);
+    const buyerMobile = sanitizeTextInput(document.getElementById('sellBuyerMobile')?.value || '', 25);
+    const buyerEmail = sanitizeTextInput(document.getElementById('sellBuyerEmail')?.value || '', 150);
     const couponCode = sanitizeTextInput(getCurrentFixedCouponCode() || document.getElementById('sellCouponCodeInput')?.value || '', 32);
 
     if (!soldId || !buyerName || !isValidPhone(buyerMobile) || !isValidEmail(buyerEmail)) {
@@ -1287,10 +1288,10 @@ function openBuyLicenseLandingModal() {
 function closeBuyLicenseLandingModal() { closeModal('buyLicenseLandingModal'); }
 
 async function handleLandingBuySubmit(e) {
-    e.preventDefault();
-    const name = sanitizeTextInput(document.getElementById('landingBuyerName')?.value || '', 100);
-    const mobile = sanitizeTextInput(document.getElementById('landingBuyMobile')?.value || '', 20);
-    const email = sanitizeTextInput(document.getElementById('landingBuyEmail')?.value || '', 120);
+    if (e?.preventDefault) e.preventDefault();
+    const name = sanitizeTextInput(document.getElementById('landingBuyerName')?.value || '', 120);
+    const mobile = sanitizeTextInput(document.getElementById('landingBuyMobile')?.value || '', 25);
+    const email = sanitizeTextInput(document.getElementById('landingBuyEmail')?.value || '', 150);
 
     if (!name || !isValidPhone(mobile) || !isValidEmail(email)) {
         showToast('নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।', 'warn');
@@ -1308,8 +1309,13 @@ async function handleLandingBuySubmit(e) {
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
         gateway_ref: gw.gateway_ref
     });
-    if (res?.success) { closeBuyLicenseLandingModal(); showToast('নতুন সিঙ্গেল আইডির আবেদন ও অনলাইন গেটওয়ে পেমেন্ট সম্পন্ন হয়েছে!'); }
-    else showToast(res?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
+    if (res?.success) {
+        document.getElementById('buyLicenseLandingModal')?.querySelector('form')?.reset();
+        closeBuyLicenseLandingModal();
+        showToast('নতুন সিঙ্গেল আইডির আবেদন ও অনলাইন গেটওয়ে পেমেন্ট সম্পন্ন হয়েছে!');
+    } else {
+        showToast(res?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
+    }
 }
 
 function openAddDeviceModal() { openModal('addDeviceModal'); }
