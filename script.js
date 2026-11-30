@@ -1,32 +1,46 @@
-const PROXY_ENDPOINT = '/api/root-proxy';
-const TOKEN_KEY = 'sigma_admin_session_token';
+const PROXY_ENDPOINTS = ['/api/route-proxy', '/api/root-proxy'];
+const TOKEN_KEYS = ['sigma_admin_session_token', 'sigma_session_token'];
 
 const approvalState = {
     companyId: '101',
     pendingLicenses: [],
     pendingValidity: [],
-    revealedKeys: new Set()
+    revealedKeys: new Set(),
+    activeProxy: null
 };
 
 export function setAdminSessionToken(token) {
     const clean = String(token || '').trim();
     if (!clean) return;
     window.__SIGMA_ADMIN_TOKEN = clean;
+    window.__SIGMA_SESSION_TOKEN = clean;
     try {
-        sessionStorage.setItem(TOKEN_KEY, clean);
+        TOKEN_KEYS.forEach((k) => sessionStorage.setItem(k, clean));
     } catch (_) {}
 }
 
 export function getAdminSessionToken() {
     if (window.__SIGMA_ADMIN_TOKEN) return window.__SIGMA_ADMIN_TOKEN;
+    if (window.__SIGMA_SESSION_TOKEN) return window.__SIGMA_SESSION_TOKEN;
     try {
-        const stored = sessionStorage.getItem(TOKEN_KEY);
-        if (stored) {
-            window.__SIGMA_ADMIN_TOKEN = stored;
-            return stored;
+        for (const k of TOKEN_KEYS) {
+            const stored = sessionStorage.getItem(k);
+            if (stored) {
+                window.__SIGMA_ADMIN_TOKEN = stored;
+                window.__SIGMA_SESSION_TOKEN = stored;
+                return stored;
+            }
         }
     } catch (_) {}
     return '';
+}
+
+function clearAdminSessionToken() {
+    window.__SIGMA_ADMIN_TOKEN = '';
+    window.__SIGMA_SESSION_TOKEN = '';
+    try {
+        TOKEN_KEYS.forEach((k) => sessionStorage.removeItem(k));
+    } catch (_) {}
 }
 
 function escapeHtml(val) {
@@ -57,22 +71,49 @@ async function callProxy(action, payload = {}, companyId = approvalState.company
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    const res = await fetch(PROXY_ENDPOINT, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-            action,
-            company_id: sanitizeId(companyId || '101'),
-            session_token: token,
-            payload
-        })
+    const bodyStr = JSON.stringify({
+        action,
+        company_id: sanitizeId(companyId || '101') || '101',
+        session_token: token || undefined,
+        payload
     });
 
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.success) {
-        throw new Error(data.message || 'Proxy request failed');
+    const candidates = approvalState.activeProxy
+        ? [approvalState.activeProxy, ...PROXY_ENDPOINTS.filter((u) => u !== approvalState.activeProxy)]
+        : PROXY_ENDPOINTS;
+
+    let lastErr = null;
+    for (const url of candidates) {
+        try {
+            const res = await fetch(url, {
+                method: 'POST',
+                headers,
+                body: bodyStr
+            });
+
+            if (res.status === 404) {
+                lastErr = new Error(`Proxy route not found (${url})`);
+                continue;
+            }
+
+            const data = await res.json().catch(() => ({}));
+            approvalState.activeProxy = url;
+
+            if (data?.session_token) {
+                setAdminSessionToken(data.session_token);
+            }
+
+            if (!res.ok || data?.success === false) {
+                throw new Error(data?.message || `Proxy request failed (${res.status})`);
+            }
+
+            return data;
+        } catch (err) {
+            lastErr = err;
+        }
     }
-    return data;
+
+    throw lastErr || new Error('Proxy request failed');
 }
 
 export async function loginAdminForPendingApprovals(userName, password, companyId = '101') {
@@ -82,10 +123,17 @@ export async function loginAdminForPendingApprovals(userName, password, companyI
         password: String(password || '').trim()
     }, cleanComp);
 
-    if (data.session_token) {
+    if (data?.session_token) {
         setAdminSessionToken(data.session_token);
     }
     approvalState.companyId = cleanComp;
+    try {
+        sessionStorage.setItem('active_company_id', cleanComp);
+        if (data?.user) {
+            sessionStorage.setItem('sigma_current_user', JSON.stringify(data.user));
+        }
+    } catch (_) {}
+
     return data;
 }
 
@@ -187,6 +235,166 @@ export async function savePendingApproval(prefix, index) {
     } catch (err) {
         setStatusBanner(`✕ সেভ করা যায়নি: ${err.message}`, 'error');
     }
+}
+
+function getActiveCompanyId() {
+    try {
+        const hashMatch = (window.location.hash || '').match(/company-([a-zA-Z0-9_.-]+)/i);
+        if (hashMatch?.[1]) return sanitizeId(hashMatch[1]) || '101';
+        const saved = sessionStorage.getItem('active_company_id');
+        if (saved) return sanitizeId(saved) || '101';
+    } catch (_) {}
+    return sanitizeId(approvalState.companyId || '101') || '101';
+}
+
+function showFormFeedback(form, message, isError = true) {
+    if (!form) return;
+    let box = form.querySelector('#erpInlineAuthFeedback');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'erpInlineAuthFeedback';
+        box.className = 'mt-3 p-2.5 rounded-lg text-xs font-semibold text-center border';
+        form.appendChild(box);
+    }
+    box.classList.remove('hidden', 'bg-rose-500/20', 'text-rose-200', 'border-rose-400/40', 'bg-emerald-500/20', 'text-emerald-200', 'border-emerald-400/40');
+    if (isError) {
+        box.classList.add('bg-rose-500/20', 'text-rose-200', 'border-rose-400/40');
+    } else {
+        box.classList.add('bg-emerald-500/20', 'text-emerald-200', 'border-emerald-400/40');
+    }
+    box.textContent = String(message || '');
+}
+
+async function handleBoundSignInSubmit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const userInput = form.querySelector('input[type="text"], input[name*="user" i], #loginUsername, #username');
+    const passInput = form.querySelector('input[type="password"], input[name*="pass" i], #loginPassword, #password');
+    const submitBtn = form.querySelector('button[type="submit"], input[type="submit"]');
+
+    const userName = String(userInput?.value || '').trim();
+    const password = String(passInput?.value || '').trim();
+    const companyId = getActiveCompanyId();
+
+    if (!userName || !password) {
+        showFormFeedback(form, 'ইউজারনেম এবং পাসওয়ার্ড দিন।', true);
+        return;
+    }
+
+    const prevText = submitBtn ? submitBtn.textContent : 'Sign In';
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Signing In...';
+    }
+
+    try {
+        const res = await loginAdminForPendingApprovals(userName, password, companyId);
+        showFormFeedback(form, 'লগইন সফল হয়েছে!', false);
+
+        if (typeof window.onErpAuthenticated === 'function') {
+            window.onErpAuthenticated(res);
+        } else {
+            const loginBox = form.closest('[id*="login" i], [class*="login" i]') || form.parentElement;
+            const dashBox = document.getElementById('dashboardView') || document.getElementById('erpDashboard');
+            if (loginBox && dashBox) {
+                loginBox.classList.add('hidden');
+                dashBox.classList.remove('hidden');
+            }
+        }
+    } catch (err) {
+        clearAdminSessionToken();
+        showFormFeedback(form, err.message || 'লগইন ব্যর্থ হয়েছে।', true);
+    } finally {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = prevText;
+        }
+    }
+}
+
+function openBuyNewIdDialog() {
+    let modal = document.getElementById('erpBuyNewIdModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'erpBuyNewIdModal';
+        modal.className = 'fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4';
+        modal.innerHTML = `
+            <div class="bg-slate-900 text-white border border-slate-700 rounded-2xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
+                <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+                    <h3 class="text-sm font-bold text-emerald-400">নতুন আইডি / লাইসেন্স রিকোয়েস্ট</h3>
+                    <button type="button" id="closeErpBuyIdModal" class="text-slate-400 hover:text-white text-sm font-bold">✕</button>
+                </div>
+                <form id="erpBuyNewIdForm" class="space-y-2.5 text-xs">
+                    <input type="text" id="erpBuyName" required placeholder="আপনার পূর্ণ নাম" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white">
+                    <input type="text" id="erpBuyMobile" required placeholder="মোবাইল নম্বর" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white">
+                    <input type="email" id="erpBuyEmail" placeholder="ইমেইল (ঐচ্ছিক)" class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white">
+                    <div id="erpBuyStatus" class="hidden p-2 rounded text-center font-semibold"></div>
+                    <button type="submit" id="erpBuySubmitBtn" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold text-white">রিকোয়েস্ট পাঠান</button>
+                </form>
+            </div>
+        `;
+        document.body.appendChild(modal);
+
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal || e.target.id === 'closeErpBuyIdModal') {
+                modal.classList.add('hidden');
+            }
+        });
+
+        modal.querySelector('#erpBuyNewIdForm').addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const statusEl = modal.querySelector('#erpBuyStatus');
+            const btnEl = modal.querySelector('#erpBuySubmitBtn');
+            const name = modal.querySelector('#erpBuyName').value.trim();
+            const mobile = modal.querySelector('#erpBuyMobile').value.trim();
+            const email = modal.querySelector('#erpBuyEmail').value.trim();
+
+            btnEl.disabled = true;
+            btnEl.textContent = 'পাঠানো হচ্ছে...';
+            statusEl.classList.remove('hidden', 'bg-rose-500/20', 'text-rose-200', 'bg-emerald-500/20', 'text-emerald-200');
+
+            try {
+                await callProxy('register_new_license', { name, mobile, email }, getActiveCompanyId());
+                statusEl.classList.add('bg-emerald-500/20', 'text-emerald-200');
+                statusEl.textContent = 'রিকোয়েস্ট জমা হয়েছে! অ্যাডমিন অ্যাপ্রুভ করলে আইডি সক্রিয় হবে।';
+                ev.target.reset();
+            } catch (err) {
+                statusEl.classList.add('bg-rose-500/20', 'text-rose-200');
+                statusEl.textContent = err.message || 'রিকোয়েস্ট পাঠানো যায়নি।';
+            } finally {
+                btnEl.disabled = false;
+                btnEl.textContent = 'রিকোয়েস্ট পাঠান';
+            }
+        });
+    }
+    modal.classList.remove('hidden');
+}
+
+function bindLoginAndBuyControls() {
+    document.querySelectorAll('input[type="password"]').forEach((pwd) => {
+        const form = pwd.closest('form');
+        if (form && !form.dataset.sigmaAuthBound) {
+            form.dataset.sigmaAuthBound = '1';
+            form.addEventListener('submit', handleBoundSignInSubmit, true);
+        }
+    });
+
+    document.querySelectorAll('button, a, input[type="button"]').forEach((el) => {
+        const txt = String(el.textContent || el.value || '').trim().toLowerCase();
+        if (txt.includes('buy new id') && !el.dataset.sigmaBuyBound) {
+            el.dataset.sigmaBuyBound = '1';
+            el.addEventListener('click', (e) => {
+                e.preventDefault();
+                openBuyNewIdDialog();
+            }, true);
+        }
+    });
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bindLoginAndBuyControls);
+} else {
+    bindLoginAndBuyControls();
 }
 
 document.addEventListener('click', (e) => {
