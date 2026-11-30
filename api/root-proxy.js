@@ -181,6 +181,18 @@ function isAdminRole(roleVal) {
     return clean === 'admin' || clean === 'superadmin';
 }
 
+function isSupervisorRow(row = {}) {
+    const roleStr = String(row.role || '').trim().toLowerCase();
+    const userStr = String(row.user_id || row.user_name || '').trim().toLowerCase();
+    return roleStr.includes('supervisor') || roleStr.includes('সুপারভাইজার') || userStr.includes('sup');
+}
+
+function normalizeCompanyFilter(rawCompanyId, fallback = '101') {
+    const targetCompId = String(rawCompanyId || fallback || '101').trim();
+    const compFilter = /^\d+$/.test(targetCompId) ? Number(targetCompId) : targetCompId;
+    return { targetCompId, compFilter };
+}
+
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         res.setHeader('Allow', ['POST']);
@@ -256,12 +268,51 @@ export default async function handler(req, res) {
                 });
             }
 
+            case 'fetch_supervisors_and_accounts': {
+                const { targetCompId, compFilter } = normalizeCompanyFilter(
+                    payload.company_id || company_id,
+                    actor?.company_id || '101'
+                );
+
+                let query = supabaseServer
+                    .from('accounts_master')
+                    .select('id, company_id, user_id, user_name, composite_user_id, role, status, buyer_name, buyer_mobile, buyer_email, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status, created_at')
+                    .eq('company_id', compFilter)
+                    .order('created_at', { ascending: true });
+
+                if (!isAdminRole(actor?.role)) {
+                    query = query.neq('status', 'Pending');
+                }
+
+                const { data, error } = await query;
+                if (error) throw error;
+
+                const rows = (data || []).map((acc) => ({
+                    ...acc,
+                    email: acc.buyer_email || acc.email || 'N/A',
+                    mobile: acc.buyer_mobile || acc.mobile || 'N/A',
+                    coupon_code: acc.user_id || ''
+                }));
+
+                const supervisors = rows.filter(isSupervisorRow);
+                const others = rows.filter((r) => !isSupervisorRow(r));
+
+                return res.status(200).json({
+                    success: true,
+                    company_id: targetCompId,
+                    supervisors,
+                    accounts: [...supervisors, ...others]
+                });
+            }
+
             case 'fetch_pending_approvals': {
                 if (!isAdminRole(actor.role)) {
                     return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
                 }
-                const targetCompId = String(payload.company_id || company_id || actor.company_id || '101').trim();
-                const compFilter = /^\d+$/.test(targetCompId) ? Number(targetCompId) : targetCompId;
+                const { targetCompId, compFilter } = normalizeCompanyFilter(
+                    payload.company_id || company_id,
+                    actor.company_id || '101'
+                );
 
                 const [pendingLicensesRes, pendingValidityRes] = await Promise.all([
                     supabaseServer
@@ -284,9 +335,8 @@ export default async function handler(req, res) {
                 const pendingLicenses = pendingLicensesRes.data || [];
                 const pendingValidity = pendingValidityRes.data || [];
 
-                // Enrich validity requests with matching account info (user_name, password, email, mobile)
                 const compositeKeys = [...new Set(pendingValidity.map((r) => r.composite_user_id).filter(Boolean))];
-                let accountLookupMap = new Map();
+                const accountLookupMap = new Map();
                 if (compositeKeys.length > 0) {
                     const { data: matchedAccounts } = await supabaseServer
                         .from('accounts_master')
@@ -326,8 +376,10 @@ export default async function handler(req, res) {
                 const approvalType = String(payload.approval_type || '').trim();
                 const decision = payload.decision === 'Rejected' ? 'Rejected' : 'Approved';
                 const requestId = Number(payload.request_id);
-                const targetCompId = String(payload.company_id || company_id || actor.company_id || '101').trim();
-                const compFilter = /^\d+$/.test(targetCompId) ? Number(targetCompId) : targetCompId;
+                const { compFilter } = normalizeCompanyFilter(
+                    payload.company_id || company_id,
+                    actor.company_id || '101'
+                );
 
                 if (!requestId) {
                     return res.status(200).json({ success: false, message: 'Request ID প্রয়োজন।' });
