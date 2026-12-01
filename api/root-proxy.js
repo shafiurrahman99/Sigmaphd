@@ -1,10 +1,14 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseServer = createClient(
-    process.env.SUPABASE_URL,
-    process.env.SUPABASE_SERVICE_ROLE_KEY
-);
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+if (!supabaseUrl || !supabaseServiceKey) {
+    console.error('[PROXY CONFIG WARNING]: Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.');
+}
+
+const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '');
 
 const RATE_PER_MONTH = 100; // 1 month (30 days) = ৳100
 const DEFAULT_SINGLE_ID_PRICE = 100;
@@ -31,6 +35,20 @@ function computeFixedCouponCode(userId, fallbackMobile = '') {
 
     const digits = String(fallbackMobile ?? '').replace(/\D/g, '').slice(-4);
     return `SIGMA_${digits || '0000'}`;
+}
+
+function isTruthyActive(val) {
+    if (val === false || val === 0) return false;
+    const str = String(val ?? '').trim().toLowerCase();
+    return !['false', '0', 'inactive', 'disabled', 'no'].includes(str);
+}
+
+function isValidEmailFormat(email) {
+    return /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(String(email ?? '').trim());
+}
+
+function isValidPhoneFormat(phone) {
+    return /^[0-9+\-\s]{7,20}$/.test(String(phone ?? '').trim());
 }
 
 function signSessionToken(payloadObj) {
@@ -76,15 +94,13 @@ function getValidityExpiryMs(accountRow = {}) {
 
 async function loadPricingRules(companyId = '101') {
     const cid = String(companyId || '101');
-    let { data, error } = await supabaseServer
+    const { data, error } = await supabaseServer
         .from('pricing_rules')
         .select('*')
         .eq('company_id', cid)
-        .eq('is_active', true)
         .order('target_value', { ascending: true });
 
     if (error) {
-        // fallback if pricing_rules table is not yet created
         return {
             vatPct: 0,
             calcMode: 'AFTER_WALLET',
@@ -94,15 +110,15 @@ async function loadPricingRules(companyId = '101') {
         };
     }
 
-    const rows = data || [];
-    const vatRow = rows.find((r) => String(r.rule_type).toUpperCase() === 'VAT');
+    const rows = (data || []).filter((r) => isTruthyActive(r.is_active));
+    const vatRow = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'VAT');
     const validityRules = rows
-        .filter((r) => String(r.rule_type).toUpperCase() === 'VALIDITY')
-        .sort((a, b) => Number(a.target_value) - Number(b.target_value));
+        .filter((r) => String(r.rule_type || '').toUpperCase() === 'VALIDITY')
+        .sort((a, b) => Number(a.target_value || 0) - Number(b.target_value || 0));
     const lotRules = rows
-        .filter((r) => String(r.rule_type).toUpperCase() === 'LOT')
-        .sort((a, b) => Number(b.target_value) - Number(a.target_value));
-    const singleRule = rows.find((r) => String(r.rule_type).toUpperCase() === 'SINGLE') || null;
+        .filter((r) => String(r.rule_type || '').toUpperCase() === 'LOT')
+        .sort((a, b) => Number(b.target_value || 0) - Number(a.target_value || 0));
+    const singleRule = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'SINGLE') || null;
 
     return {
         vatPct: Math.max(0, Number(vatRow?.rate_pct ?? 0) || 0),
@@ -116,11 +132,14 @@ async function loadPricingRules(companyId = '101') {
 function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWallet = false, walletBalance = 0) {
     const ruleMap = {};
     for (const r of pricing.validityRules || []) {
-        ruleMap[Number(r.target_value)] = {
-            discountPct: Math.max(0, Number(r.rate_pct || 0) || 0),
-            baseAmount: Number(r.base_amount || 0) || 0,
-            label: r.label || ''
-        };
+        const key = Number(r.target_value || 0);
+        if (key > 0) {
+            ruleMap[key] = {
+                discountPct: Math.max(0, Number(r.rate_pct || 0) || 0),
+                baseAmount: Number(r.base_amount || 0) || 0,
+                label: r.label || ''
+            };
+        }
     }
 
     let totalDays = 0;
@@ -131,13 +150,14 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
         const rawDays = parseInt(item.days, 10);
         const months = Math.max(1, parseInt(item.months, 10) || 1);
         const qty = Math.max(1, parseInt(item.qty, 10) || 1);
-        const days = rawDays > 0 ? rawDays * qty : months * 30 * qty;
+        const unitDays = rawDays > 0 ? rawDays : months * 30;
+        const days = unitDays * qty;
 
-        const matchedRule = ruleMap[days] || ruleMap[months * 30] || null;
+        const matchedRule = ruleMap[unitDays] || ruleMap[days] || ruleMap[months * 30] || null;
         const discountPct = matchedRule ? matchedRule.discountPct : 0;
         const unitBase = matchedRule && matchedRule.baseAmount > 0
             ? matchedRule.baseAmount
-            : (days / 30) * RATE_PER_MONTH;
+            : (unitDays / 30) * RATE_PER_MONTH;
 
         const itemBase = unitBase * qty;
         const itemDiscount = (itemBase * discountPct) / 100;
@@ -148,10 +168,10 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
         discountTotal += itemDiscount;
 
         return {
-            months: Math.max(1, Math.round(days / 30)),
+            months: Math.max(1, Math.round(unitDays / 30)),
             qty,
             days,
-            label: matchedRule?.label || `${days} Days`,
+            label: matchedRule?.label || `${unitDays} Days`,
             discountPct,
             baseAmount: Number(itemBase.toFixed(2)),
             discountAmount: Number(itemDiscount.toFixed(2)),
@@ -185,7 +205,7 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
 
 function calculateLotWithRules(quantity = 10, pricing = {}, useCouponWallet = false, walletBalance = 0) {
     const qty = Math.min(2000, Math.max(1, parseInt(quantity, 10) || 1));
-    const sortedSlabs = [...(pricing.lotRules || [])].sort((a, b) => Number(b.target_value) - Number(a.target_value));
+    const sortedSlabs = [...(pricing.lotRules || [])].sort((a, b) => Number(b.target_value || 0) - Number(a.target_value || 0));
     const matchedSlab = sortedSlabs.find((s) => qty >= Number(s.target_value || 0)) || null;
 
     const discountPct = matchedSlab ? Math.max(0, Number(matchedSlab.rate_pct || 0) || 0) : 0;
@@ -257,7 +277,6 @@ function calculateSingleIdWithRules(pricing = {}, useCouponWallet = false, walle
 }
 
 function processOnlineGatewayHook(context = {}) {
-    // পরবর্তীতে এখানে লাইভ পেমেন্ট গেটওয়ের কোড/API কল যুক্ত করা যাবে
     const generatedRef = `GW-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
     return {
         gateway_code: GATEWAY_RUNTIME_CONFIG.gatewayCode,
@@ -723,10 +742,11 @@ export default async function handler(req, res) {
                 const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref });
                 const rows = Array.from({ length: qty }, (_, i) => {
                     const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
+                    const generatedUserName = `user_${Math.floor(1000 + Math.random() * 9000)}`;
                     return {
                         company_id: cid,
                         user_id: generatedUserId,
-                        user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
+                        user_name: generatedUserName,
                         password: 'pass' + Math.floor(1000 + Math.random() * 9000),
                         coupon_code: computeFixedCouponCode(generatedUserId),
                         role: 'User',
@@ -739,14 +759,16 @@ export default async function handler(req, res) {
                     };
                 });
 
-                const { error } = await supabaseServer.from('accounts_master').insert(rows);
+                const { data: insertedRows, error } = await supabaseServer.from('accounts_master').insert(rows).select();
                 if (error) throw error;
 
                 return res.status(200).json({
                     success: true,
                     message: 'Lot purchased successfully via Online Payment Gateway.',
                     summary: calc,
-                    gateway: gatewayInfo
+                    gateway: gatewayInfo,
+                    created_count: (insertedRows || []).length,
+                    data: insertedRows || []
                 });
             }
 
@@ -766,10 +788,12 @@ export default async function handler(req, res) {
                 }
 
                 const fixedCoupon = computeFixedCouponCode(actor.user_id, actor.buyer_mobile);
-                const { error: updErr } = await supabaseServer
+                const { data: updatedSoldItem, error: updErr } = await supabaseServer
                     .from('accounts_master')
                     .update({ status: 'Active', buyer_name, buyer_mobile, buyer_email, coupon_code: fixedCoupon })
-                    .eq('id', sold_item_id);
+                    .eq('id', sold_item_id)
+                    .select()
+                    .single();
                 if (updErr) throw updErr;
 
                 const directBonus = 8.0;
@@ -807,7 +831,11 @@ export default async function handler(req, res) {
                 }
 
                 await supabaseServer.from('accounts_master').update({ wallet_balance: sellerBalance }).eq('composite_user_id', compUserId);
-                return res.status(200).json({ success: true, message: 'Sale and cashback processed.' });
+                return res.status(200).json({
+                    success: true,
+                    message: 'Sale and cashback processed.',
+                    data: updatedSoldItem
+                });
             }
 
             case 'preview_single_license': {
@@ -827,8 +855,12 @@ export default async function handler(req, res) {
                 const name = String(payload.name || '').trim();
                 const mobile = String(payload.mobile || '').trim();
                 const email = String(payload.email || '').trim();
-                if (!name || !mobile) {
-                    return res.status(200).json({ success: false, message: 'নাম ও মোবাইল নম্বর দিন।' });
+
+                if (!name || !isValidPhoneFormat(mobile) || (email && !isValidEmailFormat(email))) {
+                    return res.status(200).json({
+                        success: false,
+                        message: 'নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।'
+                    });
                 }
 
                 const cid = String(company_id || '101');
@@ -837,28 +869,44 @@ export default async function handler(req, res) {
                 const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref });
 
                 const adminId = `${cid}_admin`;
-                const generatedUserId = 'user_' + Math.floor(1000 + Math.random() * 9000);
-                const { error } = await supabaseServer.from('accounts_master').insert([{
-                    company_id: cid,
-                    user_id: generatedUserId,
-                    user_name: 'user_' + Math.floor(1000 + Math.random() * 9000),
-                    password: 'pass' + Math.floor(1000 + Math.random() * 9000),
-                    coupon_code: computeFixedCouponCode(generatedUserId, mobile),
-                    role: 'User',
-                    status: 'Pending',
-                    request_type: 'Single',
-                    owner_id: adminId,
-                    upline_id: adminId,
-                    buyer_name: name,
-                    buyer_mobile: mobile,
-                    buyer_email: email,
-                    wallet_balance: 0.0
-                }]);
+                const generatedUserId = `user_${Date.now().toString().slice(-4)}_${Math.floor(100 + Math.random() * 900)}`;
+                const generatedUserName = `user_${Math.floor(1000 + Math.random() * 9000)}`;
+                const generatedPassword = `pass${Math.floor(1000 + Math.random() * 9000)}`;
+                const couponCode = computeFixedCouponCode(generatedUserId, mobile);
+
+                const { data: createdRow, error } = await supabaseServer
+                    .from('accounts_master')
+                    .insert([{
+                        company_id: cid,
+                        user_id: generatedUserId,
+                        user_name: generatedUserName,
+                        password: generatedPassword,
+                        coupon_code: couponCode,
+                        role: 'User',
+                        status: 'Pending',
+                        request_type: 'Single',
+                        owner_id: adminId,
+                        upline_id: adminId,
+                        buyer_name: name,
+                        buyer_mobile: mobile,
+                        buyer_email: email,
+                        wallet_balance: 0.0
+                    }])
+                    .select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance')
+                    .single();
                 if (error) throw error;
 
                 return res.status(200).json({
                     success: true,
                     message: 'Single license request submitted via Online Payment Gateway.',
+                    data: createdRow,
+                    processed_account: {
+                        user_id: createdRow?.user_id || generatedUserId,
+                        user_name: createdRow?.user_name || generatedUserName,
+                        coupon_code: createdRow?.coupon_code || couponCode,
+                        status: createdRow?.status || 'Pending',
+                        request_type: 'Single'
+                    },
                     summary,
                     gateway: gatewayInfo
                 });
@@ -944,7 +992,7 @@ export default async function handler(req, res) {
 
             case 'balance_transfer': {
                 const amount = Number(payload.amount || 0);
-                const recipientId = String(payload.recipient_id || '').trim();
+                const recipientId = String(payload.recipient_id || '').trim().replace(/[^a-zA-Z0-9_@.-]/g, '');
                 if (!(amount > 0) || !recipientId) {
                     return res.status(200).json({ success: false, message: 'সঠিক প্রাপক এবং অ্যামাউন্ট দিন।' });
                 }
