@@ -502,11 +502,17 @@ async function handleMainSignIn(e) {
         if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(currentWalletBalance);
         if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(currentWalletBalance);
 
+        const isExpired = Boolean(user.is_validity_expired) || !(getValidityExpiryTimestamp(user) > Date.now());
+        if (isExpired) {
+            enforceExpiredValidityFlow(user);
+            return;
+        }
+
         document.getElementById('page1')?.classList.add('hidden');
         document.getElementById('page2')?.classList.remove('hidden');
 
         if (user.validity_expires_at || user.activated_at) {
-            if (!applyValidityStateFromUser(user)) return;
+            applyValidityStateFromUser(user);
         }
 
         await loadAllDatabaseRecords();
@@ -573,8 +579,6 @@ function enforceExpiredValidityFlow(user = {}) {
     isValidityExpiredSession = true;
     syncValidityPendingUI(pendingDays, approvalStatus);
 
-    currentUserName = '';
-    try { sessionStorage.removeItem('user_name'); } catch (_) {}
     document.getElementById('page2')?.classList.add('hidden');
     document.getElementById('page1')?.classList.remove('hidden');
     openBuyValidityModal();
@@ -669,7 +673,14 @@ async function loadAllDatabaseRecords() {
             syncFixedCouponUI(computeFixedCouponCode(me.user_id || currentUserId, me.buyer_mobile || ''));
             if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(currentWalletBalance);
             if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(currentWalletBalance);
-            if ((me.validity_expires_at || me.activated_at) && !applyValidityStateFromUser(me)) return;
+            if (me.validity_expires_at || me.activated_at) {
+                const expTs = getValidityExpiryTimestamp(me);
+                validityExpiryTime = expTs;
+                syncValidityPendingUI(me.pending_validity_days || 0, me.validity_approval_status || 'NONE');
+                if (expTs > Date.now() && !isValidityExpiredSession) {
+                    startValidityCountdown();
+                }
+            }
         } else if (currentUserId || currentFixedCouponCode) {
             syncFixedCouponUI(getCurrentFixedCouponCode());
         }
@@ -1220,7 +1231,10 @@ function openBuyValidityModal() {
 }
 function closeBuyValidityModal() {
     closeModal('buyValidityModal');
-    if (isValidityExpiredSession) { document.getElementById('page2')?.classList.add('hidden'); document.getElementById('page1')?.classList.remove('hidden'); }
+    if (isValidityExpiredSession) {
+        document.getElementById('page2')?.classList.add('hidden');
+        document.getElementById('page1')?.classList.remove('hidden');
+    }
 }
 
 function addValidityToCart() {
@@ -1478,7 +1492,7 @@ async function sendUniversalMessage(e) {
     if (res?.success) { universalMessages.push({ user_name: currentUserName, message: text }); input.value = ''; renderUniversalMessages(); }
 }
 
-function openIndividualChat(partnerName) {
+async function openIndividualChat(partnerName) {
     const cleanPartner = sanitizeTextInput(partnerName || '', 64);
     if (!cleanPartner) return;
     activePrivatePartner = cleanPartner;
@@ -1486,6 +1500,12 @@ function openIndividualChat(partnerName) {
     document.getElementById('individualChatView')?.classList.remove('hidden');
     document.getElementById('chatBackBtn')?.classList.remove('hidden');
     if (document.getElementById('activeChatPartnerName')) document.getElementById('activeChatPartnerName').textContent = cleanPartner;
+
+    const channel = 'DM_' + [currentUserName, cleanPartner].map((s) => sanitizeSafeId(s)).sort().join('_');
+    const res = await callBackendApi('fetch_chats', { channel });
+    if (res?.success && Array.isArray(res.messages)) {
+        privateMessagesMap[cleanPartner] = res.messages;
+    }
     renderIndividualMessages();
 }
 
