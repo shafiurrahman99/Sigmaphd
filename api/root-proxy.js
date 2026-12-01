@@ -353,6 +353,56 @@ async function approveSingleLicenseRequest(payload = {}) {
     return approvedRow;
 }
 
+async function applyValidityExtensionDirect(requestId) {
+    const { data: reqItem, error: rErr } = await supabaseServer
+        .from('validity_extension_requests')
+        .select('*')
+        .eq('id', requestId)
+        .single();
+    if (rErr || !reqItem) {
+        throw new Error('Validity extension request খুঁজে পাওয়া যায়নি।');
+    }
+
+    let accQuery = supabaseServer.from('accounts_master').select('*');
+    if (reqItem.account_id) {
+        accQuery = accQuery.eq('id', reqItem.account_id);
+    } else {
+        accQuery = accQuery.eq('composite_user_id', reqItem.composite_user_id);
+    }
+    const { data: accItem, error: aErr } = await accQuery.single();
+    if (aErr || !accItem) {
+        throw new Error('Target account খুঁজে পাওয়া যায়নি।');
+    }
+
+    const addedDays = Math.max(1, Number(reqItem.days_requested || 30));
+    const nowMs = Date.now();
+    const curExpMs = accItem.validity_expires_at ? new Date(accItem.validity_expires_at).getTime() : 0;
+    const baseMs = Math.max(nowMs, Number.isNaN(curExpMs) ? 0 : curExpMs);
+    const nextExpIso = new Date(baseMs + addedDays * 24 * 60 * 60 * 1000).toISOString();
+
+    await supabaseServer
+        .from('accounts_master')
+        .update({
+            status: 'Active',
+            activated_at: accItem.activated_at || new Date(nowMs).toISOString(),
+            validity_days: Number(accItem.validity_days || 30) + addedDays,
+            validity_expires_at: nextExpIso,
+            pending_validity_days: Math.max(0, Number(accItem.pending_validity_days || 0) - addedDays),
+            validity_approval_status: 'Approved'
+        })
+        .eq('id', accItem.id);
+
+    const { data: updatedReq, error: uErr } = await supabaseServer
+        .from('validity_extension_requests')
+        .update({ status: 'Approved' })
+        .eq('id', requestId)
+        .select()
+        .single();
+    if (uErr) throw uErr;
+
+    return updatedReq;
+}
+
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -383,6 +433,18 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
 
     if (error || !account) return { error: 'Account not found.' };
     if (account.status === 'Pending') return { error: 'Account is pending approval.' };
+
+    if (account.session_revoked_at) {
+        const revokedMs = new Date(account.session_revoked_at).getTime();
+        const issuedMs = Number(session?.iat || 0);
+        if (!Number.isNaN(revokedMs) && (!issuedMs || issuedMs < revokedMs)) {
+            return { error: 'Session revoked. Please sign in again.' };
+        }
+    }
+
+    if (session?.token_version && Number(account.token_version || 1) !== Number(session.token_version)) {
+        return { error: 'Session expired due to version update. Please sign in again.' };
+    }
 
     const expiryMs = getValidityExpiryMs(account);
     const isExpired = !expiryMs || Date.now() >= expiryMs;
@@ -452,6 +514,7 @@ export default async function handler(req, res) {
                     user_id: username,
                     company_id: String(company_id || '101'),
                     role: 'SuperAdmin',
+                    iat: Date.now(),
                     exp: Date.now() + 24 * 60 * 60 * 1000
                 });
 
@@ -501,7 +564,7 @@ export default async function handler(req, res) {
 
                 const { data, error } = await supabaseServer
                     .from('accounts_master')
-                    .select('id, company_id, user_id, user_name, composite_user_id, role, status, buyer_name, buyer_mobile, buyer_email, wallet_balance, validity_expires_at, validity_days, pending_validity_days, validity_approval_status')
+                    .select('id, company_id, user_id, composite_user_id, role, status, request_type, lot_id, owner_id, buyer_name, buyer_mobile, buyer_email, coupon_code, wallet_balance, validity_days, upline_id, created_at, user_name, activated_at, validity_expires_at, pending_validity_days, validity_approval_status, token_version, session_revoked_at')
                     .eq('company_id', targetCid)
                     .order('id', { ascending: true });
 
@@ -542,7 +605,10 @@ export default async function handler(req, res) {
                     }
 
                     const { data, error } = await supabaseServer.rpc('approve_validity_extension', { p_request_id: requestId });
-                    if (error) throw error;
+                    if (error) {
+                        const fallbackRow = await applyValidityExtensionDirect(requestId);
+                        return res.status(200).json({ success: true, decision: 'Approved', approved: fallbackRow });
+                    }
                     return res.status(200).json({ success: true, decision: 'Approved', approved: Array.isArray(data) ? data[0] : data });
                 }
 
@@ -597,6 +663,8 @@ export default async function handler(req, res) {
                     composite_user_id: data.composite_user_id,
                     company_id: data.company_id,
                     role: data.role || 'User',
+                    token_version: Number(data.token_version || 1),
+                    iat: Date.now(),
                     exp: Date.now() + 24 * 60 * 60 * 1000
                 });
 
@@ -628,7 +696,7 @@ export default async function handler(req, res) {
                     supabaseServer.from('income_expense').select('*').eq('composite_user_id', compUserId)
                         .eq('income_expense_type', 'expense').order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
                     supabaseServer.from('accounts_master')
-                        .select('id, company_id, user_id, user_name, password, composite_user_id, role, status, lot_id, owner_id, buyer_mobile, coupon_code, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status')
+                        .select('id, company_id, user_id, user_name, password, composite_user_id, role, status, request_type, lot_id, owner_id, buyer_name, buyer_mobile, buyer_email, coupon_code, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status, token_version, session_revoked_at')
                         .eq('company_id', activeCid),
                     supabaseServer.from('forum_chat').select('*')
                         .eq('company_id', activeCid).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true }),
@@ -673,9 +741,14 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'পুরাতন পাসওয়ার্ডটি ভুল দিয়েছেন!' });
                 }
 
+                const nextVersion = Number(actor.token_version || 1) + 1;
                 const { error } = await supabaseServer
                     .from('accounts_master')
-                    .update({ user_name: newUserName, password: newPass })
+                    .update({
+                        user_name: newUserName,
+                        password: newPass,
+                        token_version: nextVersion
+                    })
                     .eq('composite_user_id', compUserId);
                 if (error) throw error;
 
@@ -968,7 +1041,11 @@ export default async function handler(req, res) {
                         lot_id: lotId,
                         owner_id: compUserId,
                         upline_id: compUserId,
-                        wallet_balance: 0.0
+                        wallet_balance: 0.0,
+                        validity_days: 30,
+                        pending_validity_days: 0,
+                        validity_approval_status: 'NONE',
+                        token_version: 1
                     };
                 });
 
@@ -1001,9 +1078,19 @@ export default async function handler(req, res) {
                 }
 
                 const fixedCoupon = computeFixedCouponCode(actor.user_id, actor.buyer_mobile);
+                const nowIso = new Date().toISOString();
+                const expIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
                 const { data: updatedSoldItem, error: updErr } = await supabaseServer
                     .from('accounts_master')
-                    .update({ status: 'Active', buyer_name, buyer_mobile, buyer_email, coupon_code: fixedCoupon })
+                    .update({
+                        status: 'Active',
+                        activated_at: nowIso,
+                        validity_expires_at: expIso,
+                        buyer_name,
+                        buyer_mobile,
+                        buyer_email,
+                        coupon_code: fixedCoupon
+                    })
                     .eq('id', sold_item_id)
                     .select()
                     .single();
@@ -1103,7 +1190,11 @@ export default async function handler(req, res) {
                         buyer_name: name,
                         buyer_mobile: mobile,
                         buyer_email: email,
-                        wallet_balance: 0.0
+                        wallet_balance: 0.0,
+                        validity_days: 30,
+                        pending_validity_days: 0,
+                        validity_approval_status: 'NONE',
+                        token_version: 1
                     }])
                     .select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance')
                     .single();
@@ -1198,7 +1289,10 @@ export default async function handler(req, res) {
                 if (!requestId) return res.status(200).json({ success: false, message: 'Request ID প্রয়োজন।' });
 
                 const { data, error } = await supabaseServer.rpc('approve_validity_extension', { p_request_id: requestId });
-                if (error) throw error;
+                if (error) {
+                    const fallbackRow = await applyValidityExtensionDirect(requestId);
+                    return res.status(200).json({ success: true, approved: fallbackRow });
+                }
 
                 return res.status(200).json({ success: true, approved: Array.isArray(data) ? data[0] : data });
             }
