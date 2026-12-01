@@ -1345,8 +1345,8 @@ function closeBuyLicenseLandingModal() { closeModal('buyLicenseLandingModal'); }
 async function handleLandingBuySubmit(e) {
     if (e?.preventDefault) e.preventDefault();
     const name = sanitizeTextInput(document.getElementById('landingBuyerName')?.value || '', 120);
-    const mobile = sanitizeTextInput(document.getElementById('landingBuyMobile')?.value || '', 25);
-    const email = sanitizeTextInput(document.getElementById('landingBuyEmail')?.value || '', 150);
+    const mobile = sanitizeTextInput(document.getElementById('landingBuyerMobile')?.value || '', 25);
+    const email = sanitizeTextInput(document.getElementById('landingBuyerEmail')?.value || '', 150);
 
     if (!name || !isValidPhone(mobile) || !isValidEmail(email)) {
         showToast('নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।', 'warn');
@@ -1365,9 +1365,17 @@ async function handleLandingBuySubmit(e) {
         gateway_ref: gw.gateway_ref
     });
     if (res?.success) {
+        const createdAcc = res.processed_account || res.data || null;
         document.getElementById('buyLicenseLandingModal')?.querySelector('form')?.reset();
         closeBuyLicenseLandingModal();
-        showToast('নতুন সিঙ্গেল আইডির আবেদন ও অনলাইন গেটওয়ে পেমেন্ট সম্পন্ন হয়েছে!');
+        if (createdAcc?.user_name || createdAcc?.user_id) {
+            showToast(
+                `নতুন সিঙ্গেল আইডি (${createdAcc.user_name || createdAcc.user_id}) ডাটাবেজে যুক্ত হয়েছে!`,
+                'success'
+            );
+        } else {
+            showToast('নতুন সিঙ্গেল আইডির আবেদন ও অনলাইন গেটওয়ে পেমেন্ট সম্পন্ন হয়েছে!');
+        }
     } else {
         showToast(res?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
     }
