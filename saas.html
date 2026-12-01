@@ -943,11 +943,29 @@
         function setApprovalBanner(msg, type = 'info') {
             const bar = document.getElementById('approvalActionStatusBar');
             if (!bar) return;
-            bar.classList.remove('hidden', 'bg-emerald-100', 'text-emerald-800', 'bg-rose-100', 'text-rose-800', 'bg-amber-100', 'text-amber-800');
-            if (type === 'success') bar.classList.add('bg-emerald-100', 'text-emerald-800');
+            bar.classList.remove('hidden', 'bg-emerald-100', 'text-emerald-800', 'bg-emerald-900', 'text-emerald-900', 'bg-rose-100', 'text-rose-800', 'bg-amber-100', 'text-amber-800', 'text-amber-900');
+            if (type === 'success') bar.classList.add('bg-emerald-100', 'text-emerald-900');
             else if (type === 'error') bar.classList.add('bg-rose-100', 'text-rose-800');
-            else bar.classList.add('bg-amber-100', 'text-amber-800');
+            else bar.classList.add('bg-amber-100', 'text-amber-900');
             bar.textContent = sanitizeText(msg, 220);
+        }
+
+        function showApprovedUserOpenHint(item, decision) {
+            const bar = document.getElementById('approvalActionStatusBar');
+            if (!bar) return;
+
+            bar.classList.remove('hidden', 'bg-emerald-100', 'text-emerald-800', 'text-emerald-900', 'bg-rose-100', 'text-rose-800', 'bg-amber-100', 'text-amber-800', 'text-amber-900');
+            bar.classList.add(
+                decision === 'Approved' ? 'bg-emerald-100' : 'bg-amber-100',
+                decision === 'Approved' ? 'text-emerald-900' : 'text-amber-900'
+            );
+
+            const safeUser = escapeHtml(item.userName || item.compositeUserId);
+            const openAppLink = decision === 'Approved'
+                ? ` — <a href="./index.html" target="_blank" rel="noopener noreferrer" class="underline font-extrabold text-emerald-950">মূল অ্যাপ ওপেন করুন (${safeUser})</a>`
+                : '';
+
+            bar.innerHTML = `✓ ${escapeHtml(item.compositeUserId)} (${safeUser}) — ${escapeHtml(decision)} Saved!${openAppLink}`;
         }
 
         function updateModuleCounts() {
@@ -1082,7 +1100,6 @@
             }
         }
 
-        // ১০১ কোম্পানির পেন্ডিং লাইসেন্স ও ভ্যালিডিটি রিকোয়েস্ট প্রক্সি (/api/root-proxy) থেকে লোড
         async function loadValidityAndLicenseApprovals() {
             const valBody = document.getElementById('validityApprovalsTableBody');
             const licBody = document.getElementById('licenseApprovalsTableBody');
@@ -1135,7 +1152,6 @@
             renderApprovalRowsToBody('licenseApprovalsTableBody', licenseApprovalsList, 'lic', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো নতুন লাইসেন্স/ইউজার রিকোয়েস্ট পেন্ডিং নেই।`);
         }
 
-        // ১০১ কোম্পানির সুপারভাইজার ও অ্যাকাউন্ট ডাটা প্রক্সির মাধ্যমে লোড
         async function loadCompanyAccountsOverview() {
             const accBody = document.getElementById('companyAccountsTableBody');
             if (!accBody) return;
@@ -1223,7 +1239,8 @@
                         <td class="p-2.5 font-mono text-gray-700">${mobileText}</td>
                         <td class="p-2.5">
                             <select id="${selectId}" class="border border-slate-300 bg-white text-slate-900 font-bold rounded px-2 py-1 text-xs">
-                                <option value="Approved" selected>Approved</option>
+                                <option value="Pending" selected>Pending</option>
+                                <option value="Approved">Approved</option>
                                 <option value="Rejected">Rejected</option>
                             </select>
                         </td>
@@ -1237,14 +1254,20 @@
             }).join('');
         }
 
-        // অ্যাপ্রুভাল সেভ করার কাজ প্রক্সির (/api/root-proxy) মাধ্যমে সম্পাদন
         async function saveApprovalRow(prefix, index) {
             const sourceList = prefix === 'val' ? validityApprovalsList : licenseApprovalsList;
             const item = sourceList[index];
             if (!item) return;
 
             const selectEl = document.getElementById(`${prefix}_approval_select_${index}`);
-            const decision = selectEl?.value === 'Rejected' ? 'Rejected' : 'Approved';
+            const selectedVal = selectEl?.value || 'Pending';
+
+            if (selectedVal === 'Pending') {
+                setApprovalBanner(`⚠ আগে ${item.compositeUserId}-এর জন্য Approved অথবা Rejected সিলেক্ট করুন, তারপর Save চাপুন।`, 'warn');
+                return;
+            }
+
+            const decision = selectedVal === 'Rejected' ? 'Rejected' : 'Approved';
 
             try {
                 await callRootProxy('decide_pending_approval', {
@@ -1255,7 +1278,7 @@
                     company_id: activeApprovalCompanyId
                 }, activeApprovalCompanyId);
 
-                setApprovalBanner(`✓ ${item.compositeUserId} (${item.userName}) — ${decision} Saved!`, 'success');
+                showApprovedUserOpenHint(item, decision);
                 await Promise.all([loadValidityAndLicenseApprovals(), loadCompanyAccountsOverview()]);
                 updateModuleCounts();
             } catch (err) {
