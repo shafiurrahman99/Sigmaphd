@@ -305,7 +305,7 @@ async function approveSingleLicenseRequest(payload = {}) {
     const compUserId = String(payload.composite_user_id || '').trim();
     const decision = String(payload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
 
-    let query = supabaseServer.from('accounts_master');
+    let query = supabaseServer.from('accounts_master').select('*');
     if (requestId) {
         query = query.eq('id', requestId);
     } else if (compUserId) {
@@ -314,7 +314,7 @@ async function approveSingleLicenseRequest(payload = {}) {
         throw new Error('request_id অথবা composite_user_id প্রয়োজন।');
     }
 
-    const { data: targetAcc, error: fetchErr } = await query.select('*').single();
+    const { data: targetAcc, error: fetchErr } = await query.single();
     if (fetchErr || !targetAcc) {
         throw new Error('পেন্ডিং লাইসেন্স অ্যাকাউন্ট খুঁজে পাওয়া যায়নি।');
     }
