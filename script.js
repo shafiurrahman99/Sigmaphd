@@ -145,7 +145,12 @@ function getSessionToken(action = '') {
     const primaryToken = window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
     if (primaryToken) return primaryToken;
 
-    if (action === 'preview_validity_cart' || action === 'buy_validity') {
+    if (
+        action === 'preview_validity_cart' ||
+        action === 'buy_validity' ||
+        action === 'open_extend_validity_modal' ||
+        action === 'get_extend_validity_cart'
+    ) {
         return window.__SIGMA_RENEWAL_TOKEN || sessionStorage.getItem('sigma_renewal_token') || '';
     }
     return '';
@@ -233,7 +238,7 @@ function populatePricingSelectsFromConfig(config = activePricingConfig) {
         const vRules = Array.isArray(cfg.validityRules) ? cfg.validityRules : [];
         const prevVal = validitySelect.value;
         if (!vRules.length) {
-            validitySelect.innerHTML = '<option value="">No Validity Plan in DB</option>';
+            validitySelect.innerHTML = '<option value="30">30 Days</option>';
         } else {
             validitySelect.innerHTML = vRules.map((rule) => {
                 const days = Number(rule.days ?? rule.target_value ?? 0);
@@ -334,7 +339,11 @@ async function callBackendApi(action, payload = {}) {
     try {
         const activeCompId = resolveCompositeUserId() || sanitizeSafeId(payload?.composite_user_id || '');
         const token = getSessionToken(action);
-        const isRenewalAction = action === 'preview_validity_cart' || action === 'buy_validity';
+        const isRenewalAction =
+            action === 'preview_validity_cart' ||
+            action === 'buy_validity' ||
+            action === 'open_extend_validity_modal' ||
+            action === 'get_extend_validity_cart';
 
         const response = await fetch(PROXY_URL, {
             method: 'POST',
@@ -535,6 +544,25 @@ function openExtendValidityFromFloatingCard() {
     refreshValiditySummaryDisplay(validityCart);
 }
 
+async function openExtendValidityModalFromProxy() {
+    if (isAwaitingValidityApproval) return;
+    const res = await callBackendApi('open_extend_validity_modal', {
+        items: validityCart,
+        use_coupon_wallet: Boolean(document.getElementById('useCouponWalletCheckbox')?.checked)
+    });
+    if (res?.success) {
+        if (res.pricing_config) {
+            activePricingConfig = res.pricing_config;
+            populatePricingSelectsFromConfig(activePricingConfig);
+        }
+        if (typeof res.wallet_balance === 'number') {
+            currentWalletBalance = res.wallet_balance;
+        }
+        syncValidityPendingUI(res.pending_validity_days || 0, res.validity_approval_status || 'NONE');
+    }
+    openExtendValidityFromFloatingCard();
+}
+
 function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'NONE') {
     const days = Math.max(0, Number(pendingDays || 0));
     const hasRequested = days > 0 || String(approvalStatus || '').trim() === 'Admin Approval';
@@ -644,6 +672,11 @@ async function handleMainSignIn(e) {
         const user = res.user;
         const tokenToSave = res.session_token || res.renewal_token || '';
         const isExpired = Boolean(user.is_validity_expired);
+
+        if (res.pricing_config) {
+            activePricingConfig = res.pricing_config;
+            populatePricingSelectsFromConfig(activePricingConfig);
+        }
 
         currentUserName = sanitizeTextInput(user.user_name || uname, 64);
         currentUserId = sanitizeTextInput(user.user_id || '', 64);
@@ -1368,11 +1401,16 @@ async function refreshValiditySummaryDisplay(items = validityCart) {
         return;
     }
 
+    if (res.pricing_config) {
+        activePricingConfig = res.pricing_config;
+        populatePricingSelectsFromConfig(activePricingConfig);
+    }
+
     const s = res.summary || {};
     if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(s.walletBalance ?? 0);
 
     if (!items?.length) {
-        if (box) box.innerHTML = `<p class="text-slate-500 text-center py-2">Cart is empty. Select a plan & click Add.</p>`;
+        if (box) box.innerHTML = `<p class="text-slate-500 text-center py-2">Cart is empty. Select a plan &amp; click Add.</p>`;
         ['validityBasePriceText', 'validityDiscountText', 'validitySubtotalText', 'validityWalletDeductText', 'validityVatText', 'validityPayableText'].forEach((id) => {
             if (document.getElementById(id)) document.getElementById(id).textContent = (id.includes('Discount') || id.includes('Deduct') ? '- ' : '') + formatMoney(0);
         });
