@@ -504,6 +504,35 @@
             }
         })();
     </script>
+<!-- Always-Floating Center Card Until Admin Approval -->
+<div id="floatingApprovalCard" class="hidden fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="w-full max-w-lg bg-[#131822] border-2 border-amber-500/60 rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-4">
+        <div class="w-16 h-16 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 text-3xl">
+            <i class="fa-solid fa-hourglass-half animate-pulse"></i>
+        </div>
+        <h2 id="floatingApprovalTitle" class="text-xl sm:text-2xl font-extrabold text-amber-400 tracking-wide">
+            Wait for Admin Approval
+        </h2>
+        <p id="floatingApprovalDesc" class="text-sm sm:text-base text-slate-200 leading-relaxed font-bengali">
+            আপনার অ্যাকাউন্টের ভ্যালিডিটি শেষ হয়েছে।
+        </p>
+        <div id="floatingApprovalMeta" class="bg-[#080a0f] border border-slate-800 rounded-2xl px-4 py-3 text-xs sm:text-sm font-mono text-amber-300">
+            Status: Pending
+        </div>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+            <button type="button" id="floatingExtendValidityBtn" onclick="openExtendValidityFromFloatingCard()" class="hidden w-full sm:w-auto px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm cursor-pointer transition-all shadow-lg">
+                <i class="fa-solid fa-calendar-plus mr-1.5"></i>
+                Extend Validity
+            </button>
+            <button type="button" onclick="handleLogOut()" class="w-full sm:w-auto px-6 py-3 rounded-2xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/50 text-rose-300 font-bold text-xs sm:text-sm cursor-pointer transition-all">
+                <i class="fa-solid fa-arrow-right-from-bracket mr-1.5"></i>
+                Log Out
+            </button>
+        </div>
+    </div>
+</div>
+
+
 
     <script src="script.js"></script>
 </body>
