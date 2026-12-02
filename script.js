@@ -141,16 +141,38 @@ function getCurrentFixedCouponCode() {
     return computed;
 }
 
-function getSessionToken() {
-    return window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
+function getSessionToken(action = '') {
+    const primaryToken = window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
+    if (primaryToken) return primaryToken;
+
+    if (action === 'preview_validity_cart' || action === 'buy_validity') {
+        return window.__SIGMA_RENEWAL_TOKEN || sessionStorage.getItem('sigma_renewal_token') || '';
+    }
+    return '';
 }
 
-function setSessionToken(token) {
-    window.__SIGMA_SESSION_TOKEN = token || '';
-    try {
-        if (token) sessionStorage.setItem('sigma_session_token', token);
-        else sessionStorage.removeItem('sigma_session_token');
-    } catch (_) {}
+function setSessionToken(token, isRenewalFallback = false) {
+    if (token) {
+        window.__SIGMA_SESSION_TOKEN = token;
+        try { sessionStorage.setItem('sigma_session_token', token); } catch (_) {}
+        if (isRenewalFallback) {
+            window.__SIGMA_RENEWAL_TOKEN = token;
+            try { sessionStorage.setItem('sigma_renewal_token', token); } catch (_) {}
+        }
+    } else {
+        const currentToken = window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
+        if (isRenewalFallback && currentToken) {
+            window.__SIGMA_RENEWAL_TOKEN = currentToken;
+            try { sessionStorage.setItem('sigma_renewal_token', currentToken); } catch (_) {}
+        }
+        window.__SIGMA_SESSION_TOKEN = '';
+        try { sessionStorage.removeItem('sigma_session_token'); } catch (_) {}
+    }
+}
+
+function clearRenewalToken() {
+    window.__SIGMA_RENEWAL_TOKEN = '';
+    try { sessionStorage.removeItem('sigma_renewal_token'); } catch (_) {}
 }
 
 function formatDisplayDate(rawDate) {
@@ -311,7 +333,8 @@ function notifyParentFrameHeight() {
 async function callBackendApi(action, payload = {}) {
     try {
         const activeCompId = resolveCompositeUserId() || sanitizeSafeId(payload?.composite_user_id || '');
-        const token = getSessionToken();
+        const token = getSessionToken(action);
+        const isRenewalAction = action === 'preview_validity_cart' || action === 'buy_validity';
 
         const response = await fetch(PROXY_URL, {
             method: 'POST',
@@ -324,12 +347,13 @@ async function callBackendApi(action, payload = {}) {
                 company_id: GLOBAL_COMPANY_ID,
                 composite_user_id: activeCompId,
                 session_token: token,
+                ...(isRenewalAction && token ? { renewal_token: token } : {}),
                 payload: { ...(payload || {}), ...(activeCompId ? { composite_user_id: activeCompId } : {}) }
             })
         });
         const data = await response.json();
 
-        if (response.status === 401 && data?.expired) {
+        if (response.status === 401 && data?.expired && !isRenewalAction) {
             enforceServerValidityLock({
                 pending_validity_days: data.pending_validity_days || 0,
                 validity_approval_status: data.validity_approval_status || 'NONE',
@@ -595,7 +619,7 @@ function enforceServerValidityLock(state = {}) {
         clearInterval(validityCountdownTimer);
         validityCountdownTimer = null;
     }
-    setSessionToken('');
+    setSessionToken('', true);
     isValidityExpiredSession = true;
 
     const pendingDays = Math.max(0, Number(state.pending_validity_days || 0));
@@ -618,7 +642,8 @@ async function handleMainSignIn(e) {
     const res = await callBackendApi('authenticate_user', { user_name: uname, password: pass });
     if (res?.success && res.user) {
         const user = res.user;
-        if (res.session_token) setSessionToken(res.session_token);
+        const tokenToSave = res.session_token || res.renewal_token || '';
+        const isExpired = Boolean(user.is_validity_expired);
 
         currentUserName = sanitizeTextInput(user.user_name || uname, 64);
         currentUserId = sanitizeTextInput(user.user_id || '', 64);
@@ -634,13 +659,16 @@ async function handleMainSignIn(e) {
             sessionStorage.setItem('buyer_email', sanitizeTextInput(user.buyer_email || '', 120));
         } catch (_) {}
 
+        if (tokenToSave) {
+            setSessionToken(tokenToSave, isExpired);
+        }
+
         if (document.getElementById('currentLoggedInUser')) document.getElementById('currentLoggedInUser').textContent = currentUserName;
         if (currentCompositeUserId) syncCompositeIdToIframe(currentCompositeUserId);
         syncFixedCouponUI(fixedCoupon);
         if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(currentWalletBalance);
         if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(currentWalletBalance);
 
-        const isExpired = Boolean(user.is_validity_expired);
         const awaitingApproval = Boolean(user.awaiting_validity_approval) || user.validity_approval_status === 'Admin Approval' || Number(user.pending_validity_days || 0) > 0;
 
         if (isExpired) {
@@ -652,6 +680,7 @@ async function handleMainSignIn(e) {
             return;
         }
 
+        clearRenewalToken();
         hideWaitForAdminApprovalFullScreen();
         setFullScreenValidityModalMode(false);
         isValidityExpiredSession = false;
@@ -689,12 +718,14 @@ function handleLogOut() {
     currentFixedCouponCode = '';
     currentWalletBalance = 0;
     window.ACTIVE_COMPOSITE_USER_ID = '';
-    setSessionToken('');
+    setSessionToken('', false);
+    clearRenewalToken();
     setFullScreenValidityModalMode(false);
     closeModal('buyValidityModal');
     hideWaitForAdminApprovalFullScreen();
     try {
         localStorage.removeItem('sigma_session_token');
+        localStorage.removeItem('sigma_renewal_token');
         localStorage.removeItem('composite_user_id');
         sessionStorage.clear();
     } catch (_) {}
