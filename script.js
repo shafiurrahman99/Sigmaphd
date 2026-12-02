@@ -473,7 +473,7 @@ function updateDeleteCounter(btnId, countId, selector) {
 }
 
 /* =========================================================================
- * AUTH, SESSION, FULL-SCREEN VALIDITY & ADMIN APPROVAL LOCK
+ * AUTH, SESSION, FLOATING VALIDITY CARD & ADMIN APPROVAL LOCK
  * ========================================================================= */
 function setFullScreenValidityModalMode(isFullScreen) {
     const modal = document.getElementById('buyValidityModal');
@@ -482,9 +482,9 @@ function setFullScreenValidityModalMode(isFullScreen) {
     if (!modal || !box) return;
 
     if (isFullScreen) {
-        modal.className = 'fixed inset-0 z-[95] bg-[#07090d] flex items-center justify-center p-3 sm:p-6';
+        modal.className = 'fixed inset-0 z-[140] bg-[#07090d]/95 backdrop-blur-md flex items-center justify-center p-3 sm:p-6';
         modal.style.display = 'flex';
-        box.className = 'bg-[#131822] border border-amber-500/40 w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl relative space-y-3.5 text-xs';
+        box.className = 'bg-[#131822] border-2 border-amber-500/60 w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl relative space-y-3.5 text-xs';
         if (closeBtn) closeBtn.classList.add('hidden');
     } else {
         modal.className = 'hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3';
@@ -493,14 +493,68 @@ function setFullScreenValidityModalMode(isFullScreen) {
     }
 }
 
-function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'Admin Approval') {
-    const days = Number(pendingDays || 0);
-    isAwaitingValidityApproval = true;
+function openExtendValidityFromFloatingCard() {
+    if (isAwaitingValidityApproval) return;
+    const floatingCard = document.getElementById('floatingApprovalCard');
+    if (floatingCard) {
+        floatingCard.classList.add('hidden');
+        floatingCard.style.display = 'none';
+    }
+    populatePricingSelectsFromConfig(activePricingConfig);
+    setFullScreenValidityModalMode(true);
+    openModal('buyValidityModal');
+    refreshValiditySummaryDisplay(validityCart);
+}
+
+function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'NONE') {
+    const days = Math.max(0, Number(pendingDays || 0));
+    const hasRequested = days > 0 || String(approvalStatus || '').trim() === 'Admin Approval';
+
+    isAwaitingValidityApproval = hasRequested;
     window.__SIGMA_LOCKED_BY_VALIDITY = true;
     closeModal('buyValidityModal');
 
     document.getElementById('page2')?.classList.add('hidden');
     document.getElementById('page1')?.classList.add('hidden');
+
+    const floatingCard = document.getElementById('floatingApprovalCard');
+    const floatingTitle = document.getElementById('floatingApprovalTitle');
+    const floatingDesc = document.getElementById('floatingApprovalDesc');
+    const floatingMeta = document.getElementById('floatingApprovalMeta');
+    const extendBtn = document.getElementById('floatingExtendValidityBtn');
+
+    if (hasRequested) {
+        if (floatingTitle) {
+            floatingTitle.textContent = 'Wait for Admin Approval';
+        }
+        if (floatingDesc) {
+            floatingDesc.textContent = `এক্সটেন্ড ভ্যালিডিটি রিকোয়েস্ট করা আছে (${days > 0 ? `${days} দিনের জন্য` : 'মেয়াদ বৃদ্ধির জন্য'})। অ্যাডমিন অ্যাপ্রুভাল না দেওয়া পর্যন্ত অপেক্ষা করুন।`;
+        }
+        if (floatingMeta) {
+            floatingMeta.textContent = `Extended Validity Requested: ${days > 0 ? `${days} Days` : 'Pending'} • Wait for Admin Approval`;
+        }
+        if (extendBtn) {
+            extendBtn.classList.add('hidden');
+        }
+    } else {
+        if (floatingTitle) {
+            floatingTitle.textContent = 'Validity Expired';
+        }
+        if (floatingDesc) {
+            floatingDesc.textContent = 'আপনার ভ্যালিডিটি শেষ হয়ে গেছে। নতুন করে ভ্যালিডিটি রিকোয়েস্ট করতে নিচের Extend Validity বাটনে ক্লিক করুন।';
+        }
+        if (floatingMeta) {
+            floatingMeta.textContent = 'Extended Validity Requested: None • Action Required';
+        }
+        if (extendBtn) {
+            extendBtn.classList.remove('hidden');
+        }
+    }
+
+    if (floatingCard) {
+        floatingCard.classList.remove('hidden');
+        floatingCard.style.display = 'flex';
+    }
 
     const screen = document.getElementById('waitForAdminApprovalScreen');
     const meta = document.getElementById('waitApprovalMetaText');
@@ -509,13 +563,22 @@ function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'A
         screen.style.display = 'flex';
     }
     if (meta) {
-        meta.textContent = `Status: ${approvalStatus || 'Admin Approval'}${days > 0 ? ` • Pending Days: ${days}` : ''}`;
+        meta.textContent = hasRequested
+            ? `Extended Validity: ${days} Days • Wait for Admin Approval`
+            : 'Extended Validity Not Requested Yet';
     }
 }
 
 function hideWaitForAdminApprovalFullScreen() {
     isAwaitingValidityApproval = false;
     window.__SIGMA_LOCKED_BY_VALIDITY = false;
+
+    const floatingCard = document.getElementById('floatingApprovalCard');
+    if (floatingCard) {
+        floatingCard.classList.add('hidden');
+        floatingCard.style.display = 'none';
+    }
+
     const screen = document.getElementById('waitForAdminApprovalScreen');
     if (screen) {
         screen.classList.add('hidden');
@@ -531,26 +594,12 @@ function enforceServerValidityLock(state = {}) {
     setSessionToken('');
     isValidityExpiredSession = true;
 
-    const pendingDays = Number(state.pending_validity_days || 0);
-    const approvalStatus = state.validity_approval_status || 'NONE';
+    const pendingDays = Math.max(0, Number(state.pending_validity_days || 0));
+    const approvalStatus = String(state.validity_approval_status || 'NONE').trim();
     const awaitingApproval = Boolean(state.awaiting_validity_approval) || approvalStatus === 'Admin Approval' || pendingDays > 0;
 
     syncValidityPendingUI(pendingDays, approvalStatus);
-
-    if (awaitingApproval) {
-        showWaitForAdminApprovalFullScreen(pendingDays, approvalStatus);
-        showToast('Wait for Admin Approval — আপনার ভ্যালিডিটি অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।', 'warn');
-        return;
-    }
-
-    hideWaitForAdminApprovalFullScreen();
-    window.__SIGMA_LOCKED_BY_VALIDITY = true;
-    document.getElementById('page2')?.classList.add('hidden');
-    document.getElementById('page1')?.classList.add('hidden');
-    setFullScreenValidityModalMode(true);
-    openModal('buyValidityModal');
-    refreshValiditySummaryDisplay(validityCart);
-    showToast('ভ্যালিডিটি শেষ হয়ে গেছে! সেশন ক্লোজ হয়েছে, অনুগ্রহ করে Extend Validity সম্পন্ন করুন।', 'warn');
+    showWaitForAdminApprovalFullScreen(pendingDays, awaitingApproval ? 'Admin Approval' : approvalStatus);
 }
 
 async function handleMainSignIn(e) {
@@ -651,8 +700,8 @@ function handleLogOut() {
 }
 
 function syncValidityPendingUI(pendingDays = 0, approvalStatus = 'NONE') {
-    const days = Number(pendingDays || 0);
-    const hasPending = days > 0 || approvalStatus === 'Admin Approval';
+    const days = Math.max(0, Number(pendingDays || 0));
+    const hasPending = days > 0 || String(approvalStatus || '').trim() === 'Admin Approval';
     const badge = document.getElementById('validityPendingBadge');
     if (badge) {
         badge.textContent = hasPending ? `Wait for Admin Approval (${days} Days Pending)` : '';
