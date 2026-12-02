@@ -117,6 +117,30 @@ function getValidityStateMeta(accountRow = {}) {
     };
 }
 
+function normalizeRuleRow(rule = {}, kind = 'VALIDITY') {
+    const targetVal = Number(rule.target_value ?? rule.days ?? rule.quantity ?? rule.min_qty ?? 0) || 0;
+    const ratePct = Math.max(0, Number(rule.rate_pct ?? rule.discount_pct ?? 0) || 0);
+    const baseAmt = Number(rule.base_amount ?? rule.price ?? rule.amount ?? 0) || 0;
+    const defaultLabel = kind === 'LOT'
+        ? (targetVal > 0 ? `${targetVal} IDs` : 'Lot Plan')
+        : kind === 'SINGLE'
+        ? 'Single ID'
+        : (targetVal > 0 ? `${targetVal} Days` : 'Validity Plan');
+
+    return {
+        ...rule,
+        id: rule.id ?? null,
+        rule_type: kind,
+        code: String(rule.code || rule.rule_code || (targetVal > 0 ? String(targetVal) : defaultLabel)),
+        target_value: targetVal,
+        days: kind === 'VALIDITY' ? targetVal : undefined,
+        quantity: kind === 'LOT' ? targetVal : undefined,
+        rate_pct: ratePct,
+        base_amount: baseAmt,
+        label: String(rule.label || rule.plan_name || rule.title || defaultLabel).trim()
+    };
+}
+
 async function loadPricingRules(companyId = '101') {
     const cid = String(companyId || '101');
     const { data, error } = await supabaseServer
@@ -139,14 +163,17 @@ async function loadPricingRules(companyId = '101') {
     const vatRow = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'VAT');
     const validityRules = rows
         .filter((r) => String(r.rule_type || '').toUpperCase() === 'VALIDITY')
+        .map((r) => normalizeRuleRow(r, 'VALIDITY'))
         .sort((a, b) => Number(a.target_value || 0) - Number(b.target_value || 0));
     const lotRules = rows
         .filter((r) => String(r.rule_type || '').toUpperCase() === 'LOT')
+        .map((r) => normalizeRuleRow(r, 'LOT'))
         .sort((a, b) => Number(b.target_value || 0) - Number(a.target_value || 0));
-    const singleRule = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'SINGLE') || null;
+    const rawSingleRule = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'SINGLE') || null;
+    const singleRule = rawSingleRule ? normalizeRuleRow(rawSingleRule, 'SINGLE') : null;
 
     return {
-        vatPct: Math.max(0, Number(vatRow?.rate_pct ?? 0) || 0),
+        vatPct: Math.max(0, Number(vatRow?.rate_pct ?? vatRow?.rate ?? 0) || 0),
         calcMode: 'AFTER_WALLET',
         validityRules,
         lotRules,
@@ -431,7 +458,12 @@ async function applyValidityExtensionDirect(requestId) {
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const token = parsedBody?.session_token || payload?.session_token || bearerToken;
+    const token =
+        parsedBody?.session_token ||
+        parsedBody?.renewal_token ||
+        payload?.session_token ||
+        payload?.renewal_token ||
+        bearerToken;
     const session = verifySessionToken(token);
 
     if (!session) {
@@ -699,6 +731,7 @@ export default async function handler(req, res) {
                 }
 
                 const meta = getValidityStateMeta(data);
+                const pricing = await loadPricingRules(data.company_id || company_id);
                 const sessionToken = signSessionToken({
                     composite_user_id: data.composite_user_id,
                     company_id: data.company_id,
@@ -713,6 +746,8 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     session_token: sessionToken,
+                    renewal_token: meta.isExpired ? sessionToken : undefined,
+                    pricing_config: pricing,
                     user: {
                         ...safeUser,
                         coupon_code: data.coupon_code || fixedCoupon,
@@ -1039,6 +1074,7 @@ export default async function handler(req, res) {
                 );
                 return res.status(200).json({
                     success: true,
+                    pricing_config: pricing,
                     summary: {
                         ...summary,
                         walletBalance: Number(actor.wallet_balance || 0),
@@ -1058,8 +1094,9 @@ export default async function handler(req, res) {
                 const currentWallet = Number(actor.wallet_balance || 0);
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
+                let nextWallet = currentWallet;
                 if (useWallet && calc.walletDeducted > 0) {
-                    const nextWallet = Math.max(0, Number((currentWallet - calc.walletDeducted).toFixed(2)));
+                    nextWallet = Math.max(0, Number((currentWallet - calc.walletDeducted).toFixed(2)));
                     const { error: wErr } = await supabaseServer
                         .from('accounts_master')
                         .update({ wallet_balance: nextWallet })
@@ -1097,7 +1134,10 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: 'Lot purchased successfully via Online Payment Gateway.',
-                    summary: calc,
+                    summary: {
+                        ...calc,
+                        walletBalance: nextWallet
+                    },
                     gateway: gatewayInfo,
                     created_count: (insertedRows || []).length,
                     data: insertedRows || []
@@ -1186,6 +1226,7 @@ export default async function handler(req, res) {
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
                 return res.status(200).json({
                     success: true,
+                    pricing_config: pricing,
                     summary: {
                         ...summary,
                         payment_method: 'Online Payment Gateway'
@@ -1265,6 +1306,7 @@ export default async function handler(req, res) {
                 const summary = calculateValidityWithRules(payload.items || [], pricing, Boolean(payload.use_coupon_wallet), walletBalance);
                 return res.status(200).json({
                     success: true,
+                    pricing_config: pricing,
                     summary: {
                         ...summary,
                         walletBalance,
@@ -1285,11 +1327,12 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
 
+                let nextWalletBal = walletBalance;
                 if (useWallet && calc.walletDeducted > 0) {
-                    const nextWallet = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
+                    nextWalletBal = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
                     const { error: wErr } = await supabaseServer
                         .from('accounts_master')
-                        .update({ wallet_balance: nextWallet })
+                        .update({ wallet_balance: nextWalletBal })
                         .eq('id', actor.id);
                     if (wErr) throw wErr;
                 }
@@ -1319,7 +1362,6 @@ export default async function handler(req, res) {
                 if (reqErr) throw reqErr;
 
                 const nextPendingDays = Number(actor.pending_validity_days || 0) + calc.totalDays;
-                const nextWalletBal = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
                 await supabaseServer
                     .from('accounts_master')
                     .update({ pending_validity_days: nextPendingDays, validity_approval_status: 'Admin Approval' })
@@ -1411,4 +1453,3 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, message: error.message || 'Internal server error.' });
     }
 }
-
