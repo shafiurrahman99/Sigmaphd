@@ -500,6 +500,11 @@ function openExtendValidityFromFloatingCard() {
         floatingCard.classList.add('hidden');
         floatingCard.style.display = 'none';
     }
+    const screen = document.getElementById('waitForAdminApprovalScreen');
+    if (screen) {
+        screen.classList.add('hidden');
+        screen.style.display = 'none';
+    }
     populatePricingSelectsFromConfig(activePricingConfig);
     setFullScreenValidityModalMode(true);
     openModal('buyValidityModal');
@@ -522,6 +527,7 @@ function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'N
     const floatingDesc = document.getElementById('floatingApprovalDesc');
     const floatingMeta = document.getElementById('floatingApprovalMeta');
     const extendBtn = document.getElementById('floatingExtendValidityBtn');
+    const screenExtendBtn = document.getElementById('screenExtendValidityBtn');
 
     if (hasRequested) {
         if (floatingTitle) {
@@ -533,22 +539,20 @@ function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'N
         if (floatingMeta) {
             floatingMeta.textContent = `Extended Validity Requested: ${days > 0 ? `${days} Days` : 'Pending'} • Wait for Admin Approval`;
         }
-        if (extendBtn) {
-            extendBtn.classList.add('hidden');
-        }
+        if (extendBtn) extendBtn.classList.add('hidden');
+        if (screenExtendBtn) screenExtendBtn.classList.add('hidden');
     } else {
         if (floatingTitle) {
             floatingTitle.textContent = 'Validity Expired';
         }
         if (floatingDesc) {
-            floatingDesc.textContent = 'আপনার ভ্যালিডিটি শেষ হয়ে গেছে। নতুন করে ভ্যালিডিটি রিকোয়েস্ট করতে নিচের Extend Validity বাটনে ক্লিক করুন।';
+            floatingDesc.textContent = 'আপনার ভ্যালিডিটি শেষ হয়ে গেছে। ভ্যালিডিটি রিকোয়েস্ট করতে নিচের Extend Validity বাটনে ক্লিক করুন।';
         }
         if (floatingMeta) {
-            floatingMeta.textContent = 'Extended Validity Requested: None • Action Required';
+            floatingMeta.textContent = 'Extended Validity Not Requested Yet • Extend Validity Required';
         }
-        if (extendBtn) {
-            extendBtn.classList.remove('hidden');
-        }
+        if (extendBtn) extendBtn.classList.remove('hidden');
+        if (screenExtendBtn) screenExtendBtn.classList.remove('hidden');
     }
 
     if (floatingCard) {
@@ -564,7 +568,7 @@ function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'N
     }
     if (meta) {
         meta.textContent = hasRequested
-            ? `Extended Validity: ${days} Days • Wait for Admin Approval`
+            ? `Extended Validity Requested: ${days > 0 ? `${days} Days` : 'Pending'} • Wait for Admin Approval`
             : 'Extended Validity Not Requested Yet';
     }
 }
