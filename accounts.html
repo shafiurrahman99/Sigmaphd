@@ -200,9 +200,14 @@
                     আপনার অনলাইন গেটওয়ে পেমেন্ট সম্পন্ন হয়েছে। অ্যাডমিন ভ্যালিডিটি অনুমোদন না করা পর্যন্ত অ্যাকাউন্ট লক থাকবে।
                 </p>
                 <div id="waitApprovalMetaText" class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 text-[11px] font-mono text-amber-300"></div>
-                <button type="button" onclick="handleLogOut()" class="w-full bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-400 font-bold py-2.5 rounded-xl text-xs cursor-pointer">
-                    Sign Out / Back to Login
-                </button>
+                <div class="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+                    <button type="button" id="screenExtendValidityBtn" onclick="openExtendValidityFromFloatingCard()" class="hidden w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer transition-all">
+                        Extend Validity
+                    </button>
+                    <button type="button" onclick="handleLogOut()" class="w-full sm:w-auto bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-400 font-bold py-2.5 px-5 rounded-xl text-xs cursor-pointer">
+                        Sign Out / Back to Login
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -516,4 +521,3 @@
     <script src="script.js"></script>
 </body>
 </html>
-
