@@ -8,7 +8,9 @@ if (!supabaseUrl || !supabaseServiceKey) {
     console.error('[PROXY CONFIG WARNING]: Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.');
 }
 
-const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '');
+const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '', {
+    auth: { persistSession: false, autoRefreshToken: false }
+});
 
 const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
@@ -113,31 +115,11 @@ function getValidityStateMeta(accountRow = {}) {
         isExpired,
         pendingDays,
         approvalStatus,
-        awaitingApproval
-    };
-}
-
-function normalizeRuleRow(rule = {}, kind = 'VALIDITY') {
-    const targetVal = Number(rule.target_value ?? rule.days ?? rule.quantity ?? rule.min_qty ?? 0) || 0;
-    const ratePct = Math.max(0, Number(rule.rate_pct ?? rule.discount_pct ?? 0) || 0);
-    const baseAmt = Number(rule.base_amount ?? rule.price ?? rule.amount ?? 0) || 0;
-    const defaultLabel = kind === 'LOT'
-        ? (targetVal > 0 ? `${targetVal} IDs` : 'Lot Plan')
-        : kind === 'SINGLE'
-        ? 'Single ID'
-        : (targetVal > 0 ? `${targetVal} Days` : 'Validity Plan');
-
-    return {
-        ...rule,
-        id: rule.id ?? null,
-        rule_type: kind,
-        code: String(rule.code || rule.rule_code || (targetVal > 0 ? String(targetVal) : defaultLabel)),
-        target_value: targetVal,
-        days: kind === 'VALIDITY' ? targetVal : undefined,
-        quantity: kind === 'LOT' ? targetVal : undefined,
-        rate_pct: ratePct,
-        base_amount: baseAmt,
-        label: String(rule.label || rule.plan_name || rule.title || defaultLabel).trim()
+        awaitingApproval,
+        openExtendValidityModal: Boolean(isExpired && !awaitingApproval),
+        openValidityModal: Boolean(isExpired),
+        modalType: isExpired ? (awaitingApproval ? 'approval_wait' : 'extend_validity') : 'none',
+        modalAction: isExpired ? 'OPEN_EXTEND_VALIDITY_MODAL' : 'NONE'
     };
 }
 
@@ -163,17 +145,14 @@ async function loadPricingRules(companyId = '101') {
     const vatRow = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'VAT');
     const validityRules = rows
         .filter((r) => String(r.rule_type || '').toUpperCase() === 'VALIDITY')
-        .map((r) => normalizeRuleRow(r, 'VALIDITY'))
         .sort((a, b) => Number(a.target_value || 0) - Number(b.target_value || 0));
     const lotRules = rows
         .filter((r) => String(r.rule_type || '').toUpperCase() === 'LOT')
-        .map((r) => normalizeRuleRow(r, 'LOT'))
         .sort((a, b) => Number(b.target_value || 0) - Number(a.target_value || 0));
-    const rawSingleRule = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'SINGLE') || null;
-    const singleRule = rawSingleRule ? normalizeRuleRow(rawSingleRule, 'SINGLE') : null;
+    const singleRule = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'SINGLE') || null;
 
     return {
-        vatPct: Math.max(0, Number(vatRow?.rate_pct ?? vatRow?.rate ?? 0) || 0),
+        vatPct: Math.max(0, Number(vatRow?.rate_pct ?? 0) || 0),
         calcMode: 'AFTER_WALLET',
         validityRules,
         lotRules,
@@ -458,12 +437,7 @@ async function applyValidityExtensionDirect(requestId) {
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const token =
-        parsedBody?.session_token ||
-        parsedBody?.renewal_token ||
-        payload?.session_token ||
-        payload?.renewal_token ||
-        bearerToken;
+    const token = parsedBody?.session_token || parsedBody?.renewal_token || payload?.session_token || bearerToken;
     const session = verifySessionToken(token);
 
     if (!session) {
@@ -515,6 +489,10 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
                 ? 'Wait for Admin Approval — আপনার ভ্যালিডিটি অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।'
                 : 'Validity expired. Please extend validity.',
             expired: true,
+            open_extend_validity_modal: meta.openExtendValidityModal,
+            open_validity_modal: meta.openValidityModal,
+            modal_type: meta.modalType,
+            modal_action: meta.modalAction,
             awaiting_approval: meta.awaitingApproval,
             pending_validity_days: meta.pendingDays,
             validity_approval_status: meta.approvalStatus,
@@ -522,7 +500,7 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
         };
     }
 
-    return { account, isExpired: meta.isExpired, awaitingApproval: meta.awaitingApproval };
+    return { account, meta, isExpired: meta.isExpired, awaitingApproval: meta.awaitingApproval };
 }
 
 export default async function handler(req, res) {
@@ -536,7 +514,12 @@ export default async function handler(req, res) {
         const { action, company_id = '101', payload = {} } = body;
 
         const publicActions = ['auth_login', 'authenticate_user', 'register_new_license', 'preview_single_license'];
-        const validityAllowedActions = ['preview_validity_cart', 'buy_validity'];
+        const validityAllowedActions = [
+            'open_extend_validity_modal',
+            'get_extend_validity_cart',
+            'preview_validity_cart',
+            'buy_validity'
+        ];
 
         let authCtx = null;
         if (!publicActions.includes(action)) {
@@ -546,6 +529,10 @@ export default async function handler(req, res) {
                     success: false,
                     message: authCtx.message || authCtx.error,
                     expired: Boolean(authCtx.expired),
+                    open_extend_validity_modal: Boolean(authCtx.open_extend_validity_modal),
+                    open_validity_modal: Boolean(authCtx.open_validity_modal),
+                    modal_type: authCtx.modal_type || 'none',
+                    modal_action: authCtx.modal_action || 'NONE',
                     awaiting_approval: Boolean(authCtx.awaiting_approval),
                     pending_validity_days: Number(authCtx.pending_validity_days || 0),
                     validity_approval_status: authCtx.validity_approval_status || 'NONE'
@@ -595,6 +582,35 @@ export default async function handler(req, res) {
                     success: true,
                     session_token: sessionToken,
                     role: 'SuperAdmin'
+                });
+            }
+
+            case 'open_extend_validity_modal':
+            case 'get_extend_validity_cart': {
+                const cid = actor.company_id || company_id;
+                const pricing = await loadPricingRules(cid);
+                const meta = authCtx?.meta || getValidityStateMeta(actor);
+                const initialItems = Array.isArray(payload.items) ? payload.items : [];
+                const cartPreview = calculateValidityWithRules(
+                    initialItems,
+                    pricing,
+                    Boolean(payload.use_coupon_wallet),
+                    Number(actor.wallet_balance || 0)
+                );
+
+                return res.status(200).json({
+                    success: true,
+                    open_extend_validity_modal: true,
+                    open_validity_modal: true,
+                    modal_type: meta.modalType,
+                    modal_action: 'OPEN_EXTEND_VALIDITY_MODAL',
+                    expired: meta.isExpired,
+                    awaiting_validity_approval: meta.awaitingApproval,
+                    pending_validity_days: meta.pendingDays,
+                    validity_approval_status: meta.approvalStatus,
+                    wallet_balance: Number(actor.wallet_balance || 0),
+                    pricing_config: pricing,
+                    cart_preview: cartPreview
                 });
             }
 
@@ -746,7 +762,10 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     session_token: sessionToken,
-                    renewal_token: meta.isExpired ? sessionToken : undefined,
+                    open_extend_validity_modal: meta.openExtendValidityModal,
+                    open_validity_modal: meta.openValidityModal,
+                    modal_type: meta.modalType,
+                    modal_action: meta.modalAction,
                     pricing_config: pricing,
                     user: {
                         ...safeUser,
@@ -1074,7 +1093,6 @@ export default async function handler(req, res) {
                 );
                 return res.status(200).json({
                     success: true,
-                    pricing_config: pricing,
                     summary: {
                         ...summary,
                         walletBalance: Number(actor.wallet_balance || 0),
@@ -1094,9 +1112,8 @@ export default async function handler(req, res) {
                 const currentWallet = Number(actor.wallet_balance || 0);
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
-                let nextWallet = currentWallet;
                 if (useWallet && calc.walletDeducted > 0) {
-                    nextWallet = Math.max(0, Number((currentWallet - calc.walletDeducted).toFixed(2)));
+                    const nextWallet = Math.max(0, Number((currentWallet - calc.walletDeducted).toFixed(2)));
                     const { error: wErr } = await supabaseServer
                         .from('accounts_master')
                         .update({ wallet_balance: nextWallet })
@@ -1134,10 +1151,7 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: 'Lot purchased successfully via Online Payment Gateway.',
-                    summary: {
-                        ...calc,
-                        walletBalance: nextWallet
-                    },
+                    summary: calc,
                     gateway: gatewayInfo,
                     created_count: (insertedRows || []).length,
                     data: insertedRows || []
@@ -1226,7 +1240,6 @@ export default async function handler(req, res) {
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
                 return res.status(200).json({
                     success: true,
-                    pricing_config: pricing,
                     summary: {
                         ...summary,
                         payment_method: 'Online Payment Gateway'
@@ -1327,12 +1340,11 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
 
-                let nextWalletBal = walletBalance;
                 if (useWallet && calc.walletDeducted > 0) {
-                    nextWalletBal = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
+                    const nextWallet = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
                     const { error: wErr } = await supabaseServer
                         .from('accounts_master')
-                        .update({ wallet_balance: nextWalletBal })
+                        .update({ wallet_balance: nextWallet })
                         .eq('id', actor.id);
                     if (wErr) throw wErr;
                 }
@@ -1362,6 +1374,7 @@ export default async function handler(req, res) {
                 if (reqErr) throw reqErr;
 
                 const nextPendingDays = Number(actor.pending_validity_days || 0) + calc.totalDays;
+                const nextWalletBal = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
                 await supabaseServer
                     .from('accounts_master')
                     .update({ pending_validity_days: nextPendingDays, validity_approval_status: 'Admin Approval' })
@@ -1372,6 +1385,8 @@ export default async function handler(req, res) {
                     request: reqRow,
                     gateway: gatewayInfo,
                     awaiting_validity_approval: true,
+                    open_validity_modal: true,
+                    modal_type: 'approval_wait',
                     summary: {
                         ...calc,
                         walletBalance: nextWalletBal,
