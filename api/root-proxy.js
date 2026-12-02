@@ -10,7 +10,7 @@ if (!supabaseUrl || !supabaseServiceKey) {
 
 const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '');
 
-const RATE_PER_MONTH = 100; // 1 month (30 days) = ৳100
+const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
 const SESSION_SECRET = process.env.SESSION_SECRET || 'CHANGE_THIS_IN_ENV';
 
@@ -60,13 +60,20 @@ function signSessionToken(payloadObj) {
 function verifySessionToken(token) {
     if (!token || typeof token !== 'string' || !token.includes('.')) return null;
     const [data, sig] = token.split('.');
+    if (!data || !sig) return null;
     const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
         return null;
     }
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
-    if (!parsed.exp || Date.now() > parsed.exp) return null;
-    return parsed;
+    try {
+        const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+        if (!parsed.exp || Date.now() > Number(parsed.exp)) return null;
+        return parsed;
+    } catch (_) {
+        return null;
+    }
 }
 
 function normalizeLoanStatus(rawStatus, settledDate = null) {
@@ -90,6 +97,24 @@ function getValidityExpiryMs(accountRow = {}) {
         }
     }
     return 0;
+}
+
+function getValidityStateMeta(accountRow = {}) {
+    const expiryMs = getValidityExpiryMs(accountRow);
+    const isExpired = !expiryMs || Date.now() >= expiryMs;
+    const pendingDays = Math.max(0, Number(accountRow.pending_validity_days || 0) || 0);
+    const rawApproval = String(accountRow.validity_approval_status || '').trim();
+    const awaitingApproval = rawApproval === 'Admin Approval' || pendingDays > 0;
+    const approvalStatus = awaitingApproval ? 'Admin Approval' : (rawApproval || 'NONE');
+
+    return {
+        expiryMs,
+        validityExpiresAt: expiryMs > 0 ? new Date(expiryMs).toISOString() : null,
+        isExpired,
+        pendingDays,
+        approvalStatus,
+        awaitingApproval
+    };
 }
 
 async function loadPricingRules(companyId = '101') {
@@ -409,6 +434,10 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
     const token = parsedBody?.session_token || payload?.session_token || bearerToken;
     const session = verifySessionToken(token);
 
+    if (!session) {
+        return { error: 'Unauthorized: Valid session required.' };
+    }
+
     if (session?.role === 'SuperAdmin') {
         return {
             account: {
@@ -418,12 +447,13 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
                 role: 'SuperAdmin',
                 status: 'Active'
             },
-            isExpired: false
+            isExpired: false,
+            awaitingApproval: false
         };
     }
 
-    const targetId = session?.composite_user_id || parsedBody?.composite_user_id || payload?.composite_user_id;
-    if (!targetId) return { error: 'Unauthorized: Missing session or user context.' };
+    const targetId = session.composite_user_id || parsedBody?.composite_user_id || payload?.composite_user_id;
+    if (!targetId) return { error: 'Unauthorized: Missing user context.' };
 
     const { data: account, error } = await supabaseServer
         .from('accounts_master')
@@ -446,13 +476,21 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
         return { error: 'Session expired due to version update. Please sign in again.' };
     }
 
-    const expiryMs = getValidityExpiryMs(account);
-    const isExpired = !expiryMs || Date.now() >= expiryMs;
-    if (isExpired && !allowExpired) {
-        return { error: 'Validity expired. Please extend validity.', expired: true, account };
+    const meta = getValidityStateMeta(account);
+    if (meta.isExpired && !allowExpired) {
+        return {
+            error: meta.awaitingApproval
+                ? 'Wait for Admin Approval — আপনার ভ্যালিডিটি অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।'
+                : 'Validity expired. Please extend validity.',
+            expired: true,
+            awaiting_approval: meta.awaitingApproval,
+            pending_validity_days: meta.pendingDays,
+            validity_approval_status: meta.approvalStatus,
+            account
+        };
     }
 
-    return { account, isExpired };
+    return { account, isExpired: meta.isExpired, awaitingApproval: meta.awaitingApproval };
 }
 
 export default async function handler(req, res) {
@@ -475,7 +513,10 @@ export default async function handler(req, res) {
                 return res.status(401).json({
                     success: false,
                     message: authCtx.message || authCtx.error,
-                    expired: Boolean(authCtx.expired)
+                    expired: Boolean(authCtx.expired),
+                    awaiting_approval: Boolean(authCtx.awaiting_approval),
+                    pending_validity_days: Number(authCtx.pending_validity_days || 0),
+                    validity_approval_status: authCtx.validity_approval_status || 'NONE'
                 });
             }
         }
@@ -657,8 +698,7 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'আপনার অ্যাকাউন্টটি এখনো পেন্ডিং রয়েছে।' });
                 }
 
-                const expiryMs = getValidityExpiryMs(data);
-                const isExpired = !expiryMs || Date.now() >= expiryMs;
+                const meta = getValidityStateMeta(data);
                 const sessionToken = signSessionToken({
                     composite_user_id: data.composite_user_id,
                     company_id: data.company_id,
@@ -677,9 +717,11 @@ export default async function handler(req, res) {
                         ...safeUser,
                         coupon_code: data.coupon_code || fixedCoupon,
                         fixed_coupon_code: fixedCoupon,
-                        is_validity_expired: isExpired,
-                        pending_validity_days: Number(data.pending_validity_days || 0),
-                        validity_approval_status: data.validity_approval_status || 'NONE'
+                        validity_expires_at: meta.validityExpiresAt,
+                        is_validity_expired: meta.isExpired,
+                        pending_validity_days: meta.pendingDays,
+                        validity_approval_status: meta.approvalStatus,
+                        awaiting_validity_approval: meta.awaitingApproval
                     }
                 });
             }
@@ -1243,6 +1285,15 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
 
+                if (useWallet && calc.walletDeducted > 0) {
+                    const nextWallet = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
+                    const { error: wErr } = await supabaseServer
+                        .from('accounts_master')
+                        .update({ wallet_balance: nextWallet })
+                        .eq('id', actor.id);
+                    if (wErr) throw wErr;
+                }
+
                 const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref || payload.trx_id });
 
                 const { data: reqRow, error: reqErr } = await supabaseServer
@@ -1268,6 +1319,7 @@ export default async function handler(req, res) {
                 if (reqErr) throw reqErr;
 
                 const nextPendingDays = Number(actor.pending_validity_days || 0) + calc.totalDays;
+                const nextWalletBal = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
                 await supabaseServer
                     .from('accounts_master')
                     .update({ pending_validity_days: nextPendingDays, validity_approval_status: 'Admin Approval' })
@@ -1277,7 +1329,13 @@ export default async function handler(req, res) {
                     success: true,
                     request: reqRow,
                     gateway: gatewayInfo,
-                    summary: { ...calc, walletBalance, pendingDays: nextPendingDays, approvalStatus: 'Admin Approval' }
+                    awaiting_validity_approval: true,
+                    summary: {
+                        ...calc,
+                        walletBalance: nextWalletBal,
+                        pendingDays: nextPendingDays,
+                        approvalStatus: 'Admin Approval'
+                    }
                 });
             }
 
