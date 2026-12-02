@@ -8,7 +8,6 @@ const BRIDGE_CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
 const PROXY_URL = '/api/root-proxy';
 const TRUSTED_ORIGIN = window.location.origin;
 
-// পরবর্তীতে পেমেন্ট গেটওয়ের কোড ও সেটিংস এখানে বা এনভায়রনমেন্ট থেকে বসানো যাবে
 const SIGMA_GATEWAY_CONFIG = {
     gatewayCode: 'ONLINE_GATEWAY_READY',
     mode: 'DIRECT_READY',
@@ -32,6 +31,7 @@ let activePricingConfig = {
 let validityExpiryTime = 0;
 let validityCountdownTimer = null;
 let isValidityExpiredSession = false;
+let isAwaitingValidityApproval = false;
 let activeDevices = 1;
 
 let accountsMasterRecords = [];
@@ -41,6 +41,7 @@ let loanTakenRecords = [];
 let marketExpenses = [];
 let memoCart = [];
 let validityCart = [];
+let latestLotSummary = null;
 
 let activePrivatePartner = null;
 let universalMessages = [];
@@ -93,9 +94,6 @@ function isValidPhone(phone) {
     return /^[0-9+\-\s]{7,20}$/.test(String(phone ?? '').trim());
 }
 
-/* =========================================================================
- * FIXED COUPON CODE CALCULATOR (Derived from user_id)
- * ========================================================================= */
 function computeFixedCouponCode(userId, fallbackMobile = '') {
     const cleanUid = String(userId ?? '')
         .trim()
@@ -253,7 +251,7 @@ function populatePricingSelectsFromConfig(config = activePricingConfig) {
 }
 
 /* =========================================================================
- * COMPOSITE USER ID (Hidden from DOM, Kept in Memory/Session) & BRIDGE
+ * COMPOSITE USER ID & BRIDGE
  * ========================================================================= */
 function resolveCompositeUserId() {
     const urlParams = new URLSearchParams(window.location.search);
@@ -308,7 +306,7 @@ function notifyParentFrameHeight() {
 }
 
 /* =========================================================================
- * API CONNECTOR (Attaches Session Token & Hidden Composite User ID)
+ * API CONNECTOR (Enforces Server Expiry / Approval State)
  * ========================================================================= */
 async function callBackendApi(action, payload = {}) {
     try {
@@ -329,7 +327,16 @@ async function callBackendApi(action, payload = {}) {
                 payload: { ...(payload || {}), ...(activeCompId ? { composite_user_id: activeCompId } : {}) }
             })
         });
-        return await response.json();
+        const data = await response.json();
+
+        if (response.status === 401 && data?.expired) {
+            enforceServerValidityLock({
+                pending_validity_days: data.pending_validity_days || 0,
+                validity_approval_status: data.validity_approval_status || 'NONE',
+                awaiting_validity_approval: Boolean(data.awaiting_approval)
+            });
+        }
+        return data;
     } catch (err) {
         console.error('Database API Error:', err);
         return { success: false, message: 'Network or database connection error.' };
@@ -337,7 +344,7 @@ async function callBackendApi(action, payload = {}) {
 }
 
 /* =========================================================================
- * ONLINE PAYMENT GATEWAY HOOK (Ready for future live gateway code injection)
+ * ONLINE PAYMENT GATEWAY HOOK
  * ========================================================================= */
 async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0, meta = {}) {
     return {
@@ -466,8 +473,86 @@ function updateDeleteCounter(btnId, countId, selector) {
 }
 
 /* =========================================================================
- * AUTH, SESSION & VALIDITY COUNTDOWN
+ * AUTH, SESSION, FULL-SCREEN VALIDITY & ADMIN APPROVAL LOCK
  * ========================================================================= */
+function setFullScreenValidityModalMode(isFullScreen) {
+    const modal = document.getElementById('buyValidityModal');
+    const box = document.getElementById('buyValidityPanelBox');
+    const closeBtn = document.getElementById('closeBuyValidityBtn');
+    if (!modal || !box) return;
+
+    if (isFullScreen) {
+        modal.className = 'fixed inset-0 z-[95] bg-[#07090d] flex items-center justify-center p-3 sm:p-6';
+        modal.style.display = 'flex';
+        box.className = 'bg-[#131822] border border-amber-500/40 w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl relative space-y-3.5 text-xs';
+        if (closeBtn) closeBtn.classList.add('hidden');
+    } else {
+        modal.className = 'hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3';
+        box.className = 'bg-[#131822] border border-slate-700 w-full max-w-md rounded-3xl p-5 shadow-2xl relative space-y-3.5 text-xs';
+        if (closeBtn) closeBtn.classList.remove('hidden');
+    }
+}
+
+function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'Admin Approval') {
+    const days = Number(pendingDays || 0);
+    isAwaitingValidityApproval = true;
+    window.__SIGMA_LOCKED_BY_VALIDITY = true;
+    closeModal('buyValidityModal');
+
+    document.getElementById('page2')?.classList.add('hidden');
+    document.getElementById('page1')?.classList.add('hidden');
+
+    const screen = document.getElementById('waitForAdminApprovalScreen');
+    const meta = document.getElementById('waitApprovalMetaText');
+    if (screen) {
+        screen.classList.remove('hidden');
+        screen.style.display = 'flex';
+    }
+    if (meta) {
+        meta.textContent = `Status: ${approvalStatus || 'Admin Approval'}${days > 0 ? ` • Pending Days: ${days}` : ''}`;
+    }
+}
+
+function hideWaitForAdminApprovalFullScreen() {
+    isAwaitingValidityApproval = false;
+    window.__SIGMA_LOCKED_BY_VALIDITY = false;
+    const screen = document.getElementById('waitForAdminApprovalScreen');
+    if (screen) {
+        screen.classList.add('hidden');
+        screen.style.display = 'none';
+    }
+}
+
+function enforceServerValidityLock(state = {}) {
+    if (validityCountdownTimer) {
+        clearInterval(validityCountdownTimer);
+        validityCountdownTimer = null;
+    }
+    setSessionToken('');
+    isValidityExpiredSession = true;
+
+    const pendingDays = Number(state.pending_validity_days || 0);
+    const approvalStatus = state.validity_approval_status || 'NONE';
+    const awaitingApproval = Boolean(state.awaiting_validity_approval) || approvalStatus === 'Admin Approval' || pendingDays > 0;
+
+    syncValidityPendingUI(pendingDays, approvalStatus);
+
+    if (awaitingApproval) {
+        showWaitForAdminApprovalFullScreen(pendingDays, approvalStatus);
+        showToast('Wait for Admin Approval — আপনার ভ্যালিডিটি অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।', 'warn');
+        return;
+    }
+
+    hideWaitForAdminApprovalFullScreen();
+    window.__SIGMA_LOCKED_BY_VALIDITY = true;
+    document.getElementById('page2')?.classList.add('hidden');
+    document.getElementById('page1')?.classList.add('hidden');
+    setFullScreenValidityModalMode(true);
+    openModal('buyValidityModal');
+    refreshValiditySummaryDisplay(validityCart);
+    showToast('ভ্যালিডিটি শেষ হয়ে গেছে! সেশন ক্লোজ হয়েছে, অনুগ্রহ করে Extend Validity সম্পন্ন করুন।', 'warn');
+}
+
 async function handleMainSignIn(e) {
     if (e?.preventDefault) e.preventDefault();
     const uname = sanitizeTextInput(document.getElementById('mainUserName')?.value || '', 64);
@@ -502,18 +587,34 @@ async function handleMainSignIn(e) {
         if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(currentWalletBalance);
         if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(currentWalletBalance);
 
-        const isExpired = Boolean(user.is_validity_expired) || !(getValidityExpiryTimestamp(user) > Date.now());
+        const isExpired = Boolean(user.is_validity_expired);
+        const awaitingApproval = Boolean(user.awaiting_validity_approval) || user.validity_approval_status === 'Admin Approval' || Number(user.pending_validity_days || 0) > 0;
+
         if (isExpired) {
-            enforceExpiredValidityFlow(user);
+            enforceServerValidityLock({
+                pending_validity_days: user.pending_validity_days || 0,
+                validity_approval_status: user.validity_approval_status || 'NONE',
+                awaiting_validity_approval: awaitingApproval
+            });
             return;
         }
+
+        hideWaitForAdminApprovalFullScreen();
+        setFullScreenValidityModalMode(false);
+        isValidityExpiredSession = false;
+        window.__SIGMA_LOCKED_BY_VALIDITY = false;
 
         document.getElementById('page1')?.classList.add('hidden');
         document.getElementById('page2')?.classList.remove('hidden');
 
-        if (user.validity_expires_at || user.activated_at) {
-            applyValidityStateFromUser(user);
+        if (user.validity_expires_at) {
+            const ts = new Date(user.validity_expires_at).getTime();
+            if (!Number.isNaN(ts)) {
+                validityExpiryTime = ts;
+                startValidityCountdown();
+            }
         }
+        syncValidityPendingUI(user.pending_validity_days || 0, user.validity_approval_status || 'NONE');
 
         await loadAllDatabaseRecords();
         notifyParentFrameHeight();
@@ -526,6 +627,8 @@ async function handleMainSignIn(e) {
 function handleLogOut() {
     if (validityCountdownTimer) { clearInterval(validityCountdownTimer); validityCountdownTimer = null; }
     isValidityExpiredSession = false;
+    isAwaitingValidityApproval = false;
+    window.__SIGMA_LOCKED_BY_VALIDITY = false;
     validityExpiryTime = 0;
     currentUserName = '';
     currentUserId = '';
@@ -534,6 +637,9 @@ function handleLogOut() {
     currentWalletBalance = 0;
     window.ACTIVE_COMPOSITE_USER_ID = '';
     setSessionToken('');
+    setFullScreenValidityModalMode(false);
+    closeModal('buyValidityModal');
+    hideWaitForAdminApprovalFullScreen();
     try {
         localStorage.removeItem('sigma_session_token');
         localStorage.removeItem('composite_user_id');
@@ -544,65 +650,20 @@ function handleLogOut() {
     showToast('সফলভাবে লগআউট করা হয়েছে।');
 }
 
-function getValidityExpiryTimestamp(user = {}) {
-    if (user.validity_expires_at) {
-        const ts = new Date(user.validity_expires_at).getTime();
-        if (!Number.isNaN(ts)) return ts;
-    }
-    if (user.activated_at) {
-        const baseTs = new Date(user.activated_at).getTime();
-        const days = Number(user.validity_days) || 0;
-        if (!Number.isNaN(baseTs) && days > 0) return baseTs + days * 24 * 60 * 60 * 1000;
-    }
-    return 0;
-}
-
 function syncValidityPendingUI(pendingDays = 0, approvalStatus = 'NONE') {
     const days = Number(pendingDays || 0);
     const hasPending = days > 0 || approvalStatus === 'Admin Approval';
     const badge = document.getElementById('validityPendingBadge');
     if (badge) {
-        badge.textContent = hasPending ? `Wait for Validity Approval (${days} Days Pending)` : '';
+        badge.textContent = hasPending ? `Wait for Admin Approval (${days} Days Pending)` : '';
         badge.classList.toggle('hidden', !hasPending);
     }
     const notice = document.getElementById('validityModalPendingNotice');
     const details = document.getElementById('validityModalPendingDetails');
     if (notice) {
         notice.classList.toggle('hidden', !hasPending);
-        if (details) details.textContent = hasPending ? `Pending Extension: ${days} Days • Status: Wait for Validity Approval` : '';
+        if (details) details.textContent = hasPending ? `Pending Extension: ${days} Days • Status: Wait for Admin Approval` : '';
     }
-}
-
-function enforceExpiredValidityFlow(user = {}) {
-    const pendingDays = Number(user.pending_validity_days || 0);
-    const approvalStatus = user.validity_approval_status || 'NONE';
-    isValidityExpiredSession = true;
-    syncValidityPendingUI(pendingDays, approvalStatus);
-
-    document.getElementById('page2')?.classList.add('hidden');
-    document.getElementById('page1')?.classList.remove('hidden');
-    openBuyValidityModal();
-
-    showToast(
-        (pendingDays > 0 || approvalStatus === 'Admin Approval')
-            ? 'Wait for Validity Approval — আপনার ভ্যালিডিটি এক্সটেন্ড পেন্ডিং রয়েছে।'
-            : 'আপনার ভ্যালিডিটি শেষ হয়ে গেছে! অনুগ্রহ করে Validity Extend করুন।',
-        'warn'
-    );
-}
-
-function applyValidityStateFromUser(user = {}) {
-    const expiryTs = getValidityExpiryTimestamp(user);
-    validityExpiryTime = expiryTs;
-    syncValidityPendingUI(user.pending_validity_days || 0, user.validity_approval_status || 'NONE');
-
-    if (!expiryTs || Date.now() >= expiryTs) {
-        enforceExpiredValidityFlow(user);
-        return false;
-    }
-    isValidityExpiredSession = false;
-    startValidityCountdown();
-    return true;
 }
 
 function startValidityCountdown() {
@@ -616,7 +677,11 @@ function startValidityCountdown() {
             ['countdownDays', 'countdownHours', 'countdownMins', 'countdownSecs'].forEach((id) => {
                 if (document.getElementById(id)) document.getElementById(id).textContent = '00';
             });
-            enforceExpiredValidityFlow({});
+            enforceServerValidityLock({
+                pending_validity_days: isAwaitingValidityApproval ? 1 : 0,
+                validity_approval_status: isAwaitingValidityApproval ? 'Admin Approval' : 'NONE',
+                awaiting_validity_approval: isAwaitingValidityApproval
+            });
             return;
         }
         const d = Math.floor(diff / 86400000);
@@ -635,9 +700,10 @@ function startValidityCountdown() {
 }
 
 /* =========================================================================
- * DATA FETCH & TABLE RENDERERS (Safe Event Delegation + Escaped Content)
+ * DATA FETCH & TABLE RENDERERS
  * ========================================================================= */
 async function loadAllDatabaseRecords() {
+    if (window.__SIGMA_LOCKED_BY_VALIDITY) return;
     const activeCompId = resolveCompositeUserId();
     const res = await callBackendApi('fetch_dashboard_data', { composite_user_id: activeCompId });
     if (res?.success) {
@@ -673,12 +739,12 @@ async function loadAllDatabaseRecords() {
             syncFixedCouponUI(computeFixedCouponCode(me.user_id || currentUserId, me.buyer_mobile || ''));
             if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(currentWalletBalance);
             if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(currentWalletBalance);
-            if (me.validity_expires_at || me.activated_at) {
-                const expTs = getValidityExpiryTimestamp(me);
-                validityExpiryTime = expTs;
-                syncValidityPendingUI(me.pending_validity_days || 0, me.validity_approval_status || 'NONE');
-                if (expTs > Date.now() && !isValidityExpiredSession) {
-                    startValidityCountdown();
+            syncValidityPendingUI(me.pending_validity_days || 0, me.validity_approval_status || 'NONE');
+            if (me.validity_expires_at) {
+                const expTs = new Date(me.validity_expires_at).getTime();
+                if (!Number.isNaN(expTs)) {
+                    validityExpiryTime = expTs;
+                    if (expTs > Date.now()) startValidityCountdown();
                 }
             }
         } else if (currentUserId || currentFixedCouponCode) {
@@ -884,7 +950,7 @@ function renderMarketExpensesTable() {
 }
 
 /* =========================================================================
- * FORM SUBMIT & DELETE HANDLERS (Strict Input Validation)
+ * FORM SUBMIT & DELETE HANDLERS
  * ========================================================================= */
 async function handleIncomeExpenseSubmit(e) {
     if (e?.preventDefault) e.preventDefault();
@@ -1048,78 +1114,34 @@ function openIncomeListModal() {
 }
 
 /* =========================================================================
- * LOT (Rules + Wallet + VAT After Wallet + Online Gateway), SELL & VALIDITY
+ * LOT (Server Preview + Online Gateway), SELL & VALIDITY (Server Driven)
  * ========================================================================= */
-function computeLocalLotSummary(qty = 10, useWallet = false) {
-    const safeQty = Math.min(2000, Math.max(1, parseInt(qty, 10) || 1));
-    const slabs = [...(activePricingConfig.lotRules || [])].sort((a, b) => Number(b.target_value) - Number(a.target_value));
-    const slab = slabs.find((s) => safeQty >= Number(s.target_value || 0)) || null;
-    const pct = slab ? Math.max(0, Number(slab.rate_pct || 0) || 0) : 0;
-    const unit = slab && Number(slab.base_amount || 0) > 0 ? Number(slab.base_amount) : 100;
-
-    const sub = Number((safeQty * unit).toFixed(2));
-    const disc = Number(((sub * pct) / 100).toFixed(2));
-    const subtotal = Math.max(0, Number((sub - disc).toFixed(2)));
-    const walletDeducted = useWallet ? Math.min(Math.max(0, currentWalletBalance), subtotal) : 0;
-    const afterWallet = Math.max(0, Number((subtotal - walletDeducted).toFixed(2)));
-    const vatPct = Math.max(0, Number(activePricingConfig.vatPct || 0) || 0);
-    const vatAmount = Number(((afterWallet * vatPct) / 100).toFixed(2));
-    const netPayable = Number((afterWallet + vatAmount).toFixed(2));
-
-    return {
-        quantity: safeQty,
-        discountPct: pct,
-        baseTotal: sub,
-        discountTotal: disc,
-        subtotal,
-        walletDeducted,
-        afterWallet,
-        vatPct,
-        vatAmount,
-        netPayable
-    };
-}
-
 function renderLotSummaryUI(summary) {
-    if (document.getElementById('lotWalletBalanceText')) document.getElementById('lotWalletBalanceText').textContent = formatMoney(currentWalletBalance);
-    if (document.getElementById('lotSubTotalText')) document.getElementById('lotSubTotalText').textContent = formatMoney(summary.baseTotal);
-    if (document.getElementById('lotDiscountText')) document.getElementById('lotDiscountText').textContent = '- ' + formatMoney(summary.discountTotal);
-    if (document.getElementById('lotSubtotalAfterDiscText')) document.getElementById('lotSubtotalAfterDiscText').textContent = formatMoney(summary.subtotal);
-    if (document.getElementById('lotWalletDeductText')) document.getElementById('lotWalletDeductText').textContent = '- ' + formatMoney(summary.walletDeducted);
-    if (document.getElementById('lotVatText')) document.getElementById('lotVatText').textContent = `+ ${formatMoney(summary.vatAmount)} (${summary.vatPct}%)`;
-    if (document.getElementById('lotNetTotalText')) document.getElementById('lotNetTotalText').textContent = formatMoney(summary.netPayable);
+    latestLotSummary = summary || null;
+    const s = summary || {};
+    if (document.getElementById('lotWalletBalanceText')) document.getElementById('lotWalletBalanceText').textContent = formatMoney(s.walletBalance ?? currentWalletBalance);
+    if (document.getElementById('lotSubTotalText')) document.getElementById('lotSubTotalText').textContent = formatMoney(s.baseTotal ?? 0);
+    if (document.getElementById('lotDiscountText')) document.getElementById('lotDiscountText').textContent = '- ' + formatMoney(s.discountTotal ?? 0);
+    if (document.getElementById('lotSubtotalAfterDiscText')) document.getElementById('lotSubtotalAfterDiscText').textContent = formatMoney(s.subtotal ?? 0);
+    if (document.getElementById('lotWalletDeductText')) document.getElementById('lotWalletDeductText').textContent = '- ' + formatMoney(s.walletDeducted ?? 0);
+    if (document.getElementById('lotVatText')) document.getElementById('lotVatText').textContent = `+ ${formatMoney(s.vatAmount ?? 0)} (${s.vatPct ?? 0}%)`;
+    if (document.getElementById('lotNetTotalText')) document.getElementById('lotNetTotalText').textContent = formatMoney(s.payableAmount ?? 0);
 }
 
 function openBuyLotModal() {
     populatePricingSelectsFromConfig(activePricingConfig);
     if (document.getElementById('generatedLotNumber')) document.getElementById('generatedLotNumber').textContent = 'LT-' + Math.floor(1000 + Math.random() * 9000);
-    calculateLotPrice();
     openModal('buyLotModal');
+    calculateLotPrice();
 }
 function closeBuyLotModal() { closeModal('buyLotModal'); }
 
 async function calculateLotPrice() {
     const qty = parseInt(document.getElementById('lotQuantitySelect')?.value, 10) || 10;
     const useWallet = Boolean(document.getElementById('useLotWalletCheckbox')?.checked);
-    const localSummary = computeLocalLotSummary(qty, useWallet);
-    renderLotSummaryUI(localSummary);
-
-    if (resolveCompositeUserId() && getSessionToken()) {
-        const res = await callBackendApi('preview_lot_purchase', { quantity: qty, use_coupon_wallet: useWallet });
-        if (res?.success && res.summary) {
-            renderLotSummaryUI({
-                quantity: res.summary.quantity,
-                discountPct: res.summary.discountPct,
-                baseTotal: res.summary.baseTotal,
-                discountTotal: res.summary.discountTotal,
-                subtotal: res.summary.subtotal,
-                walletDeducted: res.summary.walletDeducted,
-                afterWallet: res.summary.afterWalletAmount,
-                vatPct: res.summary.vatPct,
-                vatAmount: res.summary.vatAmount,
-                netPayable: res.summary.payableAmount
-            });
-        }
+    const res = await callBackendApi('preview_lot_purchase', { quantity: qty, use_coupon_wallet: useWallet });
+    if (res?.success && res.summary) {
+        renderLotSummaryUI(res.summary);
     }
 }
 
@@ -1129,8 +1151,8 @@ async function handleCashPayLot() {
     const useWallet = Boolean(document.getElementById('useLotWalletCheckbox')?.checked);
     if (!lotNo) { showToast('Lot ID পাওয়া যায়নি।', 'warn'); return; }
 
-    const summary = computeLocalLotSummary(qty, useWallet);
-    const gw = await triggerOnlinePaymentGateway('LOT', summary.netPayable, { lot_id: lotNo, quantity: qty });
+    const amount = Number(latestLotSummary?.payableAmount ?? 0);
+    const gw = await triggerOnlinePaymentGateway('LOT', amount, { lot_id: lotNo, quantity: qty });
     if (!gw?.success) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
 
     const res = await callBackendApi('buy_lot', {
@@ -1226,22 +1248,20 @@ async function handleSellNewIdSubmit(e) {
 
 function openBuyValidityModal() {
     populatePricingSelectsFromConfig(activePricingConfig);
+    setFullScreenValidityModalMode(isValidityExpiredSession);
     openModal('buyValidityModal');
     refreshValiditySummaryDisplay(validityCart);
 }
+
 function closeBuyValidityModal() {
+    if (isValidityExpiredSession || window.__SIGMA_LOCKED_BY_VALIDITY) return;
     closeModal('buyValidityModal');
-    if (isValidityExpiredSession) {
-        document.getElementById('page2')?.classList.add('hidden');
-        document.getElementById('page1')?.classList.remove('hidden');
-    }
 }
 
 function addValidityToCart() {
     const rawVal = document.getElementById('validityPlanDropdown')?.value || '30';
     const parsedNum = Math.max(1, parseInt(rawVal, 10) || 30);
-    const isDaysMode = parsedNum >= 30 || (activePricingConfig.validityRules || []).some((r) => Number(r.target_value) === parsedNum);
-    const days = isDaysMode ? parsedNum : parsedNum * 30;
+    const days = parsedNum >= 30 ? parsedNum : parsedNum * 30;
     const months = Math.max(1, Math.round(days / 30));
 
     const found = validityCart.find((i) => i.days === days);
@@ -1259,7 +1279,10 @@ async function refreshValiditySummaryDisplay(items = validityCart) {
     const box = document.getElementById('validityCartItems');
     const useWallet = Boolean(document.getElementById('useCouponWalletCheckbox')?.checked);
     const res = await callBackendApi('preview_validity_cart', { items: items || [], use_coupon_wallet: useWallet });
-    if (!res?.success) { showToast(res?.message || 'হিসাব লোড করা যায়নি।', 'error'); return; }
+    if (!res?.success) {
+        if (!res?.expired) showToast(res?.message || 'হিসাব লোড করা যায়নি।', 'error');
+        return;
+    }
 
     const s = res.summary || {};
     if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(s.walletBalance ?? 0);
@@ -1308,9 +1331,17 @@ async function handleCashPayValidity() {
     });
     if (res?.success) {
         validityCart = [];
-        await refreshValiditySummaryDisplay([]);
-        if (!isValidityExpiredSession && resolveCompositeUserId()) await loadAllDatabaseRecords();
-        showToast('Wait for Validity Approval — Online Payment Gateway রিকোয়েস্ট পেন্ডিং রয়েছে।', 'warn');
+        const pendingDays = Number(res.summary?.pendingDays || res.request?.days_requested || 0);
+        const approvalStatus = res.summary?.approvalStatus || 'Admin Approval';
+        syncValidityPendingUI(pendingDays, approvalStatus);
+
+        if (isValidityExpiredSession || res.awaiting_validity_approval) {
+            showWaitForAdminApprovalFullScreen(pendingDays, approvalStatus);
+        } else {
+            closeModal('buyValidityModal');
+            await loadAllDatabaseRecords();
+        }
+        showToast('Wait for Admin Approval — আপনার পেমেন্ট সম্পন্ন হয়েছে, অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।', 'warn');
     } else showToast(res?.message || 'Validity extension failed.', 'error');
 }
 
@@ -1411,7 +1442,7 @@ async function handleAddDeviceSubmit(e) {
 }
 
 /* =========================================================================
- * CHAT & CASH MEMO (Pure Client UI)
+ * CHAT & CASH MEMO
  * ========================================================================= */
 function openMyChatModal() {
     exitIndividualChat();
@@ -1688,7 +1719,7 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch (_) {}
 
     const initialCompId = resolveCompositeUserId();
-    if (initialCompId) {
+    if (initialCompId && getSessionToken()) {
         syncCompositeIdToIframe(initialCompId);
         if (document.getElementById('monthly-summary-body') || document.getElementById('receivable-list-body') || document.getElementById('daily-expenses-body')) {
             loadAllDatabaseRecords();
