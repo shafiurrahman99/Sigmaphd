@@ -522,6 +522,10 @@ function updateDeleteCounter(btnId, countId, selector) {
     if (btn) btn.classList.toggle('hidden', checkedCount === 0);
 }
 
+function updateInvestDeleteCounter() {
+    updateDeleteCounter('btn-delete-invests', 'count-del-invests', '.invest-row-cb');
+}
+
 /* =========================================================================
  * AUTH, SESSION, FLOATING VALIDITY CARD & ADMIN APPROVAL LOCK
  * ========================================================================= */
@@ -1219,6 +1223,22 @@ async function deleteSelectedIncomes() {
     if (res?.success) { await loadAllDatabaseRecords(); openIncomeListModal(); showToast('নির্বাচিত Income মুছে ফেলা হয়েছে।'); }
 }
 
+async function deleteSelectedInvests() {
+    const ids = Array.from(document.querySelectorAll('.invest-row-cb:checked')).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
+    if (!ids.length) return;
+    let res = await callBackendApi('delete_invest_entries', { ids, type: 'invest' });
+    if (!res?.success && !res?.expired) {
+        res = await callBackendApi('delete_income_entries', { ids, type: 'invest' });
+    }
+    if (res?.success) {
+        await loadAllDatabaseRecords();
+        openInvestListModal();
+        showToast('নির্বাচিত Invest মুছে ফেলা হয়েছে।');
+    } else {
+        showToast(res?.message || 'Invest মুছে ফেলতে সমস্যা হয়েছে।', 'error');
+    }
+}
+
 async function deleteSelectedLoans(category) {
     const safeCat = category === 'payable' ? 'payable' : 'receivable';
     const ids = Array.from(document.querySelectorAll(`.loan-row-cb[data-cat="${safeCat}"]:checked`)).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
@@ -1255,6 +1275,32 @@ function openIncomeListModal() {
     }
     updateDeleteCounter('btn-delete-incomes', 'count-del-incomes', '.income-row-cb');
     openModal('modal-income-list');
+}
+
+function openInvestListModal() {
+    const tbody = document.getElementById('invest-list-modal-body');
+    if (tbody) {
+        const invests = (incomeExpenseRecords || []).filter((r) => {
+            const t = String(r.entry_type || r.income_expense_type || '').trim().toLowerCase();
+            return t === 'invest' || t === 'investment';
+        });
+        tbody.innerHTML = !invests.length
+            ? '<tr><td colspan="4" class="py-4 text-center text-slate-400">No invest entries found.</td></tr>'
+            : invests.map((r) => {
+                const safeId = sanitizeSafeId(r.id || '');
+                return `
+                    <tr>
+                        <td class="py-2 pl-3 pr-1"><input type="checkbox" class="invest-row-cb js-inv-cb accent-rose-500 cursor-pointer" value="${escapeHtml(safeId)}" /></td>
+                        <td class="py-2 px-2.5 font-mono text-xs whitespace-nowrap">${escapeHtml(formatDisplayDate(r.entry_date || r.income_expense_date || r.date))}</td>
+                        <td class="py-2 px-2.5">${escapeHtml(r.description || r.income_expense_description || r.desc || '')}</td>
+                        <td class="py-2 pl-2.5 pr-3 text-right font-bold text-sky-400 whitespace-nowrap">${formatMoney(r.amount ?? r.income_expense_amount ?? 0)}</td>
+                    </tr>
+                `;
+            }).join('');
+        tbody.querySelectorAll('.js-inv-cb').forEach((cb) => cb.addEventListener('change', updateInvestDeleteCounter));
+    }
+    updateInvestDeleteCounter();
+    openModal('modal-invest-list');
 }
 
 /* =========================================================================
