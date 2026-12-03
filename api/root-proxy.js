@@ -989,12 +989,14 @@ export default async function handler(req, res) {
 
             case 'delete_income_expense':
             case 'delete_income_entries':
+            case 'delete_invest_entries':
             case 'delete_market_expenses': {
                 const ids = extractDeleteIds(body, payload);
                 if (!ids.length) return res.status(400).json({ success: false, message: 'ids array is required.' });
 
                 let q = supabaseServer.from('income_expense').delete().in('id', ids).eq('composite_user_id', compUserId);
                 if (action === 'delete_market_expenses') q = q.eq('income_expense_type', 'expense');
+                if (action === 'delete_invest_entries') q = q.eq('income_expense_type', 'invest');
 
                 const { data, error } = await q.select('id');
                 if (error) throw error;
