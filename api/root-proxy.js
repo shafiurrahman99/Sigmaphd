@@ -150,7 +150,7 @@ function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = [])
             const totalIncome = Number(b.total_income.toFixed(2));
             const totalExpense = Number(b.total_expense.toFixed(2));
             const totalInvest = Number(b.total_invest.toFixed(2));
-            const netSurplus = Number((totalIncome - totalExpense).toFixed(2));
+            const netSurplus = Number((totalIncome - totalExpense + totalInvest).toFixed(2));
             return {
                 period: b.period,
                 total_income: totalIncome,
