@@ -164,7 +164,7 @@
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center font-bold text-base shrink-0">📈</span>
             <h2 class="text-sm sm:text-base font-bold text-slate-100 leading-tight truncate">
-              Monthly Summary (Income, Expense, Surplus)
+              Monthly Summary (Income, Expense, Invest, Surplus)
             </h2>
           </div>
 
@@ -175,7 +175,7 @@
             </button>
             <button type="button" onclick="openIncomeExpenseModal('income')"
               class="px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer cell-nowrap">
-              + New Income/Expense
+              + New Income / Expense / Invest
             </button>
             <button type="button" onclick="exitFullscreenSection()" aria-label="Close Fullscreen"
               class="fs-exit-btn hidden w-8 h-8 rounded-lg text-sm font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 flex items-center justify-center cursor-pointer transition-colors">
@@ -185,7 +185,7 @@
         </div>
 
         <div class="scroll-region overflow-x-auto overflow-y-auto max-h-[190px] rounded-xl border border-slate-800/80 bg-navy-950/60">
-          <table class="w-full min-w-[460px] text-left">
+          <table class="w-full min-w-[560px] text-left">
             <thead class="sticky top-0 z-10 bg-navy-850">
               <tr class="border-b border-slate-800 text-[11px] sm:text-xs font-semibold text-slate-400">
                 <th class="py-2.5 pl-3 pr-1 w-7 row-select-cb cell-nowrap"></th>
@@ -204,6 +204,7 @@
                     <span class="text-[10px]">↗</span>
                   </button>
                 </th>
+                <th class="py-2.5 px-2.5 text-sky-400 cell-nowrap">Total Invest (৳)</th>
                 <th class="py-2.5 px-3 text-right cell-nowrap">Net Surplus (৳)</th>
               </tr>
             </thead>
@@ -404,15 +405,18 @@
   <div id="modal-income-expense" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
     <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-bold text-slate-100">+ New Income / Expense</h3>
+        <h3 class="text-base font-bold text-slate-100">+ New Income / Expense / Invest</h3>
         <button type="button" onclick="closeModal('modal-income-expense')" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">✕</button>
       </div>
       <form id="form-income-expense" onsubmit="handleIncomeExpenseSubmit(event)" class="space-y-3.5">
-        <div class="grid grid-cols-2 gap-2 bg-navy-950 p-1 rounded-xl border border-slate-800">
-          <button id="btn-type-income" type="button" onclick="setIEModalType('income')"
-            class="py-2 rounded-lg text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 cursor-pointer transition-all">+ Income</button>
-          <button id="btn-type-expense" type="button" onclick="setIEModalType('expense')"
-            class="py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white cursor-pointer transition-all">− Expense (Paid)</button>
+        <div>
+          <label for="ie-type" class="block text-xs font-semibold text-slate-300 mb-1">Entry Type</label>
+          <select id="ie-type" name="ie_type" onchange="setIEModalType(this.value)"
+            class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-100 outline-none cursor-pointer">
+            <option value="income">Income</option>
+            <option value="expense">Expense</option>
+            <option value="invest">Invest</option>
+          </select>
         </div>
         <div id="income-list-radio-box" class="bg-navy-950/80 border border-emerald-500/25 rounded-xl p-2.5 flex items-center justify-between gap-2">
           <label class="flex items-center gap-2 text-xs font-semibold text-emerald-300 cursor-pointer">
@@ -435,7 +439,7 @@
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-300 mb-1">Description</label>
-          <input id="ie-description" type="text" maxlength="200" required placeholder="e.g., Client Payment / Office Lunch" class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+          <input id="ie-description" type="text" maxlength="200" required placeholder="e.g., Client Payment / Office Lunch / Fixed Deposit" class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
         </div>
         <div class="flex justify-end gap-2 pt-1">
           <button type="button" onclick="closeModal('modal-income-expense')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">Cancel</button>
@@ -705,11 +709,28 @@
 
   <script src="./script.js"></script>
 
-  <!-- Table Layout Normalizer, Fullscreen & Checkbox Delete Helpers -->
+  <!-- Table Layout Normalizer, Invest Dropdown Sync, Fullscreen & Checkbox Delete Helpers -->
   <script>
+    window.getSelectedIncomeExpenseType = function getSelectedIncomeExpenseType() {
+      const sel = document.getElementById('ie-type');
+      const val = String(sel?.value || 'income').trim().toLowerCase();
+      if (val === 'expense' || val === 'invest') return val;
+      return 'income';
+    };
+
+    if (typeof window.setIEModalType !== 'function') {
+      window.setIEModalType = function setIEModalType(type) {
+        const normalized = ['income', 'expense', 'invest'].includes(String(type || '').toLowerCase())
+          ? String(type).toLowerCase()
+          : 'income';
+        const sel = document.getElementById('ie-type');
+        if (sel && sel.value !== normalized) sel.value = normalized;
+      };
+    }
+
     function normalizeTableCellsLayout() {
       const tableConfigs = [
-        { tbodyId: 'monthly-summary-body', descIndex: 1, nowrapIndices: [2, 3, 4] },
+        { tbodyId: 'monthly-summary-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5] },
         { tbodyId: 'receivable-list-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5, 6] },
         { tbodyId: 'payable-list-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5, 6] },
         { tbodyId: 'daily-expenses-body', descIndex: 2, nowrapIndices: [1, 3, 4] },
