@@ -943,8 +943,7 @@ function renderMonthlySummaryTable() {
         }
     });
 
-    // Net Surplus আগের সূত্র অনুযায়ীই রাখা হয়েছে (Total Invest 0 বা invest এন্ট্রির যোগফল আলাদা কলামে দেখায়)
-    const net = totalInc - totalExp;
+    const net = totalInc - totalExp + totalInv;
     const setTxt = (id, v) => { if (document.getElementById(id)) document.getElementById(id).textContent = formatMoney(v); };
     setTxt('totalIncomeAll', totalInc); setTxt('totalExpenseAll', totalExp); setTxt('totalInvestAll', totalInv); setTxt('totalSurplusAll', net);
     setTxt('memo-total-income', totalInc); setTxt('memo-total-expense', totalExp); setTxt('memo-total-invest', totalInv); setTxt('memo-net-surplus', net);
@@ -960,7 +959,7 @@ function renderMonthlySummaryTable() {
         const safeYr = sanitizeSafeId(yr);
         const grp = yearGroups[yr];
         const expanded = expandedSummaryYears[yr] !== false;
-        const yrSurplus = grp.inc - grp.exp;
+        const yrSurplus = grp.inc - grp.exp + (grp.inv || 0);
         rows.push(`
             <tr class="bg-navy-850/90 text-white border-y border-slate-700/70">
                 <td class="py-2.5 pl-3 pr-2 font-mono text-xs sm:text-sm font-bold whitespace-nowrap">
@@ -976,7 +975,7 @@ function renderMonthlySummaryTable() {
         if (expanded) {
             Object.keys(grp.months).sort((a, b) => Number(b) - Number(a)).forEach((m) => {
                 const mItem = grp.months[m];
-                const mSurplus = mItem.inc - mItem.exp;
+                const mSurplus = mItem.inc - mItem.exp + (mItem.inv || 0);
                 rows.push(`
                     <tr class="text-slate-200 hover:bg-navy-850/50">
                         <td class="py-2 pl-9 pr-2 font-mono text-xs sm:text-sm text-slate-300 whitespace-nowrap">${escapeHtml(formatMonthPeriodLabel(yr, m))}</td>
