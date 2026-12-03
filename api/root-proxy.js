@@ -86,6 +86,81 @@ function normalizeLoanStatus(rawStatus, settledDate = null) {
     return 'Due';
 }
 
+function normalizeIncomeExpenseType(rawType) {
+    const clean = String(rawType ?? 'income').trim().toLowerCase();
+    if (clean === 'expense') return 'expense';
+    if (clean === 'invest' || clean === 'investment') return 'invest';
+    if (clean === 'incomededuction' || clean === 'income_deduction') return 'incomededuction';
+    return 'income';
+}
+
+function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = []) {
+    const buckets = new Map();
+    const seenExpenseIds = new Set();
+
+    const getBucket = (rawDate) => {
+        const match = String(rawDate || '').trim().match(/^(\d{4})[-/](\d{1,2})/);
+        const period = match
+            ? `${match[1]}-${String(parseInt(match[2], 10)).padStart(2, '0')}`
+            : 'Unknown';
+
+        if (!buckets.has(period)) {
+            buckets.set(period, {
+                period,
+                total_income: 0,
+                total_expense: 0,
+                total_invest: 0,
+                net_surplus: 0
+            });
+        }
+        return buckets.get(period);
+    };
+
+    for (const row of (Array.isArray(incomeExpenseRows) ? incomeExpenseRows : [])) {
+        const type = normalizeIncomeExpenseType(row.income_expense_type || row.entry_type || 'income');
+        const status = String(row.income_expense_status || row.status || 'Paid').trim().toLowerCase();
+        const amt = Number(row.income_expense_amount ?? row.amount ?? 0) || 0;
+        const b = getBucket(row.income_expense_date || row.entry_date || row.date);
+
+        if (type === 'income') {
+            b.total_income += amt;
+        } else if (type === 'incomededuction') {
+            b.total_income -= amt;
+        } else if (type === 'expense' && status === 'paid') {
+            if (row.id != null) seenExpenseIds.add(String(row.id));
+            b.total_expense += amt;
+        } else if (type === 'invest') {
+            b.total_invest += amt;
+        }
+    }
+
+    for (const exp of (Array.isArray(dailyExpenseRows) ? dailyExpenseRows : [])) {
+        if (exp.id != null && seenExpenseIds.has(String(exp.id))) continue;
+        const status = String(exp.income_expense_status || exp.status || 'Paid').trim().toLowerCase();
+        if (status === 'paid') {
+            const amt = Number(exp.income_expense_amount ?? exp.amount ?? 0) || 0;
+            const b = getBucket(exp.income_expense_date || exp.expense_date || exp.date);
+            b.total_expense += amt;
+        }
+    }
+
+    return Array.from(buckets.values())
+        .sort((a, b) => b.period.localeCompare(a.period))
+        .map((b) => {
+            const totalIncome = Number(b.total_income.toFixed(2));
+            const totalExpense = Number(b.total_expense.toFixed(2));
+            const totalInvest = Number(b.total_invest.toFixed(2));
+            const netSurplus = Number((totalIncome - totalExpense).toFixed(2));
+            return {
+                period: b.period,
+                total_income: totalIncome,
+                total_expense: totalExpense,
+                total_invest: totalInvest,
+                net_surplus: netSurplus
+            };
+        });
+}
+
 function getValidityExpiryMs(accountRow = {}) {
     if (accountRow.validity_expires_at) {
         const ts = new Date(accountRow.validity_expires_at).getTime();
@@ -813,12 +888,15 @@ export default async function handler(req, res) {
                     };
                 });
 
+                const monthlySummary = buildProxyMonthlySummary(incExp.data || [], marketExp.data || []);
+
                 return res.status(200).json({
                     success: true,
                     income_expenses: incExp.data || [],
                     loans_receivable: norm(loansRec.data),
                     loans_payable: norm(loansPay.data),
                     daily_expenses: marketExp.data || [],
+                    monthly_summary: monthlySummary,
                     accounts: normalizedAccounts,
                     public_chats: chats.data || [],
                     pricing_config: pricing
@@ -863,7 +941,8 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
                 }
 
-                const type = String(rec.type || rec.entry_type || rec.income_expense_type || 'income').toLowerCase() === 'expense' ? 'expense' : 'income';
+                const normalizedType = normalizeIncomeExpenseType(rec.type || rec.entry_type || rec.income_expense_type || 'income');
+                const type = normalizedType === 'incomededuction' ? 'income' : normalizedType;
                 const status = String(rec.status || rec.income_expense_status || 'Paid').trim().toLowerCase() === 'due' ? 'Due' : 'Paid';
 
                 const { data, error } = await supabaseServer
@@ -953,20 +1032,20 @@ export default async function handler(req, res) {
                     .single();
                 if (error) throw error;
 
-               if (inserted.loan_records_direction === 'receivable' && status === 'Due' && amount > 0) {
-    const { error: dedErr } = await supabaseServer
-        .from('income_expense')
-        .insert([{
-            composite_user_id: compUserId,
-            income_expense_type: 'incomededuction',
-            income_expense_date: inserted.loan_records_entry_date,
-            income_expense_description: `Receivable Due Deduction (${desc}) [Loan#${inserted.id}]`,
-            income_expense_amount: amount,
-            income_expense_status: 'Paid'
-        }]);
+                if (inserted.loan_records_direction === 'receivable' && status === 'Due' && amount > 0) {
+                    const { error: dedErr } = await supabaseServer
+                        .from('income_expense')
+                        .insert([{
+                            composite_user_id: compUserId,
+                            income_expense_type: 'incomededuction',
+                            income_expense_date: inserted.loan_records_entry_date,
+                            income_expense_description: `Receivable Due Deduction (${desc}) [Loan#${inserted.id}]`,
+                            income_expense_amount: amount,
+                            income_expense_status: 'Paid'
+                        }]);
 
-    if (dedErr) throw dedErr;
-}
+                    if (dedErr) throw dedErr;
+                }
 
                 return res.status(200).json({ ok: true, success: true, data: inserted });
             }
