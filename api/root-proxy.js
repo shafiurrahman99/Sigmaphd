@@ -953,15 +953,16 @@ export default async function handler(req, res) {
                     .single();
                 if (error) throw error;
 
-                if (inserted.loan_records_direction === 'receivable' && amount > 0) {
-                    await supabaseServer.from('income_expense').insert([{
-                        composite_user_id: compUserId,
-                        income_expense_type: 'expense',
-                        income_expense_date: inserted.loan_records_entry_date,
-                        income_expense_description: `Receivable Out (${desc}) [Loan#${inserted.id}]`,
-                        income_expense_amount: amount,
-                        income_expense_status: 'Paid'
-                    }]);
+               if (inserted.loan_records_direction === 'receivable' && status === 'Due' && amount > 0) {
+    await supabaseServer.from('income_expense').insert([{
+        composite_user_id: compUserId,
+        income_expense_type: 'incomededuction',
+        income_expense_date: inserted.loan_records_entry_date,
+        income_expense_description: `Receivable Out (${desc}) [Loan#${inserted.id}]`,
+        income_expense_amount: amount,
+        income_expense_status: 'Paid'
+    }]);
+}
                 }
 
                 return res.status(200).json({ ok: true, success: true, data: inserted });
