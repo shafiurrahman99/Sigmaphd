@@ -452,21 +452,38 @@ function closeModal(modalId) {
     modal.style.display = 'none';
 }
 
+function normalizeIEEntryType(rawType) {
+    const clean = String(rawType ?? 'income').trim().toLowerCase();
+    if (clean === 'expense') return 'expense';
+    if (clean === 'invest' || clean === 'investment') return 'invest';
+    return 'income';
+}
+
 function setIEModalType(type = 'income') {
-    const normalized = type === 'expense' ? 'expense' : 'income';
+    const normalized = normalizeIEEntryType(type);
+    const typeSelect = document.getElementById('ie-type');
+    if (typeSelect && typeSelect.value !== normalized) {
+        typeSelect.value = normalized;
+    }
+
     const btnInc = document.getElementById('btn-type-income');
     const btnExp = document.getElementById('btn-type-expense');
     if (btnInc && btnExp) {
-        if (normalized === 'income') {
+        if (normalized === 'expense') {
+            btnExp.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold bg-rose-500 text-white cursor-pointer transition-all';
+            btnInc.className = 'py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white cursor-pointer transition-all';
+        } else if (normalized === 'income') {
             btnInc.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 cursor-pointer transition-all';
             btnExp.className = 'py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white cursor-pointer transition-all';
         } else {
-            btnExp.className = 'py-2 rounded-lg text-xs sm:text-sm font-bold bg-rose-500 text-white cursor-pointer transition-all';
             btnInc.className = 'py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white cursor-pointer transition-all';
+            btnExp.className = 'py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white cursor-pointer transition-all';
         }
     }
+
     if (document.getElementById('incomeEntryType')) {
-        document.getElementById('incomeEntryType').value = normalized === 'expense' ? 'Expense' : 'Income';
+        document.getElementById('incomeEntryType').value =
+            normalized === 'expense' ? 'Expense' : normalized === 'invest' ? 'Invest' : 'Income';
     }
     window.__currentIEModalType = normalized;
 }
@@ -879,13 +896,13 @@ function renderMonthlySummaryTable() {
     const tbody = document.getElementById('monthly-summary-body') || document.getElementById('monthlyRowsContainer');
     if (!tbody) return;
 
-    let totalInc = 0, totalExp = 0;
+    let totalInc = 0, totalExp = 0, totalInv = 0;
     const yearGroups = {};
     const seenExpenseIds = new Set();
 
     const ensureBucket = (y, m) => {
-        if (!yearGroups[y]) yearGroups[y] = { year: y, inc: 0, exp: 0, months: {} };
-        if (!yearGroups[y].months[m]) yearGroups[y].months[m] = { inc: 0, exp: 0 };
+        if (!yearGroups[y]) yearGroups[y] = { year: y, inc: 0, exp: 0, inv: 0, months: {} };
+        if (!yearGroups[y].months[m]) yearGroups[y].months[m] = { inc: 0, exp: 0, inv: 0 };
     };
 
     const parseYM = (rawDate) => {
@@ -910,6 +927,9 @@ function renderMonthlySummaryTable() {
             ensureBucket(year, month);
             if (item.id != null) seenExpenseIds.add(String(item.id));
             totalExp += amt; yearGroups[year].exp += amt; yearGroups[year].months[month].exp += amt;
+        } else if (type === 'invest' || type === 'investment') {
+            ensureBucket(year, month);
+            totalInv += amt; yearGroups[year].inv += amt; yearGroups[year].months[month].inv += amt;
         }
     });
 
@@ -923,14 +943,15 @@ function renderMonthlySummaryTable() {
         }
     });
 
+    // Net Surplus আগের সূত্র অনুযায়ীই রাখা হয়েছে (Total Invest 0 বা invest এন্ট্রির যোগফল আলাদা কলামে দেখায়)
     const net = totalInc - totalExp;
     const setTxt = (id, v) => { if (document.getElementById(id)) document.getElementById(id).textContent = formatMoney(v); };
-    setTxt('totalIncomeAll', totalInc); setTxt('totalExpenseAll', totalExp); setTxt('totalSurplusAll', net);
-    setTxt('memo-total-income', totalInc); setTxt('memo-total-expense', totalExp); setTxt('memo-net-surplus', net);
+    setTxt('totalIncomeAll', totalInc); setTxt('totalExpenseAll', totalExp); setTxt('totalInvestAll', totalInv); setTxt('totalSurplusAll', net);
+    setTxt('memo-total-income', totalInc); setTxt('memo-total-expense', totalExp); setTxt('memo-total-invest', totalInv); setTxt('memo-net-surplus', net);
 
     const years = Object.keys(yearGroups).sort((a, b) => Number(b) - Number(a));
     if (!years.length) {
-        tbody.innerHTML = '<tr><td colspan="4" class="py-4 text-center text-slate-400 text-xs">No summary records found yet.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400 text-xs">No summary records found yet.</td></tr>';
         return;
     }
 
@@ -948,6 +969,7 @@ function renderMonthlySummaryTable() {
                 </td>
                 <td class="py-2.5 px-2.5 font-bold text-emerald-400 whitespace-nowrap">${formatMoney(grp.inc)}</td>
                 <td class="py-2.5 px-2.5 font-bold text-rose-400 whitespace-nowrap">${formatMoney(grp.exp)}</td>
+                <td class="py-2.5 px-2.5 font-bold text-sky-400 whitespace-nowrap">${formatMoney(grp.inv || 0)}</td>
                 <td class="py-2.5 px-3 text-right font-extrabold whitespace-nowrap ${yrSurplus >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${formatMoney(yrSurplus)}</td>
             </tr>
         `);
@@ -960,6 +982,7 @@ function renderMonthlySummaryTable() {
                         <td class="py-2 pl-9 pr-2 font-mono text-xs sm:text-sm text-slate-300 whitespace-nowrap">${escapeHtml(formatMonthPeriodLabel(yr, m))}</td>
                         <td class="py-2 px-2.5 font-semibold text-emerald-400 whitespace-nowrap">${formatMoney(mItem.inc)}</td>
                         <td class="py-2 px-2.5 font-semibold text-rose-400 whitespace-nowrap">${formatMoney(mItem.exp)}</td>
+                        <td class="py-2 px-2.5 font-semibold text-sky-400 whitespace-nowrap">${formatMoney(mItem.inv || 0)}</td>
                         <td class="py-2 px-3 text-right font-bold whitespace-nowrap ${mSurplus >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${formatMoney(mSurplus)}</td>
                     </tr>
                 `);
@@ -1071,18 +1094,23 @@ function renderMarketExpensesTable() {
  * ========================================================================= */
 async function handleIncomeExpenseSubmit(e) {
     if (e?.preventDefault) e.preventDefault();
-    const type = window.__currentIEModalType === 'expense' ? 'Expense' : 'Income';
+    const selectVal = document.getElementById('ie-type')?.value;
+    const rawType = selectVal || document.getElementById('incomeEntryType')?.value || window.__currentIEModalType || 'income';
+    const normalizedType = normalizeIEEntryType(rawType);
+    const typeLabel = normalizedType === 'expense' ? 'Expense' : normalizedType === 'invest' ? 'Invest' : 'Income';
+
     const date = sanitizeDateInput(document.getElementById('ie-date')?.value);
     const amount = sanitizePositiveAmount(document.getElementById('ie-amount')?.value);
     const desc = sanitizeTextInput(document.getElementById('ie-description')?.value || '', 200);
     if (!desc || !amount) { showToast('সঠিক Amount এবং Description দিন।', 'warn'); return; }
 
-    const res = await callBackendApi('save_income_expense', { type, date, desc, amount, status: 'Paid' });
+    const res = await callBackendApi('save_income_expense', { type: normalizedType, date, desc, amount, status: 'Paid' });
     if (res?.success) {
         document.getElementById('form-income-expense')?.reset();
+        setIEModalType('income');
         closeModal('modal-income-expense');
         await loadAllDatabaseRecords();
-        showToast(`${type} এন্ট্রি ডাটাবেজে সংরক্ষিত হয়েছে!`);
+        showToast(`${typeLabel} এন্ট্রি ডাটাবেজে সংরক্ষিত হয়েছে!`);
     } else showToast(res?.message || 'এন্ট্রি সংরক্ষণ ব্যর্থ হয়েছে।', 'error');
 }
 
