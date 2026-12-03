@@ -204,7 +204,13 @@
                     <span class="text-[10px]">↗</span>
                   </button>
                 </th>
-                <th class="py-2.5 px-2.5 text-sky-400 cell-nowrap">Total Invest (৳)</th>
+                <th class="py-2.5 px-2.5 cell-nowrap">
+                  <button type="button" onclick="openInvestListModal()"
+                    class="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline decoration-sky-500/40 underline-offset-4 cursor-pointer cell-nowrap">
+                    <span>Total Invest (৳)</span>
+                    <span class="text-[10px]">↗</span>
+                  </button>
+                </th>
                 <th class="py-2.5 px-3 text-right cell-nowrap">Net Surplus (৳)</th>
               </tr>
             </thead>
@@ -431,6 +437,15 @@
           </label>
           <span class="text-[11px] text-slate-400">List ↗</span>
         </div>
+        <div id="invest-list-radio-box" class="bg-navy-950/80 border border-sky-500/25 rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <label class="flex items-center gap-2 text-xs font-semibold text-sky-300 cursor-pointer">
+            <input id="radio-view-invest-list" type="radio" name="investViewRadio"
+              onchange="if (this.checked) { closeModal('modal-income-expense'); openInvestListModal(); this.checked = false; }"
+              class="w-4 h-4 accent-sky-400 cursor-pointer" />
+            <span>View Date-wise Total Invest Entries List</span>
+          </label>
+          <span class="text-[11px] text-slate-400">List ↗</span>
+        </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Date</label>
@@ -626,6 +641,38 @@
     </div>
   </div>
 
+  <!-- All Total Invest Entries Modal -->
+  <div id="modal-invest-list" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
+    <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-2xl p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-sky-400">All Total Invest Entries (Date-wise)</h3>
+          <p class="text-[11px] text-slate-400">Select rows with checkbox to delete from ledger</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-delete-invests" type="button" onclick="deleteSelectedInvests()"
+            class="hidden px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow cursor-pointer transition-all">
+            Delete (<span id="count-del-invests">0</span>)
+          </button>
+          <button type="button" onclick="closeModal('modal-invest-list')" class="text-slate-400 hover:text-white text-lg leading-none px-2 py-1 cursor-pointer">✕</button>
+        </div>
+      </div>
+      <div class="overflow-x-auto overflow-y-auto flex-1 rounded-xl border border-slate-800 bg-navy-950/70">
+        <table class="w-full min-w-[460px] text-left">
+          <thead class="sticky top-0 z-10 bg-navy-850 text-[11px] sm:text-xs font-semibold text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 pl-3 pr-1 w-7 cell-nowrap"></th>
+              <th class="py-2.5 px-2.5 cell-nowrap">Date</th>
+              <th class="py-2.5 px-2.5 cell-nowrap">Description</th>
+              <th class="py-2.5 pl-2.5 pr-3 text-right cell-nowrap">Amount (৳)</th>
+            </tr>
+          </thead>
+          <tbody id="invest-list-modal-body" class="divide-y divide-slate-800/60 text-xs sm:text-sm"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <!-- Child Iframe Bridge (Same-Origin & Source Protected) -->
   <script>
     (function initChildIframeBridge() {
@@ -732,13 +779,143 @@
       };
     }
 
+    function updateInvestDeleteCounter() {
+      const btn = document.getElementById('btn-delete-invests');
+      const countEl = document.getElementById('count-del-invests');
+      const checked = document.querySelectorAll('.invest-row-cb:checked');
+      if (countEl) countEl.textContent = String(checked.length);
+      if (btn) btn.classList.toggle('hidden', checked.length === 0);
+    }
+
+    function escapeHtmlFallback(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatMoneyFallback(num) {
+      const val = Number(num || 0);
+      return '৳ ' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    window.renderInvestListModalRows = function renderInvestListModalRows(entries) {
+      const tbody = document.getElementById('invest-list-modal-body');
+      if (!tbody) return;
+      const list = Array.isArray(entries) ? entries : [];
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="py-6 px-3 text-center text-slate-400">No invest entries found.</td></tr>';
+        updateInvestDeleteCounter();
+        return;
+      }
+
+      tbody.innerHTML = list.map((item, idx) => {
+        const id = String(item?.id ?? item?.entry_id ?? item?.row_id ?? idx);
+        const dateText = escapeHtmlFallback(item?.date || item?.entry_date || item?.created_at || '-');
+        const descText = escapeHtmlFallback(item?.description || item?.desc || item?.title || '-');
+        const amountNum = Number(item?.amount ?? 0);
+        const amountText = typeof window.formatMoney === 'function'
+          ? window.formatMoney(amountNum)
+          : formatMoneyFallback(amountNum);
+
+        return `
+          <tr class="hover:bg-navy-850/70 transition-colors">
+            <td class="py-2.5 pl-3 pr-1 cell-nowrap">
+              <input type="checkbox" value="${escapeHtmlFallback(id)}" onchange="updateInvestDeleteCounter()"
+                class="invest-row-cb w-4 h-4 accent-rose-500 cursor-pointer rounded" />
+            </td>
+            <td class="py-2.5 px-2.5 text-slate-300 cell-nowrap">${dateText}</td>
+            <td class="py-2.5 px-2.5 text-slate-100 cell-desc">${descText}</td>
+            <td class="py-2.5 pl-2.5 pr-3 text-right font-semibold text-sky-400 cell-nowrap">${amountText}</td>
+          </tr>
+        `;
+      }).join('');
+
+      updateInvestDeleteCounter();
+    };
+
+    if (typeof window.openInvestListModal !== 'function') {
+      window.openInvestListModal = async function openInvestListModal() {
+        const modal = document.getElementById('modal-invest-list');
+        const tbody = document.getElementById('invest-list-modal-body');
+        if (modal) {
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+        }
+        if (tbody) {
+          tbody.innerHTML = '<tr><td colspan="4" class="py-6 px-3 text-center text-slate-400">Loading invest entries...</td></tr>';
+        }
+        updateInvestDeleteCounter();
+
+        const cachedEntries =
+          window.allInvestEntries ||
+          window.investEntries ||
+          window.ledgerData?.invests ||
+          window.ledgerData?.investments;
+
+        if (Array.isArray(cachedEntries)) {
+          window.renderInvestListModalRows(cachedEntries);
+          return;
+        }
+
+        if (typeof window.callBackendApi === 'function') {
+          try {
+            const res = await window.callBackendApi('get_invest_entries', { type: 'invest' });
+            const items = res?.entries || res?.data || res?.invests || [];
+            if (Array.isArray(items)) {
+              window.renderInvestListModalRows(items);
+              return;
+            }
+          } catch (_) {}
+        }
+
+        if (tbody) {
+          tbody.innerHTML = '<tr><td colspan="4" class="py-6 px-3 text-center text-amber-300">Connect invest entries fetcher in script.js to load database rows.</td></tr>';
+        }
+      };
+    }
+
+    if (typeof window.deleteSelectedInvests !== 'function') {
+      window.deleteSelectedInvests = async function deleteSelectedInvests() {
+        const ids = Array.from(document.querySelectorAll('.invest-row-cb:checked')).map((cb) => cb.value).filter(Boolean);
+        if (!ids.length) return;
+
+        if (typeof window.callBackendApi === 'function') {
+          const res = await window.callBackendApi('delete_invest_entries', { ids, type: 'invest' });
+          if (res?.success) {
+            if (typeof window.loadAllDatabaseRecords === 'function') {
+              await window.loadAllDatabaseRecords();
+            }
+            if (typeof window.openInvestListModal === 'function') {
+              await window.openInvestListModal();
+            }
+            if (typeof showToast === 'function') {
+              showToast(`Deleted ${ids.length} invest entry(s).`, 'success');
+            }
+            return;
+          }
+          if (res?.message && typeof showToast === 'function') {
+            showToast(res.message, 'error');
+            return;
+          }
+        }
+
+        if (typeof showToast === 'function') {
+          showToast('Delete handler in script.js is required for database deletion.', 'error');
+        }
+      };
+    }
+
     function normalizeTableCellsLayout() {
       const tableConfigs = [
         { tbodyId: 'monthly-summary-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5] },
         { tbodyId: 'receivable-list-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5, 6] },
         { tbodyId: 'payable-list-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5, 6] },
         { tbodyId: 'daily-expenses-body', descIndex: 2, nowrapIndices: [1, 3, 4] },
-        { tbodyId: 'income-list-modal-body', descIndex: 2, nowrapIndices: [1, 3] }
+        { tbodyId: 'income-list-modal-body', descIndex: 2, nowrapIndices: [1, 3] },
+        { tbodyId: 'invest-list-modal-body', descIndex: 2, nowrapIndices: [1, 3] }
       ];
 
       tableConfigs.forEach((cfg) => {
