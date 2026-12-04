@@ -1,6 +1,7 @@
-const MAIL_API_URL = (process.env.MAIL_API_URL || '').trim();
+const MAIL_API_URL = (process.env.MAIL_API_URL || 'https://api.brevo.com/v3/smtp/email').trim();
 const MAIL_API_KEY = (process.env.MAIL_API_KEY || '').trim();
 const MAIL_FROM = (process.env.MAIL_FROM || 'no-reply@example.com').trim();
+const MAIL_SENDER_NAME = (process.env.MAIL_SENDER_NAME || 'Sigma PhD').trim();
 
 function isValidEmail(email) {
     return /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(String(email || '').trim());
@@ -16,19 +17,26 @@ async function sendSystemEmail({ to, subject, text, html }) {
     }
 
     try {
+        const payload = {
+            sender: {
+                name: MAIL_SENDER_NAME,
+                email: MAIL_FROM
+            },
+            to: [
+                { email: cleanTo }
+            ],
+            subject,
+            textContent: text,
+            htmlContent: html
+        };
+
         const res = await fetch(MAIL_API_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Authorization': `Bearer ${MAIL_API_KEY}`
+                'api-key': MAIL_API_KEY
             },
-            body: JSON.stringify({
-                from: MAIL_FROM,
-                to: cleanTo,
-                subject,
-                text,
-                html
-            })
+            body: JSON.stringify(payload)
         });
 
         if (!res.ok) {
