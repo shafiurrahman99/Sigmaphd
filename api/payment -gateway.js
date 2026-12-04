@@ -50,23 +50,51 @@ export function verifyGatewaySignature(rawBodyString, signatureHeader) {
 }
 
 export async function verifyAndConsumeGatewayPayment({
+    supabaseServer = null,
     gatewayRef,
     expectedAmount,
-    currency = 'BDT'
+    currency = 'BDT',
+    companyId = '101',
+    compositeUserId = null,
+    contextType = 'GENERAL'
 }) {
     const amount = normalizeAmount(expectedAmount) ?? 0;
     const refId = String(gatewayRef || '').trim() || `GW-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     // =====================================================================
     // [THIRD-PARTY GATEWAY VERIFY BLOCK — এখানে গেটওয়ের API কল ও কোড বসাবেন]
-    // যখন THIRD_PARTY_GATEWAY_SETTINGS.enabled = true করবেন, তখন এখানে
-    // refId ও amount দিয়ে থার্ড-পার্টি পেমেন্ট গেটওয়ে ভেরিফিকেশন করবেন।
+    // যখন THIRD_PARTY_GATEWAY_SETTINGS.enabled = true করবেন, তখন এখানে:
+    // 1. refId ও amount দিয়ে থার্ড-পার্টি পেমেন্ট গেটওয়ে ভেরিফিকেশন করবেন।
+    // 2. ৮-কলামের `payment_transactions` টেবিলে লগ সংরক্ষণ করবেন
+    //    (id, gateway_ref, company_id, composite_user_id, context_type,
+    //     amount, status, এবং আলাদা created_at কলাম)।
     // =====================================================================
     if (THIRD_PARTY_GATEWAY_SETTINGS.enabled) {
         // এখানে ভবিষ্যতে থার্ড-পার্টি পেমেন্ট গেটওয়ের প্রকৃত API ভেরিফিকেশন যুক্ত করবেন
+
+        if (supabaseServer) {
+            const { error: txErr } = await supabaseServer
+                .from('payment_transactions')
+                .insert([{
+                    gateway_ref: refId,
+                    company_id: String(companyId || '101'),
+                    composite_user_id: compositeUserId || null,
+                    context_type: String(contextType || 'GENERAL'),
+                    amount,
+                    status: 'CONSUMED'
+                }]);
+
+            if (txErr) {
+                return {
+                    verified: false,
+                    reason: 'DUPLICATE_OR_TX_LOG_ERROR',
+                    message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে বা লগ করা যায়নি।'
+                };
+            }
+        }
     }
 
-    // আপাতত গেটওয়ে অ্যাক্টিভ না থাকায় সরাসরি সাকসেস রিটার্ন করা হচ্ছে
+    // আপাতত গেটওয়ে অ্যাক্টিভ না থাকায় (enabled: false) সরাসরি সাকসেস রিটার্ন করা হচ্ছে
     return {
         verified: true,
         gateway_code: THIRD_PARTY_GATEWAY_SETTINGS.gatewayCode,
