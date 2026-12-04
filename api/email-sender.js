@@ -1,10 +1,21 @@
-const MAIL_API_URL = (process.env.MAIL_API_URL || 'https://api.brevo.com/v3/smtp/email').trim();
-const MAIL_API_KEY = (process.env.MAIL_API_KEY || '').trim();
-const MAIL_FROM = (process.env.MAIL_FROM || 'no-reply@example.com').trim();
+const MAIL_API_URL = (process.env.MAIL_API_URL || 'https://api.resend.com/emails').trim();
+const MAIL_API_KEY = (
+    process.env.MAIL_API_KEY ||
+    process.env.RESEND_API_KEY ||
+    'Re_Pwr8Kp3X_AD8sgZ26ngvnjHxBHK4B3kyA'
+).trim();
+const MAIL_FROM = (process.env.MAIL_FROM || 'no-reply@sigmaphd.example.com').trim();
 const MAIL_SENDER_NAME = (process.env.MAIL_SENDER_NAME || 'Sigma PhD').trim();
 
 function isValidEmail(email) {
     return /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(String(email || '').trim());
+}
+
+function formatFromAddress() {
+    if (!MAIL_FROM) return '';
+    if (!MAIL_SENDER_NAME) return MAIL_FROM;
+    const safeName = MAIL_SENDER_NAME.replace(/"/g, '').trim();
+    return safeName ? `${safeName} <${MAIL_FROM}>` : MAIL_FROM;
 }
 
 async function sendSystemEmail({ to, subject, text, html }) {
@@ -12,31 +23,29 @@ async function sendSystemEmail({ to, subject, text, html }) {
     if (!isValidEmail(cleanTo)) {
         return { sent: false, reason: 'INVALID_EMAIL' };
     }
-    if (!MAIL_API_URL || !MAIL_API_KEY) {
+
+    const fromAddr = formatFromAddress();
+    if (!MAIL_API_URL || !MAIL_API_KEY || !fromAddr) {
         return { sent: false, reason: 'MAIL_NOT_CONFIGURED' };
     }
 
-    try {
-        const payload = {
-            sender: {
-                name: MAIL_SENDER_NAME,
-                email: MAIL_FROM
-            },
-            to: [
-                { email: cleanTo }
-            ],
-            subject,
-            textContent: text,
-            htmlContent: html
-        };
+    const finalText = `${text}\n\n---\nএটি একটি স্বয়ংক্রিয় সিস্টেম ইমেইল। অনুগ্রহ করে এই ইমেইলে রিপ্লাই করবেন না।`;
+    const finalHtml = `${html}<hr style="border:none;border-top:1px solid #e5e7eb;margin:14px 0;"><p style="font-size:12px;color:#6b7280;">এটি একটি স্বয়ংক্রিয় সিস্টেম ইমেইল। অনুগ্রহ করে এই ইমেইলে রিপ্লাই করবেন না।</p>`;
 
+    try {
         const res = await fetch(MAIL_API_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'api-key': MAIL_API_KEY
+                'Authorization': `Bearer ${MAIL_API_KEY}`
             },
-            body: JSON.stringify(payload)
+            body: JSON.stringify({
+                from: fromAddr,
+                to: [cleanTo],
+                subject,
+                text: finalText,
+                html: finalHtml
+            })
         });
 
         if (!res.ok) {
@@ -49,7 +58,7 @@ async function sendSystemEmail({ to, subject, text, html }) {
 }
 
 /**
- * ১. Buy New ID (পেমেন্ট গেটওয়ে সাকসেস হওয়ার পর -> User Name ও Password)
+ * ১. register_new_license (Buy New ID / License) -> User Name ও Password
  */
 export async function sendNewLicenseEmail({ toEmail, buyerName, userName, password }) {
     return sendSystemEmail({
@@ -61,7 +70,7 @@ export async function sendNewLicenseEmail({ toEmail, buyerName, userName, passwo
 }
 
 /**
- * ২. Buy New Lot (পেমেন্ট গেটওয়ে সাকসেস হওয়ার পর -> ক্রয়কৃত সব Sub User Name ও Password)
+ * ২. buy_lot (Buy New Lot) -> ক্রয়কৃত সব Sub User Name ও Password
  */
 export async function sendNewLotEmail({ toEmail, lotId, subAccounts = [] }) {
     const plainList = subAccounts
@@ -81,7 +90,7 @@ export async function sendNewLotEmail({ toEmail, lotId, subAccounts = [] }) {
 }
 
 /**
- * ৩. Password Change Modal (আপডেট সফল হওয়ার পর -> নতুন User Name ও নতুন Password)
+ * ৩. user_password_change (Password Change Modal) -> নতুন User Name ও নতুন Password
  */
 export async function sendPasswordChangedEmail({ toEmail, newUserName, newPassword }) {
     return sendSystemEmail({
@@ -93,7 +102,7 @@ export async function sendPasswordChangedEmail({ toEmail, newUserName, newPasswo
 }
 
 /**
- * ৪. Sell New ID / Lot Item (সেল/অ্যাক্টিভেশন সফল হওয়ার পর -> বিক্রিত আইডির User Name ও Password)
+ * ৪. process_id_sale_cashback (Sell New ID / Lot Item) -> বিক্রিত/অ্যাক্টিভেটেড আইডির User Name ও Password
  */
 export async function sendSoldIdEmail({ toEmail, buyerName, userName, password }) {
     return sendSystemEmail({
