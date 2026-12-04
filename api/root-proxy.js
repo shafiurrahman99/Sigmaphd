@@ -23,6 +23,15 @@ const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
 const SESSION_SECRET = process.env.SESSION_SECRET || 'CHANGE_THIS_IN_ENV';
 
+function toSafeNumber(val, fallback = 0) {
+    const num = Number(val);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function roundMoney(val) {
+    return Number(toSafeNumber(val, 0).toFixed(2));
+}
+
 function computeFixedCouponCode(userId, fallbackMobile = '') {
     const cleanUid = String(userId ?? '')
         .trim()
@@ -120,7 +129,7 @@ function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = [])
     for (const row of (Array.isArray(incomeExpenseRows) ? incomeExpenseRows : [])) {
         const type = normalizeIncomeExpenseType(row.income_expense_type || row.entry_type || 'income');
         const status = String(row.income_expense_status || row.status || 'Paid').trim().toLowerCase();
-        const amt = Number(row.income_expense_amount ?? row.amount ?? 0) || 0;
+        const amt = toSafeNumber(row.income_expense_amount ?? row.amount ?? 0, 0);
         const b = getBucket(row.income_expense_date || row.entry_date || row.date);
 
         if (type === 'income') {
@@ -139,7 +148,7 @@ function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = [])
         if (exp.id != null && seenExpenseIds.has(String(exp.id))) continue;
         const status = String(exp.income_expense_status || exp.status || 'Paid').trim().toLowerCase();
         if (status === 'paid') {
-            const amt = Number(exp.income_expense_amount ?? exp.amount ?? 0) || 0;
+            const amt = toSafeNumber(exp.income_expense_amount ?? exp.amount ?? 0, 0);
             const b = getBucket(exp.income_expense_date || exp.expense_date || exp.date);
             b.total_expense += amt;
         }
@@ -148,10 +157,10 @@ function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = [])
     return Array.from(buckets.values())
         .sort((a, b) => b.period.localeCompare(a.period))
         .map((b) => {
-            const totalIncome = Number(b.total_income.toFixed(2));
-            const totalExpense = Number(b.total_expense.toFixed(2));
-            const totalInvest = Number(b.total_invest.toFixed(2));
-            const netSurplus = Number((totalIncome - totalExpense + totalInvest).toFixed(2));
+            const totalIncome = roundMoney(b.total_income);
+            const totalExpense = roundMoney(b.total_expense);
+            const totalInvest = roundMoney(b.total_invest);
+            const netSurplus = roundMoney(totalIncome - totalExpense + totalInvest);
             return {
                 period: b.period,
                 total_income: totalIncome,
@@ -169,7 +178,7 @@ function getValidityExpiryMs(accountRow = {}) {
     }
     if (accountRow.activated_at) {
         const baseTs = new Date(accountRow.activated_at).getTime();
-        const days = Number(accountRow.validity_days) || 0;
+        const days = toSafeNumber(accountRow.validity_days, 0);
         if (!Number.isNaN(baseTs) && days > 0) {
             return baseTs + days * 24 * 60 * 60 * 1000;
         }
@@ -180,7 +189,7 @@ function getValidityExpiryMs(accountRow = {}) {
 function getValidityStateMeta(accountRow = {}) {
     const expiryMs = getValidityExpiryMs(accountRow);
     const isExpired = !expiryMs || Date.now() >= expiryMs;
-    const pendingDays = Math.max(0, Number(accountRow.pending_validity_days || 0) || 0);
+    const pendingDays = Math.max(0, toSafeNumber(accountRow.pending_validity_days, 0));
     const rawApproval = String(accountRow.validity_approval_status || '').trim();
     const awaitingApproval = rawApproval === 'Admin Approval' || pendingDays > 0;
     const approvalStatus = awaitingApproval ? 'Admin Approval' : (rawApproval || 'NONE');
@@ -199,15 +208,18 @@ function getValidityStateMeta(accountRow = {}) {
     };
 }
 
+/**
+ * Corrected Pricing Loader
+ */
 async function loadPricingRules(companyId = '101') {
-    const cid = String(companyId || '101');
+    const cid = String(companyId || '101').trim() || '101';
     const { data, error } = await supabaseServer
         .from('pricing_rules')
         .select('*')
         .eq('company_id', cid)
         .order('target_value', { ascending: true });
 
-    if (error) {
+    if (error || !Array.isArray(data)) {
         return {
             vatPct: 0,
             calcMode: 'AFTER_WALLET',
@@ -217,18 +229,40 @@ async function loadPricingRules(companyId = '101') {
         };
     }
 
-    const rows = (data || []).filter((r) => isTruthyActive(r.is_active));
-    const vatRow = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'VAT');
+    const rows = data.filter((r) => isTruthyActive(r.is_active));
+    const vatRow = rows.find((r) => String(r.rule_type || '').trim().toUpperCase() === 'VAT');
     const validityRules = rows
-        .filter((r) => String(r.rule_type || '').toUpperCase() === 'VALIDITY')
-        .sort((a, b) => Number(a.target_value || 0) - Number(b.target_value || 0));
+        .filter((r) => String(r.rule_type || '').trim().toUpperCase() === 'VALIDITY')
+        .map((r) => ({
+            ...r,
+            target_value: Math.max(0, toSafeNumber(r.target_value, 0)),
+            rate_pct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))),
+            base_amount: Math.max(0, toSafeNumber(r.base_amount, 0))
+        }))
+        .sort((a, b) => a.target_value - b.target_value);
+
     const lotRules = rows
-        .filter((r) => String(r.rule_type || '').toUpperCase() === 'LOT')
-        .sort((a, b) => Number(b.target_value || 0) - Number(a.target_value || 0));
-    const singleRule = rows.find((r) => String(r.rule_type || '').toUpperCase() === 'SINGLE') || null;
+        .filter((r) => String(r.rule_type || '').trim().toUpperCase() === 'LOT')
+        .map((r) => ({
+            ...r,
+            target_value: Math.max(0, toSafeNumber(r.target_value, 0)),
+            rate_pct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))),
+            base_amount: Math.max(0, toSafeNumber(r.base_amount, 0))
+        }))
+        .sort((a, b) => b.target_value - a.target_value);
+
+    const rawSingleRule = rows.find((r) => String(r.rule_type || '').trim().toUpperCase() === 'SINGLE') || null;
+    const singleRule = rawSingleRule
+        ? {
+            ...rawSingleRule,
+            target_value: Math.max(0, toSafeNumber(rawSingleRule.target_value, 0)),
+            rate_pct: Math.min(100, Math.max(0, toSafeNumber(rawSingleRule.rate_pct, 0))),
+            base_amount: Math.max(0, toSafeNumber(rawSingleRule.base_amount, 0))
+        }
+        : null;
 
     return {
-        vatPct: Math.max(0, Number(vatRow?.rate_pct ?? 0) || 0),
+        vatPct: Math.min(100, Math.max(0, toSafeNumber(vatRow?.rate_pct, 0))),
         calcMode: 'AFTER_WALLET',
         validityRules,
         lotRules,
@@ -236,15 +270,38 @@ async function loadPricingRules(companyId = '101') {
     };
 }
 
+function finalizePricingTotals(subtotalRaw, pricing = {}, useCouponWallet = false, walletBalance = 0) {
+    const subtotal = Math.max(0, roundMoney(subtotalRaw));
+    const safeWallet = Math.max(0, toSafeNumber(walletBalance, 0));
+    const walletDeducted = useCouponWallet ? roundMoney(Math.min(safeWallet, subtotal)) : 0;
+    const afterWalletAmount = Math.max(0, roundMoney(subtotal - walletDeducted));
+    const vatPct = Math.min(100, Math.max(0, toSafeNumber(pricing.vatPct, 0)));
+    const vatAmount = roundMoney((afterWalletAmount * vatPct) / 100);
+    const payableAmount = roundMoney(afterWalletAmount + vatAmount);
+
+    return {
+        subtotal,
+        walletDeducted,
+        afterWalletAmount,
+        vatPct,
+        vatAmount,
+        payableAmount,
+        calcMode: 'AFTER_WALLET'
+    };
+}
+
+/**
+ * Corrected Validity Pricing Calculation
+ */
 function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWallet = false, walletBalance = 0) {
     const ruleMap = {};
-    for (const r of pricing.validityRules || []) {
-        const key = Number(r.target_value || 0);
+    for (const r of (pricing.validityRules || [])) {
+        const key = Math.max(0, toSafeNumber(r.target_value, 0));
         if (key > 0) {
             ruleMap[key] = {
-                discountPct: Math.max(0, Number(r.rate_pct || 0) || 0),
-                baseAmount: Number(r.base_amount || 0) || 0,
-                label: r.label || ''
+                discountPct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))),
+                baseAmount: Math.max(0, toSafeNumber(r.base_amount, 0)),
+                label: String(r.label || '').trim()
             };
         }
     }
@@ -254,10 +311,10 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
     let discountTotal = 0;
 
     const items = (Array.isArray(cartItems) ? cartItems : []).map((item) => {
-        const rawDays = parseInt(item.days, 10);
-        const months = Math.max(1, parseInt(item.months, 10) || 1);
-        const qty = Math.max(1, parseInt(item.qty, 10) || 1);
-        const unitDays = rawDays > 0 ? rawDays : months * 30;
+        const rawDays = parseInt(item?.days, 10);
+        const months = Math.max(1, parseInt(item?.months, 10) || 1);
+        const qty = Math.max(1, parseInt(item?.qty, 10) || 1);
+        const unitDays = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : months * 30;
         const days = unitDays * qty;
 
         const matchedRule = ruleMap[unitDays] || ruleMap[days] || ruleMap[months * 30] || null;
@@ -266,9 +323,9 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
             ? matchedRule.baseAmount
             : (unitDays / 30) * RATE_PER_MONTH;
 
-        const itemBase = unitBase * qty;
-        const itemDiscount = (itemBase * discountPct) / 100;
-        const subtotal = Math.max(0, itemBase - itemDiscount);
+        const itemBase = roundMoney(unitBase * qty);
+        const itemDiscount = roundMoney((itemBase * discountPct) / 100);
+        const subtotal = Math.max(0, roundMoney(itemBase - itemDiscount));
 
         totalDays += days;
         baseTotal += itemBase;
@@ -280,106 +337,73 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
             days,
             label: matchedRule?.label || `${unitDays} Days`,
             discountPct,
-            baseAmount: Number(itemBase.toFixed(2)),
-            discountAmount: Number(itemDiscount.toFixed(2)),
-            subtotal: Number(subtotal.toFixed(2))
+            baseAmount: itemBase,
+            discountAmount: itemDiscount,
+            subtotal
         };
     });
 
-    const subtotal = Math.max(0, Number((baseTotal - discountTotal).toFixed(2)));
-    const walletDeducted = useCouponWallet
-        ? Math.min(Math.max(0, Number(walletBalance || 0)), subtotal)
-        : 0;
-    const afterWalletAmount = Math.max(0, Number((subtotal - walletDeducted).toFixed(2)));
-    const vatPct = Math.max(0, Number(pricing.vatPct || 0) || 0);
-    const vatAmount = Number(((afterWalletAmount * vatPct) / 100).toFixed(2));
-    const payableAmount = Number((afterWalletAmount + vatAmount).toFixed(2));
+    const cleanBaseTotal = roundMoney(baseTotal);
+    const cleanDiscountTotal = roundMoney(discountTotal);
+    const totals = finalizePricingTotals(cleanBaseTotal - cleanDiscountTotal, pricing, useCouponWallet, walletBalance);
 
     return {
         items,
         totalDays,
-        baseTotal: Number(baseTotal.toFixed(2)),
-        discountTotal: Number(discountTotal.toFixed(2)),
-        subtotal,
-        walletDeducted: Number(walletDeducted.toFixed(2)),
-        afterWalletAmount,
-        vatPct,
-        vatAmount,
-        payableAmount,
-        calcMode: 'AFTER_WALLET'
+        baseTotal: cleanBaseTotal,
+        discountTotal: cleanDiscountTotal,
+        ...totals
     };
 }
 
+/**
+ * Corrected Lot Pricing Calculation
+ */
 function calculateLotWithRules(quantity = 10, pricing = {}, useCouponWallet = false, walletBalance = 0) {
-    const qty = Math.min(2000, Math.max(1, parseInt(quantity, 10) || 1));
-    const sortedSlabs = [...(pricing.lotRules || [])].sort((a, b) => Number(b.target_value || 0) - Number(a.target_value || 0));
-    const matchedSlab = sortedSlabs.find((s) => qty >= Number(s.target_value || 0)) || null;
+    const parsedQty = parseInt(quantity, 10);
+    const qty = Math.min(2000, Math.max(1, Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1));
+    const sortedSlabs = [...(pricing.lotRules || [])]
+        .sort((a, b) => toSafeNumber(b.target_value, 0) - toSafeNumber(a.target_value, 0));
+    const matchedSlab = sortedSlabs.find((s) => qty >= toSafeNumber(s.target_value, 0)) || null;
 
-    const discountPct = matchedSlab ? Math.max(0, Number(matchedSlab.rate_pct || 0) || 0) : 0;
-    const unitPrice = matchedSlab && Number(matchedSlab.base_amount || 0) > 0
-        ? Number(matchedSlab.base_amount)
-        : RATE_PER_MONTH;
+    const discountPct = matchedSlab ? Math.min(100, Math.max(0, toSafeNumber(matchedSlab.rate_pct, 0))) : 0;
+    const slabBase = matchedSlab ? toSafeNumber(matchedSlab.base_amount, 0) : 0;
+    const unitPrice = roundMoney(slabBase > 0 ? slabBase : RATE_PER_MONTH);
 
-    const baseTotal = Number((qty * unitPrice).toFixed(2));
-    const discountTotal = Number(((baseTotal * discountPct) / 100).toFixed(2));
-    const subtotal = Math.max(0, Number((baseTotal - discountTotal).toFixed(2)));
-
-    const walletDeducted = useCouponWallet
-        ? Math.min(Math.max(0, Number(walletBalance || 0)), subtotal)
-        : 0;
-    const afterWalletAmount = Math.max(0, Number((subtotal - walletDeducted).toFixed(2)));
-    const vatPct = Math.max(0, Number(pricing.vatPct || 0) || 0);
-    const vatAmount = Number(((afterWalletAmount * vatPct) / 100).toFixed(2));
-    const payableAmount = Number((afterWalletAmount + vatAmount).toFixed(2));
+    const baseTotal = roundMoney(qty * unitPrice);
+    const discountTotal = roundMoney((baseTotal * discountPct) / 100);
+    const totals = finalizePricingTotals(baseTotal - discountTotal, pricing, useCouponWallet, walletBalance);
 
     return {
         quantity: qty,
-        unitPrice: Number(unitPrice.toFixed(2)),
+        unitPrice,
         discountPct,
         baseTotal,
         discountTotal,
-        subtotal,
-        walletDeducted: Number(walletDeducted.toFixed(2)),
-        afterWalletAmount,
-        vatPct,
-        vatAmount,
-        payableAmount,
-        calcMode: 'AFTER_WALLET'
+        ...totals
     };
 }
 
+/**
+ * Corrected Single ID Pricing Calculation
+ */
 function calculateSingleIdWithRules(pricing = {}, useCouponWallet = false, walletBalance = 0) {
     const singleRule = pricing.singleRule || null;
-    const unitPrice = singleRule && Number(singleRule.base_amount || 0) > 0
-        ? Number(singleRule.base_amount)
-        : DEFAULT_SINGLE_ID_PRICE;
-    const discountPct = singleRule ? Math.max(0, Number(singleRule.rate_pct || 0) || 0) : 0;
+    const ruleBase = singleRule ? toSafeNumber(singleRule.base_amount, 0) : 0;
+    const unitPrice = roundMoney(ruleBase > 0 ? ruleBase : DEFAULT_SINGLE_ID_PRICE);
+    const discountPct = singleRule ? Math.min(100, Math.max(0, toSafeNumber(singleRule.rate_pct, 0))) : 0;
 
-    const baseTotal = Number(unitPrice.toFixed(2));
-    const discountTotal = Number(((baseTotal * discountPct) / 100).toFixed(2));
-    const subtotal = Math.max(0, Number((baseTotal - discountTotal).toFixed(2)));
-
-    const walletDeducted = useCouponWallet
-        ? Math.min(Math.max(0, Number(walletBalance || 0)), subtotal)
-        : 0;
-    const afterWalletAmount = Math.max(0, Number((subtotal - walletDeducted).toFixed(2)));
-    const vatPct = Math.max(0, Number(pricing.vatPct || 0) || 0);
-    const vatAmount = Number(((afterWalletAmount * vatPct) / 100).toFixed(2));
-    const payableAmount = Number((afterWalletAmount + vatAmount).toFixed(2));
+    const baseTotal = roundMoney(unitPrice);
+    const discountTotal = roundMoney((baseTotal * discountPct) / 100);
+    const totals = finalizePricingTotals(baseTotal - discountTotal, pricing, useCouponWallet, walletBalance);
 
     return {
         quantity: 1,
-        unitPrice: Number(unitPrice.toFixed(2)),
+        unitPrice,
         discountPct,
         baseTotal,
         discountTotal,
-        subtotal,
-        walletDeducted: Number(walletDeducted.toFixed(2)),
-        afterWalletAmount,
-        vatPct,
-        vatAmount,
-        payableAmount,
-        calcMode: 'AFTER_WALLET'
+        ...totals
     };
 }
 
@@ -916,7 +940,6 @@ export default async function handler(req, res) {
                     .eq('composite_user_id', compUserId);
                 if (error) throw error;
 
-                // ৩. Password Change Modal -> নতুন User Name ও নতুন Password ইমেইলে পাঠানো
                 await sendPasswordChangedEmail({
                     toEmail: actor.buyer_email,
                     newUserName,
@@ -1241,7 +1264,6 @@ export default async function handler(req, res) {
                 const { data: insertedRows, error } = await supabaseServer.from('accounts_master').insert(rows).select();
                 if (error) throw error;
 
-                // ২. Buy New Lot -> পেমেন্ট সাকসেস হওয়ার পর ক্রয়কৃত সব Sub User Name ও Password ইমেইলে পাঠানো
                 const buyerMail = payload.buyer_email || actor.buyer_email;
                 await sendNewLotEmail({
                     toEmail: buyerMail,
@@ -1329,7 +1351,6 @@ export default async function handler(req, res) {
 
                 await supabaseServer.from('accounts_master').update({ wallet_balance: sellerBalance }).eq('composite_user_id', compUserId);
 
-                // ৪. Sell New ID / Lot Item -> বিক্রিত আইডির User Name ও Password বায়ারের ইমেইলে পাঠানো
                 await sendSoldIdEmail({
                     toEmail: buyer_email,
                     buyerName: buyer_name,
@@ -1417,7 +1438,6 @@ export default async function handler(req, res) {
                     .single();
                 if (error) throw error;
 
-                // ১. Buy New ID -> পেমেন্ট গেটওয়ে সাকসেস হওয়ার পর User Name ও Password ইমেইলে পাঠানো
                 await sendNewLicenseEmail({
                     toEmail: email,
                     buyerName: name,
