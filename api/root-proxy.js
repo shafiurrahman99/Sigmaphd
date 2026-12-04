@@ -1195,11 +1195,15 @@ export default async function handler(req, res) {
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
+                    supabaseServer,
                     gatewayRef: payload.gateway_ref,
-                    expectedAmount: calc.payableAmount
+                    expectedAmount: calc.payableAmount,
+                    companyId: cid,
+                    compositeUserId: compUserId,
+                    contextType: 'BUY_LOT'
                 });
                 if (!gatewayInfo.verified) {
-                    return res.status(200).json({ success: false, message: 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                    return res.status(200).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
                 }
 
                 if (useWallet && calc.walletDeducted > 0) {
@@ -1370,11 +1374,15 @@ export default async function handler(req, res) {
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
+                    supabaseServer,
                     gatewayRef: payload.gateway_ref,
-                    expectedAmount: summary.payableAmount
+                    expectedAmount: summary.payableAmount,
+                    companyId: cid,
+                    compositeUserId: null,
+                    contextType: 'NEW_LICENSE'
                 });
                 if (!gatewayInfo.verified) {
-                    return res.status(200).json({ success: false, message: 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                    return res.status(200).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
                 }
 
                 const adminId = `${cid}_admin`;
@@ -1462,11 +1470,15 @@ export default async function handler(req, res) {
                 }
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
+                    supabaseServer,
                     gatewayRef: payload.gateway_ref || payload.trx_id,
-                    expectedAmount: calc.payableAmount
+                    expectedAmount: calc.payableAmount,
+                    companyId: cid,
+                    compositeUserId: compUserId,
+                    contextType: 'BUY_VALIDITY'
                 });
                 if (!gatewayInfo.verified) {
-                    return res.status(200).json({ success: false, message: 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                    return res.status(200).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
                 }
 
                 if (useWallet && calc.walletDeducted > 0) {
