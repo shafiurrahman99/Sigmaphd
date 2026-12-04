@@ -1,5 +1,12 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
+import { verifyAndConsumeGatewayPayment } from './payment-gateway.js';
+import {
+    sendNewLicenseEmail,
+    sendNewLotEmail,
+    sendPasswordChangedEmail,
+    sendSoldIdEmail
+} from './email-sender.js';
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -15,12 +22,6 @@ const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '',
 const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
 const SESSION_SECRET = process.env.SESSION_SECRET || 'CHANGE_THIS_IN_ENV';
-
-const GATEWAY_RUNTIME_CONFIG = {
-    gatewayCode: process.env.PAYMENT_GATEWAY_CODE || 'SANDBOX_READY',
-    merchantId: process.env.PAYMENT_GATEWAY_MERCHANT_ID || '',
-    webhookReady: true
-};
 
 function computeFixedCouponCode(userId, fallbackMobile = '') {
     const cleanUid = String(userId ?? '')
@@ -379,17 +380,6 @@ function calculateSingleIdWithRules(pricing = {}, useCouponWallet = false, walle
         vatAmount,
         payableAmount,
         calcMode: 'AFTER_WALLET'
-    };
-}
-
-function processOnlineGatewayHook(context = {}) {
-    const generatedRef = `GW-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    return {
-        gateway_code: GATEWAY_RUNTIME_CONFIG.gatewayCode,
-        merchant_id: GATEWAY_RUNTIME_CONFIG.merchantId || 'CONFIG_PENDING',
-        payment_method: 'Online Payment Gateway',
-        gateway_ref: context.gateway_ref || generatedRef,
-        status: 'READY_AND_ACCEPTED'
     };
 }
 
@@ -926,6 +916,13 @@ export default async function handler(req, res) {
                     .eq('composite_user_id', compUserId);
                 if (error) throw error;
 
+                // ৩. Password Change Modal -> নতুন User Name ও নতুন Password ইমেইলে পাঠানো
+                await sendPasswordChangedEmail({
+                    toEmail: actor.buyer_email,
+                    newUserName,
+                    newPassword: newPass
+                });
+
                 return res.status(200).json({
                     success: true,
                     message: `ইউজারনেম ও পাসওয়ার্ড আপডেট হয়েছে! (${actor.buyer_email || 'N/A'})`
@@ -1197,6 +1194,14 @@ export default async function handler(req, res) {
                 const currentWallet = Number(actor.wallet_balance || 0);
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
+                const gatewayInfo = await verifyAndConsumeGatewayPayment({
+                    gatewayRef: payload.gateway_ref,
+                    expectedAmount: calc.payableAmount
+                });
+                if (!gatewayInfo.verified) {
+                    return res.status(200).json({ success: false, message: 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                }
+
                 if (useWallet && calc.walletDeducted > 0) {
                     const nextWallet = Math.max(0, Number((currentWallet - calc.walletDeducted).toFixed(2)));
                     const { error: wErr } = await supabaseServer
@@ -1206,7 +1211,6 @@ export default async function handler(req, res) {
                     if (wErr) throw wErr;
                 }
 
-                const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref });
                 const rows = Array.from({ length: qty }, (_, i) => {
                     const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
                     const generatedUserName = `user_${Math.floor(1000 + Math.random() * 9000)}`;
@@ -1233,6 +1237,14 @@ export default async function handler(req, res) {
                 const { data: insertedRows, error } = await supabaseServer.from('accounts_master').insert(rows).select();
                 if (error) throw error;
 
+                // ২. Buy New Lot -> পেমেন্ট সাকসেস হওয়ার পর ক্রয়কৃত সব Sub User Name ও Password ইমেইলে পাঠানো
+                const buyerMail = payload.buyer_email || actor.buyer_email;
+                await sendNewLotEmail({
+                    toEmail: buyerMail,
+                    lotId,
+                    subAccounts: insertedRows || rows
+                });
+
                 return res.status(200).json({
                     success: true,
                     message: 'Lot purchased successfully via Online Payment Gateway.',
@@ -1249,7 +1261,7 @@ export default async function handler(req, res) {
 
                 const { data: soldItem, error: soldErr } = await supabaseServer
                     .from('accounts_master')
-                    .select('id, user_id, owner_id, status')
+                    .select('id, user_id, user_name, password, owner_id, status')
                     .eq('id', sold_item_id)
                     .eq('owner_id', compUserId)
                     .eq('status', 'In_Stock')
@@ -1312,6 +1324,15 @@ export default async function handler(req, res) {
                 }
 
                 await supabaseServer.from('accounts_master').update({ wallet_balance: sellerBalance }).eq('composite_user_id', compUserId);
+
+                // ৪. Sell New ID / Lot Item -> বিক্রিত আইডির User Name ও Password বায়ারের ইমেইলে পাঠানো
+                await sendSoldIdEmail({
+                    toEmail: buyer_email,
+                    buyerName: buyer_name,
+                    userName: updatedSoldItem?.user_name || soldItem.user_name,
+                    password: updatedSoldItem?.password || soldItem.password
+                });
+
                 return res.status(200).json({
                     success: true,
                     message: 'Sale and cashback processed.',
@@ -1347,7 +1368,14 @@ export default async function handler(req, res) {
                 const cid = String(company_id || '101');
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
-                const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref });
+
+                const gatewayInfo = await verifyAndConsumeGatewayPayment({
+                    gatewayRef: payload.gateway_ref,
+                    expectedAmount: summary.payableAmount
+                });
+                if (!gatewayInfo.verified) {
+                    return res.status(200).json({ success: false, message: 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                }
 
                 const adminId = `${cid}_admin`;
                 const generatedUserId = `user_${Date.now().toString().slice(-4)}_${Math.floor(100 + Math.random() * 900)}`;
@@ -1380,6 +1408,14 @@ export default async function handler(req, res) {
                     .select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance')
                     .single();
                 if (error) throw error;
+
+                // ১. Buy New ID -> পেমেন্ট গেটওয়ে সাকসেস হওয়ার পর User Name ও Password ইমেইলে পাঠানো
+                await sendNewLicenseEmail({
+                    toEmail: email,
+                    buyerName: name,
+                    userName: createdRow?.user_name || generatedUserName,
+                    password: generatedPassword
+                });
 
                 return res.status(200).json({
                     success: true,
@@ -1425,6 +1461,14 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
 
+                const gatewayInfo = await verifyAndConsumeGatewayPayment({
+                    gatewayRef: payload.gateway_ref || payload.trx_id,
+                    expectedAmount: calc.payableAmount
+                });
+                if (!gatewayInfo.verified) {
+                    return res.status(200).json({ success: false, message: 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                }
+
                 if (useWallet && calc.walletDeducted > 0) {
                     const nextWallet = Math.max(0, Number((walletBalance - calc.walletDeducted).toFixed(2)));
                     const { error: wErr } = await supabaseServer
@@ -1433,8 +1477,6 @@ export default async function handler(req, res) {
                         .eq('id', actor.id);
                     if (wErr) throw wErr;
                 }
-
-                const gatewayInfo = processOnlineGatewayHook({ gateway_ref: payload.gateway_ref || payload.trx_id });
 
                 const { data: reqRow, error: reqErr } = await supabaseServer
                     .from('validity_extension_requests')
