@@ -107,7 +107,7 @@
 
             <form onsubmit="handleMainSignIn(event)" class="space-y-4" autocomplete="off">
                 <div>
-                    <input type="text" id="mainUserName" required maxlength="64" pattern="[A-Za-z0-9_@.-]+" autocomplete="username" placeholder="Enter Username"
+                    <input type="text" id="mainUserName" required maxlength="64" pattern="[A-Za-z0-9_@.-]+" autocomplete="username" placeholder="Enter user_name"
                         class="w-full bg-[#080a0f] border border-slate-700/60 rounded-2xl py-3 px-4 text-emerald-400 font-medium tracking-wide focus:outline-none focus:border-emerald-500 transition-all text-sm">
                 </div>
                 <div>
@@ -125,7 +125,7 @@
                     <button type="button" onclick="openForgotPasswordModal()"
                         class="w-full bg-[#1a2130] hover:bg-slate-800 text-amber-400 border border-amber-500/30 font-bold py-3.5 px-3 rounded-2xl flex items-center justify-center space-x-1.5 transition-all active:scale-95 text-xs sm:text-sm cursor-pointer">
                         <i class="fa-solid fa-key"></i>
-                        <span>Forgot Password?</span>
+                        <span>Forgot Password</span>
                     </button>
                 </div>
             </form>
@@ -178,7 +178,7 @@
     </div>
 
     <!-- ================= GLOBAL / SHARED MODALS ================= -->
-    <!-- Forgot Password Recovery Modal (Mobile Number Hard Check -> Email Password Delivery) -->
+    <!-- Forgot Password Recovery Modal: 1. user_name -> 2. buyer_mobile (Cross-check accounts_master -> Send Email) -->
     <div id="forgotPasswordModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3.5 text-xs">
             <button type="button" onclick="closeForgotPasswordModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer">
@@ -191,22 +191,35 @@
                 </div>
                 <div>
                     <h3 class="text-base font-bold text-white">Password Recovery</h3>
-                    <p class="font-bengali text-[11px] text-slate-400">মোবাইল নম্বর যাচাই করে ইমেইলে পাসওয়ার্ড পাঠানো হবে</p>
+                    <p class="font-bengali text-[11px] text-slate-400">accounts_master ক্রস-চেক করে ইমেইলে পাসওয়ার্ড যাবে</p>
                 </div>
             </div>
 
             <form id="forgotPasswordForm" onsubmit="handleForgotPasswordSubmit(event)" novalidate class="space-y-3" autocomplete="off">
+                <!-- ১ম ধাপ: user_name -->
+                <div>
+                    <label for="recoveryUserNameInput" class="flex items-center justify-between text-slate-300 font-semibold mb-1">
+                        <span class="font-bengali">১. ইউজার নেম (user_name) <span class="text-rose-400">*</span></span>
+                        <span class="text-[10px] font-mono bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 px-1.5 py-0.5 rounded">user_name</span>
+                    </label>
+                    <input type="text" id="recoveryUserNameInput" required maxlength="64" autocomplete="username"
+                        oninput="validateRecoveryCredentialsHardCheck()"
+                        placeholder="Enter user_name"
+                        class="w-full bg-[#080a0f] border border-slate-700 focus:border-indigo-500 rounded-xl py-2.5 px-3 text-emerald-400 font-medium text-sm outline-none transition-all">
+                </div>
+
+                <!-- ২য় ধাপ: buyer_mobile -->
                 <div>
                     <label for="recoveryMobileInput" class="flex items-center justify-between text-slate-300 font-semibold mb-1">
-                        <span class="font-bengali">রেজিস্টার্ড মোবাইল নম্বর <span class="text-rose-400">*</span></span>
+                        <span class="font-bengali">২. মোবাইল নাম্বার (buyer_mobile) <span class="text-rose-400">*</span></span>
                         <span class="text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded">HARD CHECK</span>
                     </label>
                     <input type="tel" id="recoveryMobileInput" required maxlength="20" autocomplete="tel"
-                        oninput="validateRecoveryMobileHardCheck()"
+                        oninput="validateRecoveryCredentialsHardCheck()"
                         placeholder="e.g. 01XXXXXXXXX"
                         class="w-full bg-[#080a0f] border border-slate-700 focus:border-amber-500 rounded-xl py-2.5 px-3 text-emerald-400 font-mono text-sm outline-none transition-all">
                     <p id="recoveryMobileCheckMsg" class="font-bengali text-[11px] text-slate-400 mt-1">
-                        সঠিক মোবাইল নম্বর এন্ট্রি করুন (হার্ড চেকিং সক্রিয়)।
+                        প্রথমে user_name এবং এরপর buyer_mobile লিখে সাবমিট করুন।
                     </p>
                 </div>
 
@@ -215,7 +228,7 @@
                 <button type="submit" id="sendPasswordToEmailBtn"
                     class="w-full bg-[#0fa968] hover:bg-[#0c8e57] text-slate-950 font-extrabold py-3 rounded-xl flex items-center justify-center space-x-2 transition-all active:scale-95 cursor-pointer text-xs sm:text-sm">
                     <i class="fa-solid fa-envelope-circle-check"></i>
-                    <span class="font-bengali">ইমেইলে পাসওয়ার্ড পাঠান</span>
+                    <span class="font-bengali">ক্রস-চেক করে ইমেইলে পাসওয়ার্ড পাঠান</span>
                 </button>
             </form>
         </div>
@@ -497,59 +510,86 @@
     <!-- Hidden A4 Print Area -->
     <div id="a4MemoPrintArea" class="hidden"></div>
 
-    <!-- Forgot Password Modal Controller (Hard Mobile Check + Email Recovery Hook) -->
+    <!-- Forgot Password Modal Controller (1. user_name -> 2. buyer_mobile Cross-Check) -->
     <script>
         (function initForgotPasswordModal() {
             const MOBILE_HARD_REGEX = /^(?:\+?88)?01[3-9]\d{8}$/;
+            const USER_NAME_REGEX = /^[A-Za-z0-9_@.-]{2,64}$/;
 
             function normalizePhone(raw) {
                 return String(raw || '').replace(/[\s\-()]/g, '').trim();
             }
 
-            window.validateRecoveryMobileHardCheck = function validateRecoveryMobileHardCheck() {
-                const input = document.getElementById('recoveryMobileInput');
+            function normalizeUserName(raw) {
+                return String(raw || '').trim();
+            }
+
+            window.validateRecoveryCredentialsHardCheck = function validateRecoveryCredentialsHardCheck() {
+                const userInput = document.getElementById('recoveryUserNameInput');
+                const mobileInput = document.getElementById('recoveryMobileInput');
                 const msgEl = document.getElementById('recoveryMobileCheckMsg');
-                if (!input || !msgEl) return false;
+                if (!userInput || !mobileInput || !msgEl) return false;
 
-                const cleaned = normalizePhone(input.value);
-                if (!cleaned) {
-                    input.classList.remove('border-emerald-500', 'border-rose-500');
-                    input.classList.add('border-slate-700');
+                const cleanUserName = normalizeUserName(userInput.value);
+                const cleanedMobile = normalizePhone(mobileInput.value);
+
+                const isUserNameValid = USER_NAME_REGEX.test(cleanUserName);
+                const isMobileValid = MOBILE_HARD_REGEX.test(cleanedMobile);
+
+                userInput.classList.remove('border-slate-700', 'border-emerald-500', 'border-rose-500');
+                userInput.classList.add(!cleanUserName ? 'border-slate-700' : (isUserNameValid ? 'border-emerald-500' : 'border-rose-500'));
+
+                mobileInput.classList.remove('border-slate-700', 'border-emerald-500', 'border-rose-500');
+                mobileInput.classList.add(!cleanedMobile ? 'border-slate-700' : (isMobileValid ? 'border-emerald-500' : 'border-rose-500'));
+
+                if (!cleanUserName && !cleanedMobile) {
                     msgEl.className = 'font-bengali text-[11px] text-slate-400 mt-1';
-                    msgEl.textContent = 'সঠিক মোবাইল নম্বর এন্ট্রি করুন (হার্ড চেকিং সক্রিয়)।';
+                    msgEl.textContent = 'প্রথমে user_name এবং এরপর buyer_mobile লিখে সাবমিট করুন।';
                     return false;
                 }
 
-                if (MOBILE_HARD_REGEX.test(cleaned)) {
-                    input.classList.remove('border-slate-700', 'border-rose-500');
-                    input.classList.add('border-emerald-500');
-                    msgEl.className = 'font-bengali text-[11px] text-emerald-400 mt-1';
-                    msgEl.textContent = 'মোবাইল নম্বর ফরম্যাট সঠিক (Hard Check Passed)।';
-                    return true;
-                } else {
-                    input.classList.remove('border-slate-700', 'border-emerald-500');
-                    input.classList.add('border-rose-500');
+                if (!isUserNameValid) {
                     msgEl.className = 'font-bengali text-[11px] text-rose-400 mt-1';
-                    msgEl.textContent = 'হার্ড চেক ব্যর্থ: সঠিক 11-ডিজিট মোবাইল নম্বর (যেমন 017XXXXXXXX) দিন।';
+                    msgEl.textContent = 'সঠিক user_name দিন (কমপক্ষে ২ অক্ষর, স্পেস ছাড়া)।';
                     return false;
                 }
+
+                if (!isMobileValid) {
+                    msgEl.className = 'font-bengali text-[11px] text-rose-400 mt-1';
+                    msgEl.textContent = 'হার্ড চেক ব্যর্থ: সঠিক 11-ডিজিট buyer_mobile (যেমন 017XXXXXXXX) দিন।';
+                    return false;
+                }
+
+                msgEl.className = 'font-bengali text-[11px] text-emerald-400 mt-1';
+                msgEl.textContent = 'user_name এবং buyer_mobile ফরম্যাট সঠিক (Hard Check Passed)।';
+                return true;
             };
 
             window.openForgotPasswordModal = function openForgotPasswordModal() {
                 const modal = document.getElementById('forgotPasswordModal');
-                const input = document.getElementById('recoveryMobileInput');
+                const userInput = document.getElementById('recoveryUserNameInput');
+                const mobileInput = document.getElementById('recoveryMobileInput');
+                const mainUserEl = document.getElementById('mainUserName');
                 const statusBox = document.getElementById('recoveryStatusBox');
+
                 if (statusBox) {
                     statusBox.classList.add('hidden');
                     statusBox.textContent = '';
                 }
-                if (input) {
-                    input.value = '';
-                    validateRecoveryMobileHardCheck();
+                if (userInput) {
+                    userInput.value = (mainUserEl && mainUserEl.value) ? mainUserEl.value.trim() : '';
                 }
+                if (mobileInput) {
+                    mobileInput.value = '';
+                }
+                validateRecoveryCredentialsHardCheck();
+
                 if (modal) {
                     modal.classList.remove('hidden');
-                    setTimeout(() => input && input.focus(), 50);
+                    setTimeout(() => {
+                        if (userInput && !userInput.value) userInput.focus();
+                        else if (mobileInput) mobileInput.focus();
+                    }, 50);
                 }
             };
 
@@ -560,50 +600,54 @@
 
             window.handleForgotPasswordSubmit = async function handleForgotPasswordSubmit(event) {
                 if (event) event.preventDefault();
-                const input = document.getElementById('recoveryMobileInput');
+                const userInput = document.getElementById('recoveryUserNameInput');
+                const mobileInput = document.getElementById('recoveryMobileInput');
                 const statusBox = document.getElementById('recoveryStatusBox');
                 const submitBtn = document.getElementById('sendPasswordToEmailBtn');
-                const cleanedMobile = normalizePhone(input ? input.value : '');
 
-                if (!validateRecoveryMobileHardCheck() || !MOBILE_HARD_REGEX.test(cleanedMobile)) {
+                const cleanUserName = normalizeUserName(userInput ? userInput.value : '');
+                const cleanedMobile = normalizePhone(mobileInput ? mobileInput.value : '');
+
+                if (!validateRecoveryCredentialsHardCheck() || !USER_NAME_REGEX.test(cleanUserName) || !MOBILE_HARD_REGEX.test(cleanedMobile)) {
                     if (typeof window.showToast === 'function') {
-                        window.showToast('সঠিক মোবাইল নম্বর দিন (Hard Check Failed)', 'error');
+                        window.showToast('সঠিক user_name ও buyer_mobile দিন (Hard Check Failed)', 'error');
                     }
-                    if (input) input.focus();
+                    if (userInput && !USER_NAME_REGEX.test(cleanUserName)) userInput.focus();
+                    else if (mobileInput) mobileInput.focus();
                     return;
                 }
 
                 if (statusBox) {
                     statusBox.classList.remove('hidden');
                     statusBox.className = 'bg-[#080a0f] border border-amber-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-amber-300';
-                    statusBox.textContent = 'মোবাইল নম্বর যাচাই করা হচ্ছে এবং ইমেইলে পাসওয়ার্ড পাঠানো হচ্ছে...';
+                    statusBox.textContent = 'accounts_master টেবিলে user_name ও buyer_mobile ক্রস-চেক করা হচ্ছে...';
                 }
                 if (submitBtn) submitBtn.disabled = true;
 
                 try {
-                    if (typeof window.requestPasswordRecoveryByMobile === 'function') {
-                        const result = await window.requestPasswordRecoveryByMobile(cleanedMobile);
+                    if (typeof window.requestPasswordRecovery === 'function') {
+                        const result = await window.requestPasswordRecovery({
+                            user_name: cleanUserName,
+                            buyer_mobile: cleanedMobile
+                        });
                         if (statusBox) {
                             statusBox.className = 'bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-emerald-300';
                             statusBox.textContent = (result && result.message)
                                 ? result.message
-                                : 'মোবাইল নম্বর যাচাই সফল হয়েছে। আপনার রেজিস্টার্ড ইমেইলে পাসওয়ার্ড পাঠানো হয়েছে।';
+                                : `(${cleanUserName}) ও মোবাইল নম্বর ক্রস-চেক সফল। আপনার রেজিস্টার্ড ইমেইলে পাসওয়ার্ড পাঠানো হয়েছে।`;
                         }
                         if (typeof window.showToast === 'function') {
                             window.showToast('ইমেইলে পাসওয়ার্ড পাঠানো হয়েছে!', 'success');
                         }
                     } else {
-                        if (statusBox) {
-                            statusBox.className = 'bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-emerald-300';
-                            statusBox.textContent = `মোবাইল নম্বর (${cleanedMobile}) হার্ড চেক পাস করেছে। ব্যাকএন্ড (requestPasswordRecoveryByMobile) কানেক্ট করলে ইমেইলে পাসওয়ার্ড যাবে।`;
-                        }
+                        throw new Error('requestPasswordRecovery ফাংশন পাওয়া যায়নি। script.js চেক করুন।');
                     }
                 } catch (err) {
                     if (statusBox) {
                         statusBox.className = 'bg-rose-950/40 border border-rose-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-rose-300';
                         statusBox.textContent = (err && err.message)
                             ? err.message
-                            : 'মোবাইল নম্বর মেলেনি বা পাসওয়ার্ড পাঠানো যায়নি।';
+                            : 'user_name বা buyer_mobile মেলেনি অথবা পাসওয়ার্ড পাঠানো যায়নি।';
                     }
                     if (typeof window.showToast === 'function') {
                         window.showToast('পাসওয়ার্ড রিকভারি ব্যর্থ হয়েছে', 'error');
