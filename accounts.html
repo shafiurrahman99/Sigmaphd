@@ -464,6 +464,51 @@
                 document.body.classList.add('in-iframe');
             }
 
+            if (typeof window.setDatabaseCouponCode !== 'function') {
+                window.setDatabaseCouponCode = function (code) {
+                    const clean = String(code || '').trim();
+                    if (!clean) return;
+                    if (typeof window.syncFixedCouponUI === 'function') {
+                        window.syncFixedCouponUI(clean);
+                    } else {
+                        const badge = document.getElementById('userCouponCode');
+                        if (badge) badge.textContent = clean;
+                        const sellInput = document.getElementById('sellCouponCodeInput');
+                        if (sellInput) sellInput.value = clean;
+                    }
+                };
+            }
+
+            const baseLogOut = window.handleLogOut;
+            window.handleLogOut = function () {
+                if (typeof baseLogOut === 'function') {
+                    baseLogOut();
+                } else {
+                    try {
+                        localStorage.removeItem('sigma_session_token');
+                        localStorage.removeItem('sigma_renewal_token');
+                        localStorage.removeItem('composite_user_id');
+                        sessionStorage.clear();
+                    } catch (_) {}
+                }
+
+                if (isEmbedded && window.parent) {
+                    try {
+                        window.parent.postMessage({
+                            channel: CHANNEL,
+                            type: 'LOGOUT'
+                        }, TRUSTED_ORIGIN);
+                    } catch (_) {}
+
+                    try {
+                        if (window.top && window.top !== window && window.top.location.origin === TRUSTED_ORIGIN) {
+                            window.top.document.getElementById('page2')?.classList.add('hidden');
+                            window.top.document.getElementById('page1')?.classList.remove('hidden');
+                        }
+                    } catch (_) {}
+                }
+            };
+
             function emitHeightToParent() {
                 if (!isEmbedded || !window.parent) return;
                 const shell = document.getElementById('accounts-module-shell');
