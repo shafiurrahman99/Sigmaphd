@@ -23,6 +23,60 @@ const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
 const SESSION_SECRET = process.env.SESSION_SECRET || 'CHANGE_THIS_IN_ENV';
 
+function generateStrongPassword8(length = 8) {
+    const targetLength = Math.max(8, Number(length) || 8);
+    const upperChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lowerChars = 'abcdefghijkmnopqrstuvwxyz';
+    const numberChars = '23456789';
+    const symbolChars = '@#$%&*!?';
+    const allChars = upperChars + lowerChars + numberChars + symbolChars;
+
+    function pickRandom(pool) {
+        const idx = crypto.randomInt(0, pool.length);
+        return pool[idx];
+    }
+
+    const chars = [
+        pickRandom(upperChars),
+        pickRandom(lowerChars),
+        pickRandom(numberChars),
+        pickRandom(symbolChars)
+    ];
+
+    while (chars.length < targetLength) {
+        chars.push(pickRandom(allChars));
+    }
+
+    for (let i = chars.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(0, i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+
+    return chars.join('');
+}
+
+function isStrongPassword8(pw) {
+    const str = String(pw ?? '');
+    return (
+        str.length >= 8 &&
+        /[A-Z]/.test(str) &&
+        /[a-z]/.test(str) &&
+        /[0-9]/.test(str) &&
+        /[^A-Za-z0-9]/.test(str)
+    );
+}
+
+function normalizePhoneDigits(phone) {
+    const digits = String(phone ?? '').replace(/\D/g, '');
+    if (digits.startsWith('880') && digits.length > 10) {
+        return digits.slice(3);
+    }
+    if (digits.startsWith('0') && digits.length === 11) {
+        return digits.slice(1);
+    }
+    return digits;
+}
+
 function toSafeNumber(val, fallback = 0) {
     const num = Number(val);
     return Number.isFinite(num) ? num : fallback;
@@ -601,8 +655,15 @@ export default async function handler(req, res) {
     try {
         const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
         const { action, company_id = '101', payload = {} } = body;
+        const srcPayload = (payload && Object.keys(payload).length > 0) ? payload : body;
 
-        const publicActions = ['auth_login', 'authenticate_user', 'register_new_license', 'preview_single_license'];
+        const publicActions = [
+            'auth_login',
+            'authenticate_user',
+            'register_new_license',
+            'preview_single_license',
+            'recover_password'
+        ];
         const validityAllowedActions = [
             'open_extend_validity_modal',
             'get_extend_validity_cart',
@@ -612,7 +673,7 @@ export default async function handler(req, res) {
 
         let authCtx = null;
         if (!publicActions.includes(action)) {
-            authCtx = await getAuthorizedAccount(req, body, payload, validityAllowedActions.includes(action));
+            authCtx = await getAuthorizedAccount(req, body, srcPayload, validityAllowedActions.includes(action));
             if (authCtx.error) {
                 return res.status(401).json({
                     success: false,
@@ -633,6 +694,67 @@ export default async function handler(req, res) {
         const compUserId = actor?.composite_user_id;
 
         switch (action) {
+            case 'recover_password': {
+                const userName = String(srcPayload.user_name || srcPayload.username || '').trim();
+                const buyerMobile = String(srcPayload.buyer_mobile || srcPayload.mobile || '').trim();
+                const cid = String(srcPayload.company_id || company_id || '101').trim() || '101';
+
+                if (!userName || !buyerMobile) {
+                    return res.status(200).json({
+                        success: false,
+                        ok: false,
+                        error: 'user_name এবং buyer_mobile দুটোই আবশ্যক।'
+                    });
+                }
+
+                const { data: candidates, error: recErr } = await supabaseServer
+                    .from('accounts_master')
+                    .select('id, user_id, user_name, password, buyer_email, buyer_mobile, status')
+                    .eq('company_id', cid)
+                    .ilike('user_name', userName);
+
+                if (recErr) throw recErr;
+
+                const reqDigits = normalizePhoneDigits(buyerMobile);
+                const matched = (candidates || []).find((acc) => {
+                    const accDigits = normalizePhoneDigits(acc.buyer_mobile);
+                    return (
+                        String(acc.buyer_mobile || '').trim() === buyerMobile ||
+                        (reqDigits.length >= 7 && accDigits.endsWith(reqDigits.slice(-10)))
+                    );
+                });
+
+                if (!matched) {
+                    return res.status(200).json({
+                        success: false,
+                        ok: false,
+                        error: 'প্রদত্ত ইউজারনেম এবং মোবাইল নম্বরের সাথে কোনো অ্যাকাউন্ট মিলেনি।'
+                    });
+                }
+
+                if (matched.buyer_email && isValidEmailFormat(matched.buyer_email)) {
+                    try {
+                        await sendPasswordChangedEmail({
+                            toEmail: matched.buyer_email,
+                            newUserName: matched.user_name,
+                            newPassword: matched.password
+                        });
+                    } catch (mailErr) {
+                        console.error('[PASSWORD RECOVERY EMAIL ERROR]:', mailErr);
+                    }
+                }
+
+                return res.status(200).json({
+                    success: true,
+                    ok: true,
+                    message: matched.buyer_email
+                        ? `পাসওয়ার্ড রিকভারি তথ্য রেজিস্টার্ড ইমেইল (${matched.buyer_email}) এ পাঠানো হয়েছে।`
+                        : 'অ্যাকাউন্ট ভেরিফাই হয়েছে।',
+                    user_name: matched.user_name,
+                    buyer_email: matched.buyer_email || null
+                });
+            }
+
             case 'auth_login': {
                 const username = String(payload.username || payload.user_name || '').trim();
                 const password = String(payload.password || '').trim();
@@ -1238,6 +1360,9 @@ export default async function handler(req, res) {
                     if (wErr) throw wErr;
                 }
 
+                const requestedPw = String(payload.password || payload.default_password || '').trim();
+                const lotPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
+
                 const rows = Array.from({ length: qty }, (_, i) => {
                     const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
                     const generatedUserName = `user_${Math.floor(1000 + Math.random() * 9000)}`;
@@ -1245,7 +1370,7 @@ export default async function handler(req, res) {
                         company_id: cid,
                         user_id: generatedUserId,
                         user_name: generatedUserName,
-                        password: 'pass' + Math.floor(1000 + Math.random() * 9000),
+                        password: lotPassword,
                         coupon_code: computeFixedCouponCode(generatedUserId),
                         role: 'User',
                         status: 'In_Stock',
@@ -1274,6 +1399,8 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: 'Lot purchased successfully via Online Payment Gateway.',
+                    password: lotPassword,
+                    default_password: lotPassword,
                     summary: calc,
                     gateway: gatewayInfo,
                     created_count: (insertedRows || []).length,
@@ -1409,7 +1536,8 @@ export default async function handler(req, res) {
                 const adminId = `${cid}_admin`;
                 const generatedUserId = `user_${Date.now().toString().slice(-4)}_${Math.floor(100 + Math.random() * 900)}`;
                 const generatedUserName = `user_${Math.floor(1000 + Math.random() * 9000)}`;
-                const generatedPassword = `pass${Math.floor(1000 + Math.random() * 9000)}`;
+                const requestedPw = String(payload.password || payload.initial_password || '').trim();
+                const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
                 const couponCode = computeFixedCouponCode(generatedUserId, mobile);
 
                 const { data: createdRow, error } = await supabaseServer
@@ -1448,10 +1576,12 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: 'Single license request submitted via Online Payment Gateway.',
+                    password: generatedPassword,
                     data: createdRow,
                     processed_account: {
                         user_id: createdRow?.user_id || generatedUserId,
                         user_name: createdRow?.user_name || generatedUserName,
+                        password: generatedPassword,
                         coupon_code: createdRow?.coupon_code || couponCode,
                         status: createdRow?.status || 'Pending',
                         request_type: 'Single'
