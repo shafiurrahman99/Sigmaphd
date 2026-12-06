@@ -709,7 +709,7 @@ export default async function handler(req, res) {
 
                 const { data: candidates, error: recErr } = await supabaseServer
                     .from('accounts_master')
-                    .select('id, user_id, user_name, password, buyer_email, buyer_mobile, status')
+                    .select('id, user_id, user_name, password, buyer_email, buyer_mobile, status, token_version')
                     .eq('company_id', cid)
                     .ilike('user_name', userName);
 
@@ -732,13 +732,32 @@ export default async function handler(req, res) {
                     });
                 }
 
-                if (matched.buyer_email && isValidEmailFormat(matched.buyer_email)) {
+                const nextPassword = generateStrongPassword8(8);
+                const nextTokenVersion = Number(matched.token_version || 1) + 1;
+
+                const { data: updatedAcc, error: updErr } = await supabaseServer
+                    .from('accounts_master')
+                    .update({
+                        password: nextPassword,
+                        token_version: nextTokenVersion
+                    })
+                    .eq('id', matched.id)
+                    .select('id, user_id, user_name, buyer_email, buyer_mobile')
+                    .single();
+
+                if (updErr) throw updErr;
+
+                const targetEmail = updatedAcc?.buyer_email || matched.buyer_email;
+                let emailSent = false;
+
+                if (targetEmail && isValidEmailFormat(targetEmail)) {
                     try {
                         await sendPasswordChangedEmail({
-                            toEmail: matched.buyer_email,
-                            newUserName: matched.user_name,
-                            newPassword: matched.password
+                            toEmail: targetEmail,
+                            newUserName: updatedAcc?.user_name || matched.user_name,
+                            newPassword: nextPassword
                         });
+                        emailSent = true;
                     } catch (mailErr) {
                         console.error('[PASSWORD RECOVERY EMAIL ERROR]:', mailErr);
                     }
@@ -747,11 +766,13 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     ok: true,
-                    message: matched.buyer_email
-                        ? `পাসওয়ার্ড রিকভারি তথ্য রেজিস্টার্ড ইমেইল (${matched.buyer_email}) এ পাঠানো হয়েছে।`
-                        : 'অ্যাকাউন্ট ভেরিফাই হয়েছে।',
-                    user_name: matched.user_name,
-                    buyer_email: matched.buyer_email || null
+                    password_reset: true,
+                    email_sent: emailSent,
+                    message: emailSent
+                        ? `নতুন পাসওয়ার্ড সেট করা হয়েছে এবং রেজিস্টার্ড ইমেইল (${targetEmail}) এ পাঠানো হয়েছে।`
+                        : 'নতুন পাসওয়ার্ড সেট করা হয়েছে।',
+                    user_name: updatedAcc?.user_name || matched.user_name,
+                    buyer_email: targetEmail || null
                 });
             }
 
