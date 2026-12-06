@@ -50,6 +50,83 @@ let privateMessagesMap = {};
 const expandedSummaryYears = {};
 const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+/* =========================================================================
+ * STRONG PASSWORD GENERATOR (8 CHARS: UPPER + LOWER + NUMBER + SYMBOL)
+ * ========================================================================= */
+function generateStrongPassword8(length = 8) {
+    const targetLength = Math.max(8, Number(length) || 8);
+    const upperChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lowerChars = 'abcdefghijkmnopqrstuvwxyz';
+    const numberChars = '23456789';
+    const symbolChars = '@#$%&*!?';
+    const allChars = upperChars + lowerChars + numberChars + symbolChars;
+
+    function pickRandom(pool) {
+        if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+            const arr = new Uint32Array(1);
+            crypto.getRandomValues(arr);
+            return pool[arr[0] % pool.length];
+        }
+        return pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    const chars = [
+        pickRandom(upperChars),
+        pickRandom(lowerChars),
+        pickRandom(numberChars),
+        pickRandom(symbolChars)
+    ];
+
+    while (chars.length < targetLength) {
+        chars.push(pickRandom(allChars));
+    }
+
+    for (let i = chars.length - 1; i > 0; i--) {
+        let j;
+        if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+            const arr = new Uint32Array(1);
+            crypto.getRandomValues(arr);
+            j = arr[0] % (i + 1);
+        } else {
+            j = Math.floor(Math.random() * (i + 1));
+        }
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+
+    return chars.join('');
+}
+
+window.generateStrongPassword8 = generateStrongPassword8;
+
+/* =========================================================================
+ * FORGOT PASSWORD RECOVERY (user_name + buyer_mobile -> Email)
+ * ========================================================================= */
+window.requestPasswordRecovery = async function requestPasswordRecovery({ user_name, buyer_mobile }) {
+    const cleanUserName = sanitizeTextInput(user_name || '', 64);
+    const cleanMobile = sanitizeTextInput(buyer_mobile || '', 25);
+
+    if (!cleanUserName || !cleanMobile) {
+        throw new Error('user_name এবং buyer_mobile দুটোই আবশ্যক।');
+    }
+
+    const res = await fetch(PROXY_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            action: 'recover_password',
+            company_id: GLOBAL_COMPANY_ID,
+            user_name: cleanUserName,
+            buyer_mobile: cleanMobile
+        })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false || data.success === false) {
+        throw new Error(data.error || data.message || 'user_name এবং buyer_mobile ক্রস-চেক ব্যর্থ হয়েছে।');
+    }
+    return data;
+};
+
 function escapeHtml(val) {
     return String(val ?? '')
         .replace(/&/g, '&amp;')
@@ -771,12 +848,27 @@ function handleLogOut() {
     currentCompositeUserId = '';
     currentFixedCouponCode = '';
     currentWalletBalance = 0;
+    activePrivatePartner = null;
     window.ACTIVE_COMPOSITE_USER_ID = '';
     setSessionToken('', false);
     clearRenewalToken();
     setFullScreenValidityModalMode(false);
     closeModal('buyValidityModal');
+    closeModal('myChatModal');
+    closeModal('cashMemoModal');
+    closeModal('forgotPasswordModal');
     hideWaitForAdminApprovalFullScreen();
+
+    if (document.getElementById('currentLoggedInUser')) {
+        document.getElementById('currentLoggedInUser').textContent = '';
+    }
+    if (document.getElementById('mainUserName')) {
+        document.getElementById('mainUserName').value = '';
+    }
+    if (document.getElementById('mainUserPassword')) {
+        document.getElementById('mainUserPassword').value = '';
+    }
+
     try {
         localStorage.removeItem('sigma_session_token');
         localStorage.removeItem('sigma_renewal_token');
@@ -1341,6 +1433,7 @@ async function handleCashPayLot() {
     const useWallet = Boolean(document.getElementById('useLotWalletCheckbox')?.checked);
     if (!lotNo) { showToast('Lot ID পাওয়া যায়নি।', 'warn'); return; }
 
+    const strongLotPassword = generateStrongPassword8(8);
     const amount = Number(latestLotSummary?.payableAmount ?? 0);
     const gw = await triggerOnlinePaymentGateway('LOT', amount, { lot_id: lotNo, quantity: qty });
     if (!gw?.success) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
@@ -1348,6 +1441,8 @@ async function handleCashPayLot() {
     const res = await callBackendApi('buy_lot', {
         lot_id: lotNo,
         quantity: qty,
+        password: strongLotPassword,
+        default_password: strongLotPassword,
         use_coupon_wallet: useWallet,
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
         gateway_ref: gw.gateway_ref
@@ -1355,7 +1450,8 @@ async function handleCashPayLot() {
     if (res?.success) {
         closeBuyLotModal();
         await loadAllDatabaseRecords();
-        showToast(`${lotNo} লটের ${qty}টি আইডি (${SIGMA_GATEWAY_CONFIG.gatewayLabel}) যুক্ত হয়েছে!`);
+        const savedPw = res.password || res.default_password || strongLotPassword;
+        showToast(`${lotNo} লটের ${qty}টি আইডি যুক্ত হয়েছে! Password: ${savedPw}`);
     } else showToast(res?.message || 'লট ক্রয় ব্যর্থ হয়েছে।', 'error');
 }
 
@@ -1593,6 +1689,7 @@ async function handleLandingBuySubmit(e) {
         return;
     }
 
+    const strongNewIdPassword = generateStrongPassword8(8);
     const preview = await refreshSingleLicensePreview();
     const gw = await triggerOnlinePaymentGateway('SINGLE_ID', preview.payableAmount, { buyer_mobile: mobile });
     if (!gw?.success) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
@@ -1601,20 +1698,23 @@ async function handleLandingBuySubmit(e) {
         name,
         mobile,
         email,
+        password: strongNewIdPassword,
+        initial_password: strongNewIdPassword,
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
         gateway_ref: gw.gateway_ref
     });
     if (res?.success) {
         const createdAcc = res.processed_account || res.data || null;
+        const createdPw = createdAcc?.password || res.password || strongNewIdPassword;
         document.getElementById('buyLicenseLandingModal')?.querySelector('form')?.reset();
         closeBuyLicenseLandingModal();
         if (createdAcc?.user_name || createdAcc?.user_id) {
             showToast(
-                `নতুন সিঙ্গেল আইডি (${createdAcc.user_name || createdAcc.user_id}) ডাটাবেজে যুক্ত হয়েছে!`,
+                `নতুন সিঙ্গেল আইডি (${createdAcc.user_name || createdAcc.user_id}) যুক্ত হয়েছে! Password: ${createdPw}`,
                 'success'
             );
         } else {
-            showToast('নতুন সিঙ্গেল আইডির আবেদন ও অনলাইন গেটওয়ে পেমেন্ট সম্পন্ন হয়েছে!');
+            showToast(`নতুন সিঙ্গেল আইডি সম্পন্ন হয়েছে! Password: ${createdPw}`);
         }
     } else {
         showToast(res?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
@@ -1895,6 +1995,8 @@ window.addEventListener('message', (event) => {
         if (activeId) syncCompositeIdToIframe(activeId);
     } else if (data.type === 'TOAST' && data.message) {
         showToast(data.message, data.variant || 'success');
+    } else if (data.type === 'LOGOUT') {
+        handleLogOut();
     }
 });
 
