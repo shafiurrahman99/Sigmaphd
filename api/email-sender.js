@@ -132,7 +132,19 @@ export async function sendPasswordChangedEmail({ toEmail, newUserName, newPasswo
 }
 
 /**
- * ৪. process_id_sale_cashback (Sell New ID / Lot Item) -> বিক্রিত/অ্যাক্টিভেটেড আইডির User Name ও Password
+ * ৪. recover_password (Forget Password Modal) -> রিসেট হওয়া নতুন User Name ও নতুন Password
+ */
+export async function sendPasswordRecoveryEmail({ toEmail, userName, newPassword }) {
+    return sendSystemEmail({
+        to: toEmail,
+        subject: 'আপনার অ্যাকাউন্টের নতুন পাসওয়ার্ড রিসেট হয়েছে',
+        text: `আপনার পাসওয়ার্ড রিকভারি অনুরোধের প্রেক্ষিতে নতুন পাসওয়ার্ড সেট করা হয়েছে।\nUser Name: ${userName}\nNew Password: ${newPassword}`,
+        html: `<p>আপনার পাসওয়ার্ড রিকভারি অনুরোধের প্রেক্ষিতে নতুন পাসওয়ার্ড সেট করা হয়েছে।</p><p><b>User Name:</b> <code>${escapeHtml(userName)}</code><br><b>New Password:</b> <code>${escapeHtml(newPassword)}</code></p>`
+    });
+}
+
+/**
+ * ৫. process_id_sale_cashback (Sell New ID / Lot Item) -> বিক্রিত/অ্যাক্টিভেটেড আইডির User Name ও Password
  */
 export async function sendSoldIdEmail({ toEmail, buyerName, userName, password }) {
     return sendSystemEmail({
