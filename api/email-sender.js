@@ -10,15 +10,9 @@ const MAIL_SENDER_NAME = (
     'Sigma PhD'
 ).trim();
 
-// ১. Primary: Brevo (দৈনিক ৩০০ লিমিট)
-const BREVO_API_KEY = (
-    process.env.SIGMAPHD_BREVO_API_KEY ||
-    process.env.BREVO_API_KEY ||
-    ''
-).trim();
-const BREVO_DAILY_LIMIT = Number(process.env.BREVO_DAILY_LIMIT || 300);
+const FETCH_TIMEOUT_MS = Number(process.env.MAIL_FETCH_TIMEOUT_MS || 8000);
 
-// ২. Secondary: Mailjet (দৈনিক ২০০ লিমিট)
+// ১. Primary: Mailjet (দৈনিক ২০০ লিমিট)
 const MAILJET_API_KEY = (
     process.env.SIGMAPHD_MAILJET_API_KEY ||
     process.env.MAILJET_API_KEY ||
@@ -31,18 +25,18 @@ const MAILJET_SECRET_KEY = (
 ).trim();
 const MAILJET_DAILY_LIMIT = Number(process.env.MAILJET_DAILY_LIMIT || 200);
 
-// ৩. Tertiary (Third Fallback): Resend
+// ২. Secondary (Fallback): Resend
 const RESEND_API_KEY = (
+    process.env.SIGMAPHD_RESEND_API_KEY ||
+    process.env.RESEND_API_KEY ||
     process.env.SIGMAPHD_MAIL_API_KEY ||
     process.env.MAIL_API_KEY ||
-    process.env.RESEND_API_KEY ||
     ''
 ).trim();
 
-// দৈনিক ব্যবহার ট্র্যাকার
+// দৈনিক ব্যবহার ট্র্যাকার (Mailjet)
 const dailyUsage = {
     dateKey: '',
-    brevoCount: 0,
     mailjetCount: 0
 };
 
@@ -54,13 +48,16 @@ function syncUsageDate() {
     const today = getTodayKey();
     if (dailyUsage.dateKey !== today) {
         dailyUsage.dateKey = today;
-        dailyUsage.brevoCount = 0;
         dailyUsage.mailjetCount = 0;
     }
 }
 
 function isValidEmail(email) {
     return /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(String(email || '').trim());
+}
+
+function sanitizeSubject(subject) {
+    return String(subject || '').replace(/[\r\n]+/g, ' ').trim();
 }
 
 function escapeHtml(str) {
@@ -76,45 +73,14 @@ function getCleanSenderName() {
     return (MAIL_SENDER_NAME || 'Sigma PhD').replace(/["<>]/g, '').trim() || 'Sigma PhD';
 }
 
-// ধাপ ১: Brevo
-async function sendViaBrevo({ to, subject, text, html }) {
-    if (!BREVO_API_KEY || !MAIL_FROM) {
-        return { ok: false, provider: 'brevo', reason: 'BREVO_NOT_CONFIGURED' };
-    }
-
-    syncUsageDate();
-    if (dailyUsage.brevoCount >= BREVO_DAILY_LIMIT) {
-        return { ok: false, provider: 'brevo', reason: 'BREVO_DAILY_LIMIT_REACHED' };
-    }
-
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'api-key': BREVO_API_KEY
-        },
-        body: JSON.stringify({
-            sender: {
-                name: getCleanSenderName(),
-                email: MAIL_FROM
-            },
-            to: [{ email: to }],
-            subject,
-            textContent: text,
-            htmlContent: html
-        })
+function fetchWithTimeout(url, options = {}) {
+    return fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     });
-
-    if (!res.ok) {
-        const detail = await res.text().catch(() => '');
-        return { ok: false, provider: 'brevo', reason: 'BREVO_ERROR', status: res.status, detail };
-    }
-
-    dailyUsage.brevoCount += 1;
-    return { ok: true, provider: 'brevo' };
 }
 
-// ধাপ ২: Mailjet
+// ধাপ ১: Mailjet
 async function sendViaMailjet({ to, subject, text, html }) {
     if (!MAILJET_API_KEY || !MAILJET_SECRET_KEY || !MAIL_FROM) {
         return { ok: false, provider: 'mailjet', reason: 'MAILJET_NOT_CONFIGURED' };
@@ -125,66 +91,94 @@ async function sendViaMailjet({ to, subject, text, html }) {
         return { ok: false, provider: 'mailjet', reason: 'MAILJET_DAILY_LIMIT_REACHED' };
     }
 
-    const auth = Buffer.from(`${MAILJET_API_KEY}:${MAILJET_SECRET_KEY}`).toString('base64');
-    const res = await fetch('https://api.mailjet.com/v3.1/send', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Basic ${auth}`
-        },
-        body: JSON.stringify({
-            Messages: [
-                {
-                    From: {
-                        Email: MAIL_FROM,
-                        Name: getCleanSenderName()
-                    },
-                    To: [{ Email: to }],
-                    Subject: subject,
-                    TextPart: text,
-                    HTMLPart: html
-                }
-            ]
-        })
-    });
+    try {
+        const auth = Buffer.from(`${MAILJET_API_KEY}:${MAILJET_SECRET_KEY}`).toString('base64');
+        const res = await fetchWithTimeout('https://api.mailjet.com/v3.1/send', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Basic ${auth}`
+            },
+            body: JSON.stringify({
+                Messages: [
+                    {
+                        From: {
+                            Email: MAIL_FROM,
+                            Name: getCleanSenderName()
+                        },
+                        To: [{ Email: to }],
+                        Subject: subject,
+                        TextPart: text,
+                        HTMLPart: html
+                    }
+                ]
+            })
+        });
 
-    if (!res.ok) {
-        const detail = await res.text().catch(() => '');
-        return { ok: false, provider: 'mailjet', reason: 'MAILJET_ERROR', status: res.status, detail };
+        const rawText = await res.text().catch(() => '');
+        if (!res.ok) {
+            if (res.status === 429) {
+                dailyUsage.mailjetCount = MAILJET_DAILY_LIMIT;
+            }
+            return { ok: false, provider: 'mailjet', reason: 'MAILJET_ERROR', status: res.status, detail: rawText };
+        }
+
+        let parsed = null;
+        try {
+            parsed = rawText ? JSON.parse(rawText) : null;
+        } catch {
+            parsed = null;
+        }
+
+        const msgStatus = parsed?.Messages?.[0]?.Status;
+        if (msgStatus && msgStatus !== 'success') {
+            return {
+                ok: false,
+                provider: 'mailjet',
+                reason: 'MAILJET_MESSAGE_FAILED',
+                detail: JSON.stringify(parsed.Messages[0].Errors || parsed.Messages[0])
+            };
+        }
+
+        dailyUsage.mailjetCount += 1;
+        return { ok: true, provider: 'mailjet' };
+    } catch (err) {
+        return { ok: false, provider: 'mailjet', reason: 'MAILJET_NETWORK_ERROR', detail: err?.message || '' };
     }
-
-    dailyUsage.mailjetCount += 1;
-    return { ok: true, provider: 'mailjet' };
 }
 
-// ধাপ ৩: Resend
+// ধাপ ২: Resend (Fallback)
 async function sendViaResend({ to, subject, text, html }) {
     if (!RESEND_API_KEY || !MAIL_FROM) {
         return { ok: false, provider: 'resend', reason: 'RESEND_NOT_CONFIGURED' };
     }
 
-    const fromAddr = `${getCleanSenderName()} <${MAIL_FROM}>`;
-    const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${RESEND_API_KEY}`
-        },
-        body: JSON.stringify({
-            from: fromAddr,
-            to: [to],
-            subject,
-            text,
-            html
-        })
-    });
+    try {
+        const fromAddr = `${getCleanSenderName()} <${MAIL_FROM}>`;
+        const res = await fetchWithTimeout('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${RESEND_API_KEY}`
+            },
+            body: JSON.stringify({
+                from: fromAddr,
+                to: [to],
+                subject,
+                text,
+                html
+            })
+        });
 
-    if (!res.ok) {
-        const detail = await res.text().catch(() => '');
-        return { ok: false, provider: 'resend', reason: 'RESEND_ERROR', status: res.status, detail };
+        if (!res.ok) {
+            const detail = await res.text().catch(() => '');
+            return { ok: false, provider: 'resend', reason: 'RESEND_ERROR', status: res.status, detail };
+        }
+
+        return { ok: true, provider: 'resend' };
+    } catch (err) {
+        return { ok: false, provider: 'resend', reason: 'RESEND_NETWORK_ERROR', detail: err?.message || '' };
     }
-
-    return { ok: true, provider: 'resend' };
 }
 
 async function sendSystemEmail({ to, subject, text, html }) {
@@ -197,46 +191,34 @@ async function sendSystemEmail({ to, subject, text, html }) {
         return { sent: false, reason: 'MAIL_FROM_NOT_CONFIGURED' };
     }
 
-    const finalText = `${text}\n\n---\nএটি একটি স্বয়ংক্রিয় সিস্টেম ইমেইল। অনুগ্রহ করে এই ইমেইলে রিপ্লাই করবেন না।`;
-    const finalHtml = `${html}<hr style="border:none;border-top:1px solid #e5e7eb;margin:14px 0;"><p style="font-size:12px;color:#6b7280;">এটি একটি স্বয়ংক্রিয় সিস্টেম ইমেইল। অনুগ্রহ করে এই ইমেইলে রিপ্লাই করবেন না।</p>`;
+    const cleanSubject = sanitizeSubject(subject) || 'Sigma PhD Notification';
+    const safeText = String(text ?? '');
+    const safeHtml = html != null ? String(html) : `<pre>${escapeHtml(safeText)}</pre>`;
+
+    const finalText = `${safeText}\n\n---\nএটি একটি স্বয়ংক্রিয় সিস্টেম ইমেইল। অনুগ্রহ করে এই ইমেইলে রিপ্লাই করবেন না।`;
+    const finalHtml = `${safeHtml}<hr style="border:none;border-top:1px solid #e5e7eb;margin:14px 0;"><p style="font-size:12px;color:#6b7280;">এটি একটি স্বয়ংক্রিয় সিস্টেম ইমেইল। অনুগ্রহ করে এই ইমেইলে রিপ্লাই করবেন না।</p>`;
 
     const errors = [];
 
-    try {
-        // ১. Brevo (৩০০/দিন)
-        const brevoRes = await sendViaBrevo({ to: cleanTo, subject, text: finalText, html: finalHtml });
-        if (brevoRes.ok) {
-            return { sent: true, provider: brevoRes.provider };
-        }
-        errors.push(brevoRes);
-
-        // ২. Mailjet (২০০/দিন)
-        const mailjetRes = await sendViaMailjet({ to: cleanTo, subject, text: finalText, html: finalHtml });
-        if (mailjetRes.ok) {
-            return { sent: true, provider: mailjetRes.provider };
-        }
-        errors.push(mailjetRes);
-
-        // ৩. Resend
-        const resendRes = await sendViaResend({ to: cleanTo, subject, text: finalText, html: finalHtml });
-        if (resendRes.ok) {
-            return { sent: true, provider: resendRes.provider };
-        }
-        errors.push(resendRes);
-
-        return {
-            sent: false,
-            reason: 'ALL_MAIL_PROVIDERS_FAILED',
-            errors
-        };
-    } catch (err) {
-        return {
-            sent: false,
-            reason: 'MAIL_NETWORK_ERROR',
-            detail: err?.message || '',
-            errors
-        };
+    // ১. Mailjet (প্রাথমিক)
+    const mailjetRes = await sendViaMailjet({ to: cleanTo, subject: cleanSubject, text: finalText, html: finalHtml });
+    if (mailjetRes.ok) {
+        return { sent: true, provider: mailjetRes.provider };
     }
+    errors.push(mailjetRes);
+
+    // ২. Resend (ফলব্যাক)
+    const resendRes = await sendViaResend({ to: cleanTo, subject: cleanSubject, text: finalText, html: finalHtml });
+    if (resendRes.ok) {
+        return { sent: true, provider: resendRes.provider };
+    }
+    errors.push(resendRes);
+
+    return {
+        sent: false,
+        reason: 'ALL_MAIL_PROVIDERS_FAILED',
+        errors
+    };
 }
 
 /**
