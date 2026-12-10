@@ -92,6 +92,10 @@ function fetchWithTimeout(url, options = {}) {
     });
 }
 
+function resolveRecipient(payload = {}) {
+    return String(payload.toEmail || payload.to || payload.email || '').trim();
+}
+
 function buildCredentialsTemplate({ headingText, introText, fields = [] }) {
     const plainLines = [];
     const htmlParts = [];
@@ -366,10 +370,8 @@ async function sendSystemEmail({ to, subject, text, html }) {
     };
 }
 
-/**
- * ১. register_new_license (Buy New ID / License) -> User Name ও Password
- */
-export async function sendNewLicenseEmail({ toEmail, buyerName, userName, password }) {
+export async function sendNewLicenseEmail(payload = {}) {
+    const { buyerName, userName, password } = payload;
     const introText = buyerName ? `স্বাগতম ${buyerName}।` : 'স্বাগতম।';
     const body = buildCredentialsTemplate({
         introText,
@@ -380,17 +382,15 @@ export async function sendNewLicenseEmail({ toEmail, buyerName, userName, passwo
     });
 
     return sendSystemEmail({
-        to: toEmail,
+        to: resolveRecipient(payload),
         subject: 'আপনার নতুন আইডি ও পাসওয়ার্ড',
         text: body.text,
         html: body.html
     });
 }
 
-/**
- * ২. buy_lot (Buy New Lot) -> ক্রয়কৃত সব Sub User Name ও Password
- */
-export async function sendNewLotEmail({ toEmail, lotId, subAccounts = [] }) {
+export async function sendNewLotEmail(payload = {}) {
+    const { lotId, subAccounts = [] } = payload;
     if (!Array.isArray(subAccounts) || subAccounts.length === 0) {
         return { sent: false, reason: 'EMPTY_SUB_ACCOUNTS' };
     }
@@ -413,17 +413,15 @@ export async function sendNewLotEmail({ toEmail, lotId, subAccounts = [] }) {
         .join('');
 
     return sendSystemEmail({
-        to: toEmail,
+        to: resolveRecipient(payload),
         subject: `লট ক্রয় সফল — Lot ID: ${safeLotId}`,
         text: `Lot ID: ${safeLotId}\n\nক্রয়কৃত সাব-অ্যাকাউন্টসমূহ:\n${plainList}`,
         html: `<p><b>Lot ID:</b> ${escapeHtml(safeLotId)}</p><p><b>ক্রয়কৃত সাব-অ্যাকাউন্টসমূহ:</b></p><ul>${htmlList}</ul>`
     });
 }
 
-/**
- * ৩. user_password_change (Password Change Modal) -> নতুন User Name ও নতুন Password
- */
-export async function sendPasswordChangedEmail({ toEmail, newUserName, newPassword }) {
+export async function sendPasswordChangedEmail(payload = {}) {
+    const { newUserName, newPassword } = payload;
     const body = buildCredentialsTemplate({
         introText: 'আপনার অ্যাকাউন্ট আপডেট হয়েছে।',
         fields: [
@@ -433,17 +431,15 @@ export async function sendPasswordChangedEmail({ toEmail, newUserName, newPasswo
     });
 
     return sendSystemEmail({
-        to: toEmail,
+        to: resolveRecipient(payload),
         subject: 'আপনার নতুন ইউজারনেম ও পাসওয়ার্ড আপডেট হয়েছে',
         text: body.text,
         html: body.html
     });
 }
 
-/**
- * ৪. recover_password (Forget Password Modal) -> রিসেট হওয়া নতুন User Name ও নতুন Password
- */
-export async function sendPasswordRecoveryEmail({ toEmail, userName, newPassword }) {
+export async function sendPasswordRecoveryEmail(payload = {}) {
+    const { userName, newPassword } = payload;
     const body = buildCredentialsTemplate({
         introText: 'আপনার পাসওয়ার্ড রিকভারি অনুরোধের প্রেক্ষিতে নতুন পাসওয়ার্ড সেট করা হয়েছে।',
         fields: [
@@ -453,17 +449,15 @@ export async function sendPasswordRecoveryEmail({ toEmail, userName, newPassword
     });
 
     return sendSystemEmail({
-        to: toEmail,
+        to: resolveRecipient(payload),
         subject: 'আপনার অ্যাকাউন্টের নতুন পাসওয়ার্ড রিসেট হয়েছে',
         text: body.text,
         html: body.html
     });
 }
 
-/**
- * ৫. process_id_sale_cashback (Sell New ID / Lot Item) -> বিক্রিত/অ্যাক্টিভেটেড আইডির User Name ও Password
- */
-export async function sendSoldIdEmail({ toEmail, buyerName, userName, password }) {
+export async function sendSoldIdEmail(payload = {}) {
+    const { buyerName, userName, password } = payload;
     const introText = buyerName ? `স্বাগতম ${buyerName}।` : 'স্বাগতম।';
     const body = buildCredentialsTemplate({
         introText,
@@ -474,7 +468,7 @@ export async function sendSoldIdEmail({ toEmail, buyerName, userName, password }
     });
 
     return sendSystemEmail({
-        to: toEmail,
+        to: resolveRecipient(payload),
         subject: 'আপনার আইডি অ্যাক্টিভেশন তথ্য',
         text: body.text,
         html: body.html
