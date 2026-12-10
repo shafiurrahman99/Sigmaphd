@@ -36,7 +36,7 @@ const MAILJET_DAILY_LIMIT = Number(process.env.MAILJET_DAILY_LIMIT) || 200;
 
 // ৩. Tertiary (Fallback 2): Resend
 const RESEND_API_KEY = (
-    process.env.SIGMAPHD_RESEND_API_KEY ||
+    process.env.SIGMAPHD_MAIL_API_KEY ||
     process.env.RESEND_API_KEY ||
     ''
 ).trim();
