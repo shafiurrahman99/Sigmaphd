@@ -19,7 +19,7 @@ const BREVO_API_KEY = (
     process.env.SIGMAPHD_BREVO_API_KEY ||
     ''
 ).trim();
-const BREVO_DAILY_LIMIT = Number(process.env.BREVO_DAILY_LIMIT) || 350;
+const BREVO_DAILY_LIMIT = Number(process.env.BREVO_DAILY_LIMIT) || 300;
 
 // ২. Secondary (Fallback 1): Mailjet (দৈনিক ২০০ লিমিট)
 const MAILJET_API_KEY = (
