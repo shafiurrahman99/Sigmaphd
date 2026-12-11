@@ -27,12 +27,6 @@ if (!process.env.SESSION_SECRET) {
     console.warn('[PROXY SECURITY WARNING]: SESSION_SECRET is not set in environment; using ephemeral secret.');
 }
 
-function hashPassword(password) {
-    const salt = crypto.randomBytes(16).toString('hex');
-    const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
-    return `scrypt:${salt}:${derived}`;
-}
-
 function verifyPassword(plainPassword, storedPassword) {
     const plain = String(plainPassword ?? '');
     const stored = String(storedPassword ?? '');
@@ -65,26 +59,33 @@ async function safeSendEmail(fn, params, label) {
 }
 
 function generateStrongPassword8(length = 8) {
-    const targetLength = Math.max(8, Number(length) || 8);
+    const targetLength = Math.min(36, Math.max(8, Number(length) || 8));
     const upperChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     const lowerChars = 'abcdefghijkmnopqrstuvwxyz';
     const numberChars = '23456789';
     const symbolChars = '@#$%&*!?';
     const allChars = upperChars + lowerChars + numberChars + symbolChars;
 
-    function pickRandom(pool) {
-        return pool[crypto.randomInt(0, pool.length)];
+    const used = new Set();
+    const chars = [];
+
+    function pickUnique(pool) {
+        const available = [...pool].filter((ch) => !used.has(ch));
+        if (!available.length) return null;
+        const chosen = available[crypto.randomInt(0, available.length)];
+        used.add(chosen);
+        return chosen;
     }
 
-    const chars = [
-        pickRandom(upperChars),
-        pickRandom(lowerChars),
-        pickRandom(numberChars),
-        pickRandom(symbolChars)
-    ];
+    for (const group of [upperChars, lowerChars, numberChars, symbolChars]) {
+        const ch = pickUnique(group);
+        if (ch) chars.push(ch);
+    }
 
     while (chars.length < targetLength) {
-        chars.push(pickRandom(allChars));
+        const ch = pickUnique(allChars);
+        if (!ch) break;
+        chars.push(ch);
     }
 
     for (let i = chars.length - 1; i > 0; i--) {
@@ -92,13 +93,19 @@ function generateStrongPassword8(length = 8) {
         [chars[i], chars[j]] = [chars[j], chars[i]];
     }
 
-    return chars.join('');
+    return chars.slice(0, targetLength).join('');
+}
+
+function hasNoRepeatedChars(str) {
+    const s = String(str ?? '');
+    return new Set(s).size === s.length;
 }
 
 function isStrongPassword8(pw) {
     const str = String(pw ?? '');
     return (
-        str.length >= 8 &&
+        str.length === 8 &&
+        hasNoRepeatedChars(str) &&
         /[A-Z]/.test(str) &&
         /[a-z]/.test(str) &&
         /[0-9]/.test(str) &&
@@ -766,7 +773,7 @@ export default async function handler(req, res) {
                 const { data: updatedAcc, error: updErr } = await supabaseServer
                     .from('accounts_master')
                     .update({
-                        password: hashPassword(nextPassword),
+                        password: nextPassword,
                         token_version: nextTokenVersion
                     })
                     .eq('id', matched.id)
@@ -1097,7 +1104,7 @@ export default async function handler(req, res) {
                     .from('accounts_master')
                     .update({
                         user_name: newUserName,
-                        password: hashPassword(newPass),
+                        password: newPass,
                         token_version: nextVersion
                     })
                     .eq('composite_user_id', compUserId);
@@ -1405,18 +1412,16 @@ export default async function handler(req, res) {
                     if (wErr) throw wErr;
                 }
 
-                const requestedPw = String(payload.password || payload.default_password || '').trim();
-                const lotPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
-                const hashedLotPassword = hashPassword(lotPassword);
-
                 const rows = Array.from({ length: qty }, (_, i) => {
                     const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
                     const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
+                    const uniquePassword = generateStrongPassword8(8);
+
                     return {
                         company_id: cid,
                         user_id: generatedUserId,
                         user_name: generatedUserName,
-                        password: hashedLotPassword,
+                        password: uniquePassword,
                         coupon_code: computeFixedCouponCode(generatedUserId),
                         role: 'User',
                         status: 'In_Stock',
@@ -1432,16 +1437,21 @@ export default async function handler(req, res) {
                     };
                 });
 
-                const { data: insertedRows, error } = await supabaseServer.from('accounts_master').insert(rows).select();
+                const { data: insertedRows, error } = await supabaseServer
+                    .from('accounts_master')
+                    .insert(rows)
+                    .select();
                 if (error) throw error;
 
+                const finalSubAccounts = insertedRows || rows;
                 const buyerMail = payload.buyer_email || actor.buyer_email;
+
                 await safeSendEmail(
                     sendNewLotEmail,
                     {
                         toEmail: buyerMail,
                         lotId,
-                        subAccounts: (insertedRows || rows).map((r) => ({ ...r, password: lotPassword }))
+                        subAccounts: finalSubAccounts
                     },
                     'buy_lot'
                 );
@@ -1449,12 +1459,10 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: 'Lot purchased successfully via Online Payment Gateway.',
-                    password: lotPassword,
-                    default_password: lotPassword,
                     summary: calc,
                     gateway: gatewayInfo,
-                    created_count: (insertedRows || []).length,
-                    data: insertedRows || []
+                    created_count: finalSubAccounts.length,
+                    data: finalSubAccounts
                 });
             }
 
@@ -1484,7 +1492,7 @@ export default async function handler(req, res) {
                         status: 'Active',
                         activated_at: nowIso,
                         validity_expires_at: expIso,
-                        password: hashPassword(tempPlainPass),
+                        password: tempPlainPass,
                         buyer_name,
                         buyer_mobile,
                         buyer_email,
@@ -1605,7 +1613,7 @@ export default async function handler(req, res) {
                         company_id: cid,
                         user_id: generatedUserId,
                         user_name: generatedUserName,
-                        password: hashPassword(generatedPassword),
+                        password: generatedPassword,
                         coupon_code: couponCode,
                         role: 'User',
                         status: 'Pending',
