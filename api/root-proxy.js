@@ -27,6 +27,38 @@ if (!process.env.SESSION_SECRET) {
     console.warn('[PROXY SECURITY WARNING]: SESSION_SECRET is not set in environment; using ephemeral secret.');
 }
 
+const rateLimitStore = new Map();
+
+function checkRateLimit(key, maxRequests = 15, windowMs = 60 * 1000) {
+    const now = Date.now();
+    const entry = rateLimitStore.get(key);
+    if (!entry || now > entry.resetAt) {
+        rateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
+        return { allowed: true, retryAfterSec: 0 };
+    }
+    if (entry.count >= maxRequests) {
+        return { allowed: false, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000) };
+    }
+    entry.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+}
+
+function getClientIp(req) {
+    const forwarded = req.headers?.['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+        return forwarded.split(',')[0].trim();
+    }
+    return req.socket?.remoteAddress || 'unknown';
+}
+
+function hashPassword(plainPassword) {
+    const plain = String(plainPassword ?? '');
+    if (!plain) throw new Error('Password cannot be empty.');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derivedHex = crypto.scryptSync(plain, salt, 64).toString('hex');
+    return `scrypt:${salt}:${derivedHex}`;
+}
+
 function verifyPassword(plainPassword, storedPassword) {
     const plain = String(plainPassword ?? '');
     const stored = String(storedPassword ?? '');
@@ -187,6 +219,21 @@ function verifySessionToken(token) {
     } catch (_) {
         return null;
     }
+}
+
+function assertAdminScope(actor, requestedCompanyId) {
+    const role = String(actor?.role || '');
+    if (!['Admin', 'SuperAdmin'].includes(role)) {
+        return { ok: false, status: 403, message: 'Forbidden: Admin access required.' };
+    }
+    if (role !== 'SuperAdmin' && requestedCompanyId) {
+        const actorCid = String(actor.company_id || '');
+        const reqCid = String(requestedCompanyId || '');
+        if (actorCid && reqCid && actorCid !== reqCid) {
+            return { ok: false, status: 403, message: 'Forbidden: Company scope mismatch.' };
+        }
+    }
+    return { ok: true };
 }
 
 function normalizeLoanStatus(rawStatus, settledDate = null) {
@@ -551,7 +598,7 @@ async function approveSingleLicenseRequest(payload = {}) {
             status: 'Active',
             activated_at: targetAcc.activated_at || now.toISOString(),
             validity_days: defaultDays,
-            validity_expires_at: targetAcc.validity_expires_at || expiresAtIso,
+            validity_expires_at: expiresAtIso,
             validity_approval_status: 'Approved'
         })
         .eq('id', targetAcc.id)
@@ -636,7 +683,7 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
         };
     }
 
-    const targetId = session.composite_user_id || parsedBody?.composite_user_id || payload?.composite_user_id;
+    const targetId = session.composite_user_id;
     if (!targetId) return { error: 'Unauthorized: Missing user context.' };
 
     const { data: account, error } = await supabaseServer
@@ -706,6 +753,24 @@ export default async function handler(req, res) {
             'buy_validity'
         ];
 
+        const rateLimitedPublicActions = [
+            'auth_login',
+            'authenticate_user',
+            'recover_password',
+            'register_new_license'
+        ];
+
+        if (rateLimitedPublicActions.includes(action)) {
+            const ip = getClientIp(req);
+            const rl = checkRateLimit(`${action}:${ip}`, 15, 60 * 1000);
+            if (!rl.allowed) {
+                return res.status(429).json({
+                    success: false,
+                    message: `অতিরিক্ত রিকোয়েস্ট পাঠানো হয়েছে। ${rl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
+                });
+            }
+        }
+
         let authCtx = null;
         if (!publicActions.includes(action)) {
             authCtx = await getAuthorizedAccount(req, body, srcPayload, validityAllowedActions.includes(action));
@@ -768,12 +833,13 @@ export default async function handler(req, res) {
                 }
 
                 const nextPassword = generateStrongPassword8(8);
+                const hashedPassword = hashPassword(nextPassword);
                 const nextTokenVersion = Number(matched.token_version || 1) + 1;
 
                 const { data: updatedAcc, error: updErr } = await supabaseServer
                     .from('accounts_master')
                     .update({
-                        password: nextPassword,
+                        password: hashedPassword,
                         token_version: nextTokenVersion
                     })
                     .eq('id', matched.id)
@@ -876,14 +942,15 @@ export default async function handler(req, res) {
 
             case 'fetch_pending_approvals': {
                 const targetCid = String(payload.company_id || actor?.company_id || company_id || '101');
-                if (!['Admin', 'SuperAdmin'].includes(String(actor?.role || ''))) {
-                    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
+                const scopeCheck = assertAdminScope(actor, targetCid);
+                if (!scopeCheck.ok) {
+                    return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
 
                 const [licRes, valRes] = await Promise.all([
                     supabaseServer
                         .from('accounts_master')
-                        .select('*')
+                        .select('id, company_id, user_id, composite_user_id, role, status, request_type, lot_id, owner_id, buyer_name, buyer_mobile, buyer_email, coupon_code, wallet_balance, validity_days, upline_id, created_at, user_name, activated_at, validity_expires_at, pending_validity_days, validity_approval_status')
                         .eq('company_id', targetCid)
                         .eq('status', 'Pending')
                         .order('id', { ascending: true }),
@@ -907,8 +974,9 @@ export default async function handler(req, res) {
 
             case 'fetch_supervisors_and_accounts': {
                 const targetCid = String(payload.company_id || actor?.company_id || company_id || '101');
-                if (!['Admin', 'SuperAdmin'].includes(String(actor?.role || ''))) {
-                    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
+                const scopeCheck = assertAdminScope(actor, targetCid);
+                if (!scopeCheck.ok) {
+                    return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
 
                 const { data, error } = await supabaseServer
@@ -922,8 +990,9 @@ export default async function handler(req, res) {
             }
 
             case 'decide_pending_approval': {
-                if (!['Admin', 'SuperAdmin'].includes(String(actor?.role || ''))) {
-                    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
+                const scopeCheck = assertAdminScope(actor, payload.company_id);
+                if (!scopeCheck.ok) {
+                    return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
 
                 const approvalType = String(payload.approval_type || '').trim();
@@ -966,7 +1035,8 @@ export default async function handler(req, res) {
                     composite_user_id: compUid,
                     decision
                 });
-                return res.status(200).json({ success: true, decision, data: updatedAccount });
+                const { password: _omitAccPw, ...safeApprovedAcc } = updatedAccount || {};
+                return res.status(200).json({ success: true, decision, data: safeApprovedAcc });
             }
 
             case 'fetch_chats': {
@@ -1092,19 +1162,21 @@ export default async function handler(req, res) {
                 const newPass = String(payload.new_password || '');
                 const newUserName = String(payload.new_username || actor.user_name).trim();
 
-                if (!oldPass || !newPass || newPass.length < 4) {
-                    return res.status(200).json({ success: false, message: 'সঠিক পুরাতন ও নতুন পাসওয়ার্ড দিন।' });
+                if (!oldPass || !newPass || newPass.length < 6) {
+                    return res.status(200).json({ success: false, message: 'সঠিক পুরাতন ও কমপক্ষে ৬ অক্ষরের নতুন পাসওয়ার্ড দিন।' });
                 }
                 if (!verifyPassword(oldPass, actor.password)) {
                     return res.status(200).json({ success: false, message: 'পুরাতন পাসওয়ার্ডটি ভুল দিয়েছেন!' });
                 }
 
                 const nextVersion = Number(actor.token_version || 1) + 1;
+                const hashedNewPass = hashPassword(newPass);
+
                 const { error } = await supabaseServer
                     .from('accounts_master')
                     .update({
                         user_name: newUserName,
-                        password: newPass,
+                        password: hashedNewPass,
                         token_version: nextVersion
                     })
                     .eq('composite_user_id', compUserId);
@@ -1412,16 +1484,22 @@ export default async function handler(req, res) {
                     if (wErr) throw wErr;
                 }
 
+                const plainCredentials = [];
                 const rows = Array.from({ length: qty }, (_, i) => {
                     const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
                     const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
                     const uniquePassword = generateStrongPassword8(8);
+                    plainCredentials.push({
+                        user_id: generatedUserId,
+                        user_name: generatedUserName,
+                        password: uniquePassword
+                    });
 
                     return {
                         company_id: cid,
                         user_id: generatedUserId,
                         user_name: generatedUserName,
-                        password: uniquePassword,
+                        password: hashPassword(uniquePassword),
                         coupon_code: computeFixedCouponCode(generatedUserId),
                         role: 'User',
                         status: 'In_Stock',
@@ -1440,10 +1518,14 @@ export default async function handler(req, res) {
                 const { data: insertedRows, error } = await supabaseServer
                     .from('accounts_master')
                     .insert(rows)
-                    .select();
+                    .select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, lot_id, owner_id, upline_id, wallet_balance, validity_days');
                 if (error) throw error;
 
-                const finalSubAccounts = insertedRows || rows;
+                const finalSubAccounts = insertedRows || [];
+                const emailSubAccounts = plainCredentials.map((cred) => ({
+                    ...cred,
+                    lot_id: lotId
+                }));
                 const buyerMail = payload.buyer_email || actor.buyer_email;
 
                 await safeSendEmail(
@@ -1451,7 +1533,7 @@ export default async function handler(req, res) {
                     {
                         toEmail: buyerMail,
                         lotId,
-                        subAccounts: finalSubAccounts
+                        subAccounts: emailSubAccounts
                     },
                     'buy_lot'
                 );
@@ -1482,6 +1564,7 @@ export default async function handler(req, res) {
                 }
 
                 const tempPlainPass = generateStrongPassword8(8);
+                const hashedTempPass = hashPassword(tempPlainPass);
                 const fixedCoupon = computeFixedCouponCode(actor.user_id, actor.buyer_mobile);
                 const nowIso = new Date().toISOString();
                 const expIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -1492,7 +1575,7 @@ export default async function handler(req, res) {
                         status: 'Active',
                         activated_at: nowIso,
                         validity_expires_at: expIso,
-                        password: tempPlainPass,
+                        password: hashedTempPass,
                         buyer_name,
                         buyer_mobile,
                         buyer_email,
@@ -1554,7 +1637,6 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: 'Sale and cashback processed.',
-                    password: tempPlainPass,
                     data: updatedSoldItem
                 });
             }
@@ -1605,6 +1687,7 @@ export default async function handler(req, res) {
                 const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
                 const requestedPw = String(payload.password || payload.initial_password || '').trim();
                 const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
+                const hashedPassword = hashPassword(generatedPassword);
                 const couponCode = computeFixedCouponCode(generatedUserId, mobile);
 
                 const { data: createdRow, error } = await supabaseServer
@@ -1613,7 +1696,7 @@ export default async function handler(req, res) {
                         company_id: cid,
                         user_id: generatedUserId,
                         user_name: generatedUserName,
-                        password: generatedPassword,
+                        password: hashedPassword,
                         coupon_code: couponCode,
                         role: 'User',
                         status: 'Pending',
@@ -1647,12 +1730,10 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: 'Single license request submitted via Online Payment Gateway.',
-                    password: generatedPassword,
                     data: createdRow,
                     processed_account: {
                         user_id: createdRow?.user_id || generatedUserId,
                         user_name: createdRow?.user_name || generatedUserName,
-                        password: generatedPassword,
                         coupon_code: createdRow?.coupon_code || couponCode,
                         status: createdRow?.status || 'Pending',
                         request_type: 'Single'
@@ -1757,8 +1838,9 @@ export default async function handler(req, res) {
             }
 
             case 'approve_validity_request': {
-                if (!['Admin', 'SuperAdmin'].includes(String(actor.role || ''))) {
-                    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
+                const scopeCheck = assertAdminScope(actor, payload.company_id);
+                if (!scopeCheck.ok) {
+                    return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
                 const requestId = Number(payload.request_id);
                 if (!requestId) return res.status(200).json({ success: false, message: 'Request ID প্রয়োজন।' });
@@ -1798,17 +1880,26 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'পর্যাপ্ত ব্যালেন্স নেই!' });
                 }
 
+                const nextSenderBal = roundMoney(senderBal - amount);
                 const { error: senderErr } = await supabaseServer
                     .from('accounts_master')
-                    .update({ wallet_balance: roundMoney(senderBal - amount) })
+                    .update({ wallet_balance: nextSenderBal })
                     .eq('id', actor.id);
                 if (senderErr) throw senderErr;
 
+                const nextRecipientBal = roundMoney(Number(recipient.wallet_balance || 0) + amount);
                 const { error: recUpdErr } = await supabaseServer
                     .from('accounts_master')
-                    .update({ wallet_balance: roundMoney(Number(recipient.wallet_balance || 0) + amount) })
+                    .update({ wallet_balance: nextRecipientBal })
                     .eq('id', recipient.id);
-                if (recUpdErr) throw recUpdErr;
+
+                if (recUpdErr) {
+                    await supabaseServer
+                        .from('accounts_master')
+                        .update({ wallet_balance: senderBal })
+                        .eq('id', actor.id);
+                    throw recUpdErr;
+                }
 
                 return res.status(200).json({ success: true, message: 'সফলভাবে ব্যালেন্স ট্রান্সফার সম্পন্ন হয়েছে!' });
             }
@@ -1836,6 +1927,6 @@ export default async function handler(req, res) {
         }
     } catch (error) {
         console.error('[PROXY ERROR]:', error);
-        return res.status(500).json({ success: false, message: error.message || 'Internal server error.' });
+        return res.status(500).json({ success: false, message: 'Internal server error.' });
     }
 }
