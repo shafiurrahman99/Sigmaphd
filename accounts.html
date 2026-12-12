@@ -464,6 +464,21 @@
                 document.body.classList.add('in-iframe');
             }
 
+            function applyWalletBalanceUI(rawBal) {
+                if (rawBal === undefined || rawBal === null || rawBal === '') return;
+                const num = Number(rawBal);
+                if (!Number.isFinite(num)) return;
+                if (typeof window.currentWalletBalance !== 'undefined') {
+                    window.currentWalletBalance = num;
+                }
+                const formatted = '৳ ' + num.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2
+                });
+                const el = document.getElementById('walletBalanceText');
+                if (el) el.textContent = formatted;
+            }
+
             if (typeof window.setDatabaseCouponCode !== 'function') {
                 window.setDatabaseCouponCode = function (code) {
                     const clean = String(code || '').trim();
@@ -532,12 +547,16 @@
                     const nextId = String(data.payload?.composite_user_id || data.compositeUserId || '').trim();
                     const nextUser = String(data.payload?.user_name || '').trim();
                     const nextCoupon = String(data.payload?.coupon_code || '').trim();
+                    const nextBal = data.payload?.wallet_balance ?? data.wallet_balance;
+
                     if (nextUser && document.getElementById('currentLoggedInUser')) {
                         document.getElementById('currentLoggedInUser').textContent = nextUser;
                     }
                     if (nextCoupon && typeof window.setDatabaseCouponCode === 'function') {
                         window.setDatabaseCouponCode(nextCoupon);
                     }
+                    applyWalletBalanceUI(nextBal);
+
                     if (nextId && typeof window.syncCompositeIdToIframe === 'function') {
                         window.syncCompositeIdToIframe(nextId);
                     }
