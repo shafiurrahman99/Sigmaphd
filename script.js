@@ -1,8 +1,7 @@
 /**
  * =========================================================================
  * SIGMA PhD™ - CLIENT SCRIPT (UI, Rendering, Modals & API Connector)
- * =========================================================================
- */
+ * ========================================================================= */
 
 const BRIDGE_CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
 const PROXY_URL = '/api/root-proxy';
@@ -127,6 +126,9 @@ window.requestPasswordRecovery = async function requestPasswordRecovery({ user_n
     return data;
 };
 
+/* =========================================================================
+ * SANITIZATION, FORMATTERS & SESSION HELPERS
+ * ========================================================================= */
 function escapeHtml(val) {
     return String(val ?? '')
         .replace(/&/g, '&amp;')
@@ -316,6 +318,109 @@ function syncAccountWidgetsUI() {
 }
 
 /* =========================================================================
+ * FULL MODAL RESET, CROSS-WINDOW SYNC & PAGE2 REFRESH
+ * ========================================================================= */
+function resetModalInputs(modalId) {
+    const modal = document.getElementById(sanitizeSafeId(modalId));
+    if (!modal) return;
+
+    modal.querySelectorAll('form').forEach((form) => {
+        try { form.reset(); } catch (_) {}
+    });
+
+    modal.querySelectorAll('input, textarea, select').forEach((el) => {
+        if (el.hasAttribute('readonly')) return;
+        const tag = el.tagName.toLowerCase();
+        if (tag === 'select') {
+            if (el.options.length > 0) el.selectedIndex = 0;
+        } else if (el.type === 'checkbox' || el.type === 'radio') {
+            el.checked = false;
+        } else {
+            el.value = '';
+        }
+    });
+}
+
+function broadcastDashboardSync(extraPayload = {}) {
+    const activeId = resolveCompositeUserId();
+    const syncMsg = {
+        channel: BRIDGE_CHANNEL,
+        type: 'SET_USER_SCOPE',
+        compositeUserId: activeId,
+        payload: {
+            composite_user_id: activeId,
+            user_name: currentUserName,
+            coupon_code: getCurrentFixedCouponCode(),
+            wallet_balance: currentWalletBalance,
+            ...extraPayload
+        }
+    };
+
+    if (window.self !== window.top && window.parent) {
+        try { window.parent.postMessage(syncMsg, TRUSTED_ORIGIN); } catch (_) {}
+    }
+
+    const frame = document.getElementById('dashboardFrame');
+    if (frame?.contentWindow) {
+        try { frame.contentWindow.postMessage(syncMsg, TRUSTED_ORIGIN); } catch (_) {}
+    }
+}
+
+async function completeModalAndRefreshAll(modalId, options = {}) {
+    const {
+        resetCart = false,
+        reloadData = true,
+        toastMessage = '',
+        toastVariant = 'success'
+    } = options;
+
+    if (modalId) {
+        closeModal(modalId);
+        resetModalInputs(modalId);
+    }
+
+    if (resetCart) {
+        validityCart = [];
+        latestLotSummary = null;
+    }
+
+    if (reloadData && !window.__SIGMA_LOCKED_BY_VALIDITY) {
+        await loadAllDatabaseRecords();
+    } else {
+        renderMonthlySummaryTable();
+        renderLoanTables();
+        renderMarketExpensesTable();
+        renderLotInventory();
+        syncAccountWidgetsUI();
+        notifyParentFrameHeight();
+    }
+
+    broadcastDashboardSync();
+
+    if (toastMessage) {
+        showToast(toastMessage, toastVariant);
+    }
+}
+
+window.refreshLoggedInDashboard = async function refreshLoggedInDashboard() {
+    if (!getSessionToken()) {
+        showToast('সেশন পাওয়া যায়নি, আবার লগইন করুন।', 'warn');
+        return;
+    }
+
+    const today = new Date().toISOString().split('T')[0];
+    ['incomeDate', 'loanDate', 'marketDate', 'settleDate', 'ie-date', 'loan-date', 'dexp-date'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el && !el.value) el.value = today;
+    });
+
+    populatePricingSelectsFromConfig(activePricingConfig);
+    await loadAllDatabaseRecords();
+    broadcastDashboardSync();
+    showToast('ড্যাশবোর্ড ও সেটিংস রিফ্রেশ হয়েছে!');
+};
+
+/* =========================================================================
  * DYNAMIC PRICING DROPDOWN POPULATOR (From DB pricing_config)
  * ========================================================================= */
 function populatePricingSelectsFromConfig(config = activePricingConfig) {
@@ -403,7 +508,12 @@ function syncCompositeIdToIframe(compId) {
             channel: BRIDGE_CHANNEL,
             type: 'SET_USER_SCOPE',
             compositeUserId: cleanId,
-            payload: { composite_user_id: cleanId }
+            payload: {
+                composite_user_id: cleanId,
+                user_name: currentUserName,
+                coupon_code: getCurrentFixedCouponCode(),
+                wallet_balance: currentWalletBalance
+            }
         }, TRUSTED_ORIGIN);
     }
 }
@@ -584,22 +694,25 @@ function updateLoanEntryHint() {
 }
 
 function openIncomeExpenseModal(type = 'income') {
+    resetModalInputs('modal-income-expense');
     const d = document.getElementById('ie-date');
-    if (d && !d.value) d.value = new Date().toISOString().split('T')[0];
+    if (d) d.value = new Date().toISOString().split('T')[0];
     setIEModalType(type);
     openModal('modal-income-expense');
 }
 
 function openLoanEntryModal() {
+    resetModalInputs('modal-loan-entry');
     const d = document.getElementById('loan-date');
-    if (d && !d.value) d.value = new Date().toISOString().split('T')[0];
+    if (d) d.value = new Date().toISOString().split('T')[0];
     updateLoanEntryHint();
     openModal('modal-loan-entry');
 }
 
 function openDailyExpenseModal() {
+    resetModalInputs('modal-daily-expense');
     const d = document.getElementById('dexp-date');
-    if (d && !d.value) d.value = new Date().toISOString().split('T')[0];
+    if (d) d.value = new Date().toISOString().split('T')[0];
     openModal('modal-daily-expense');
 }
 
@@ -693,9 +806,7 @@ function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'N
     const screenExtendBtn = document.getElementById('screenExtendValidityBtn');
 
     if (hasRequested) {
-        if (floatingTitle) {
-            floatingTitle.textContent = 'Wait for Admin Approval';
-        }
+        if (floatingTitle) floatingTitle.textContent = 'Wait for Admin Approval';
         if (floatingDesc) {
             floatingDesc.textContent = `এক্সটেন্ড ভ্যালিডিটি রিকোয়েস্ট করা আছে (${days > 0 ? `${days} দিনের জন্য` : 'মেয়াদ বৃদ্ধির জন্য'})। অ্যাডমিন অ্যাপ্রুভাল না দেওয়া পর্যন্ত অপেক্ষা করুন।`;
         }
@@ -705,9 +816,7 @@ function showWaitForAdminApprovalFullScreen(pendingDays = 0, approvalStatus = 'N
         if (extendBtn) extendBtn.classList.add('hidden');
         if (screenExtendBtn) screenExtendBtn.classList.add('hidden');
     } else {
-        if (floatingTitle) {
-            floatingTitle.textContent = 'Validity Expired';
-        }
+        if (floatingTitle) floatingTitle.textContent = 'Validity Expired';
         if (floatingDesc) {
             floatingDesc.textContent = 'আপনার ভ্যালিডিটি শেষ হয়ে গেছে। ভ্যালিডিটি রিকোয়েস্ট করতে নিচের Extend Validity বাটনে ক্লিক করুন।';
         }
@@ -861,32 +970,71 @@ function handleLogOut() {
     currentFixedCouponCode = '';
     currentWalletBalance = 0;
     activePrivatePartner = null;
+    accountsMasterRecords = [];
+    incomeExpenseRecords = [];
+    loanGivenRecords = [];
+    loanTakenRecords = [];
+    marketExpenses = [];
+    memoCart = [];
+    validityCart = [];
+    latestLotSummary = null;
+    universalMessages = [];
+    privateMessagesMap = {};
     window.ACTIVE_COMPOSITE_USER_ID = '';
+
     setSessionToken('', false);
     clearRenewalToken();
     setFullScreenValidityModalMode(false);
-    closeModal('buyValidityModal');
-    closeModal('myChatModal');
-    closeModal('cashMemoModal');
-    closeModal('forgotPasswordModal');
+
+    [
+        'buyValidityModal',
+        'buyLotModal',
+        'sellLicenseModal',
+        'balanceTransferModal',
+        'addDeviceModal',
+        'buyLicenseLandingModal',
+        'modal-income-expense',
+        'modal-loan-entry',
+        'modal-daily-expense',
+        'modal-receivable-settle',
+        'modal-payable-settle',
+        'modal-income-list',
+        'modal-invest-list',
+        'myChatModal',
+        'cashMemoModal',
+        'a4PdfPreviewModal',
+        'settingsModal',
+        'forgotPasswordModal'
+    ].forEach((mId) => {
+        resetModalInputs(mId);
+        closeModal(mId);
+    });
+    closeUserPassModal();
     hideWaitForAdminApprovalFullScreen();
 
-    if (document.getElementById('currentLoggedInUser')) {
-        document.getElementById('currentLoggedInUser').textContent = '';
-    }
-    if (document.getElementById('mainUserName')) {
-        document.getElementById('mainUserName').value = '';
-    }
-    if (document.getElementById('mainUserPassword')) {
-        document.getElementById('mainUserPassword').value = '';
-    }
+    if (document.getElementById('currentLoggedInUser')) document.getElementById('currentLoggedInUser').textContent = '';
+    if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = '';
+    if (document.getElementById('userCouponCode')) document.getElementById('userCouponCode').textContent = '';
+    if (document.getElementById('mainUserName')) document.getElementById('mainUserName').value = '';
+    if (document.getElementById('mainUserPassword')) document.getElementById('mainUserPassword').value = '';
 
     try {
         localStorage.removeItem('sigma_session_token');
         localStorage.removeItem('sigma_renewal_token');
         localStorage.removeItem('composite_user_id');
+        localStorage.removeItem('sigma_fixed_coupon_code');
         sessionStorage.clear();
     } catch (_) {}
+
+    if (window.self !== window.top && window.parent) {
+        try {
+            window.parent.postMessage({
+                channel: BRIDGE_CHANNEL,
+                type: 'LOGOUT'
+            }, TRUSTED_ORIGIN);
+        } catch (_) {}
+    }
+
     document.getElementById('page2')?.classList.add('hidden');
     document.getElementById('page1')?.classList.remove('hidden');
     showToast('সফলভাবে লগআউট করা হয়েছে।');
@@ -1246,11 +1394,10 @@ async function handleIncomeExpenseSubmit(e) {
 
     const res = await callBackendApi('save_income_expense', { type: normalizedType, date, desc, amount, status: 'Paid' });
     if (res?.success) {
-        document.getElementById('form-income-expense')?.reset();
         setIEModalType('income');
-        closeModal('modal-income-expense');
-        await loadAllDatabaseRecords();
-        showToast(`${typeLabel} এন্ট্রি ডাটাবেজে সংরক্ষিত হয়েছে!`);
+        await completeModalAndRefreshAll('modal-income-expense', {
+            toastMessage: `${typeLabel} এন্ট্রি ডাটাবেজে সংরক্ষিত হয়েছে!`
+        });
     } else showToast(res?.message || 'এন্ট্রি সংরক্ষণ ব্যর্থ হয়েছে।', 'error');
 }
 
@@ -1266,10 +1413,9 @@ async function handleLoanEntrySubmit(e) {
 
     const res = await callBackendApi('save_loan', { direction, status, person_name: personName, amount, entry_date: entryDate });
     if (res?.success) {
-        document.getElementById('form-loan-entry')?.reset();
-        closeModal('modal-loan-entry');
-        await loadAllDatabaseRecords();
-        showToast('লোন রেকর্ড ডাটাবেজে সংরক্ষিত হয়েছে!');
+        await completeModalAndRefreshAll('modal-loan-entry', {
+            toastMessage: 'লোন রেকর্ড ডাটাবেজে সংরক্ষিত হয়েছে!'
+        });
     } else showToast(res?.message || 'লোন এন্ট্রি সংরক্ষণ ব্যর্থ হয়েছে।', 'error');
 }
 
@@ -1283,10 +1429,9 @@ async function handleDailyExpenseSubmit(e) {
 
     const res = await callBackendApi('save_market_expense', { expense_date: date, description: desc, amount, status });
     if (res?.success) {
-        document.getElementById('form-daily-expense')?.reset();
-        closeModal('modal-daily-expense');
-        await loadAllDatabaseRecords();
-        showToast(status === 'Due' ? 'Due expense Payable লিস্টে যুক্ত হয়েছে।' : 'দৈনিক খরচ সংরক্ষিত হয়েছে!');
+        await completeModalAndRefreshAll('modal-daily-expense', {
+            toastMessage: status === 'Due' ? 'Due expense Payable লিস্টে যুক্ত হয়েছে।' : 'দৈনিক খরচ সংরক্ষিত হয়েছে!'
+        });
     } else showToast(res?.message || 'খরচ সংরক্ষণ ব্যর্থ হয়েছে।', 'error');
 }
 
@@ -1294,6 +1439,7 @@ function openReceivableSettleModalById(id) {
     const cleanId = sanitizeSafeId(id);
     const item = loanGivenRecords.find((x) => String(x.id) === cleanId);
     if (!item) return;
+    resetModalInputs('modal-receivable-settle');
     if (document.getElementById('rec-settle-id')) document.getElementById('rec-settle-id').value = cleanId;
     if (document.getElementById('rec-settle-desc')) document.getElementById('rec-settle-desc').textContent = item.person_name || item.loan_records_description || 'Party';
     if (document.getElementById('rec-settle-principal')) document.getElementById('rec-settle-principal').textContent = formatMoney(item.amount ?? item.loan_records_amount ?? 0);
@@ -1306,6 +1452,7 @@ function openPayableSettleModalById(id) {
     const cleanId = sanitizeSafeId(id);
     const item = loanTakenRecords.find((x) => String(x.id) === cleanId);
     if (!item) return;
+    resetModalInputs('modal-payable-settle');
     if (document.getElementById('pay-settle-id')) document.getElementById('pay-settle-id').value = cleanId;
     if (document.getElementById('pay-settle-desc')) document.getElementById('pay-settle-desc').textContent = item.person_name || item.loan_records_description || 'Party';
     if (document.getElementById('pay-settle-principal')) document.getElementById('pay-settle-principal').textContent = formatMoney(item.amount ?? item.loan_records_amount ?? 0);
@@ -1325,8 +1472,11 @@ async function handleReceivableSettleSubmit(e) {
         settled_date: sanitizeDateInput(document.getElementById('rec-settle-date')?.value),
         extra_amount: extra
     });
-    if (res?.success) { closeModal('modal-receivable-settle'); await loadAllDatabaseRecords(); showToast('Receivable সেটেল সম্পন্ন হয়েছে!'); }
-    else showToast(res?.message || 'সেটেলমেন্ট ব্যর্থ হয়েছে।', 'error');
+    if (res?.success) {
+        await completeModalAndRefreshAll('modal-receivable-settle', {
+            toastMessage: 'Receivable সেটেল সম্পন্ন হয়েছে!'
+        });
+    } else showToast(res?.message || 'সেটেলমেন্ট ব্যর্থ হয়েছে।', 'error');
 }
 
 async function handlePayableSettleSubmit(e) {
@@ -1339,8 +1489,11 @@ async function handlePayableSettleSubmit(e) {
         settled_date: sanitizeDateInput(document.getElementById('pay-settle-date')?.value),
         extra_amount: extra
     });
-    if (res?.success) { closeModal('modal-payable-settle'); await loadAllDatabaseRecords(); showToast('Payable সেটেল সম্পন্ন হয়েছে!'); }
-    else showToast(res?.message || 'সেটেলমেন্ট ব্যর্থ হয়েছে।', 'error');
+    if (res?.success) {
+        await completeModalAndRefreshAll('modal-payable-settle', {
+            toastMessage: 'Payable সেটেল সম্পন্ন হয়েছে!'
+        });
+    } else showToast(res?.message || 'সেটেলমেন্ট ব্যর্থ হয়েছে।', 'error');
 }
 
 async function toggleMarketStatus(id) {
@@ -1349,15 +1502,23 @@ async function toggleMarketStatus(id) {
     const cur = marketExpenses.find((m) => String(m.id) === cleanId);
     const nextStatus = normalizeStatusLabel(cur?.status ?? cur?.income_expense_status ?? 'Due') === 'Paid' ? 'Due' : 'Paid';
     const res = await callBackendApi('update_income_expense_status', { id: cleanId, status: nextStatus });
-    if (res?.success) { await loadAllDatabaseRecords(); showToast(`স্ট্যাটাস ${nextStatus} আপডেট হয়েছে!`); }
-    else showToast(res?.message || 'স্ট্যাটাস আপডেট ব্যর্থ হয়েছে।', 'error');
+    if (res?.success) {
+        await completeModalAndRefreshAll(null, {
+            toastMessage: `স্ট্যাটাস ${nextStatus} আপডেট হয়েছে!`
+        });
+    } else showToast(res?.message || 'স্ট্যাটাস আপডেট ব্যর্থ হয়েছে।', 'error');
 }
 
 async function deleteSelectedIncomes() {
     const ids = Array.from(document.querySelectorAll('.income-row-cb:checked')).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
     if (!ids.length) return;
     const res = await callBackendApi('delete_income_entries', { ids });
-    if (res?.success) { await loadAllDatabaseRecords(); openIncomeListModal(); showToast('নির্বাচিত Income মুছে ফেলা হয়েছে।'); }
+    if (res?.success) {
+        await loadAllDatabaseRecords();
+        openIncomeListModal();
+        broadcastDashboardSync();
+        showToast('নির্বাচিত Income মুছে ফেলা হয়েছে।');
+    }
 }
 
 async function deleteSelectedInvests() {
@@ -1370,6 +1531,7 @@ async function deleteSelectedInvests() {
     if (res?.success) {
         await loadAllDatabaseRecords();
         openInvestListModal();
+        broadcastDashboardSync();
         showToast('নির্বাচিত Invest মুছে ফেলা হয়েছে।');
     } else {
         showToast(res?.message || 'Invest মুছে ফেলতে সমস্যা হয়েছে।', 'error');
@@ -1381,14 +1543,22 @@ async function deleteSelectedLoans(category) {
     const ids = Array.from(document.querySelectorAll(`.loan-row-cb[data-cat="${safeCat}"]:checked`)).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
     if (!ids.length) return;
     const res = await callBackendApi('delete_loan_entries', { category: safeCat, ids });
-    if (res?.success) { await loadAllDatabaseRecords(); showToast('নির্বাচিত Loan মুছে ফেলা হয়েছে।'); }
+    if (res?.success) {
+        await completeModalAndRefreshAll(null, {
+            toastMessage: 'নির্বাচিত Loan মুছে ফেলা হয়েছে।'
+        });
+    }
 }
 
 async function deleteSelectedExpenses() {
     const ids = Array.from(document.querySelectorAll('.expense-row-cb:checked')).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
     if (!ids.length) return;
     const res = await callBackendApi('delete_market_expenses', { ids });
-    if (res?.success) { await loadAllDatabaseRecords(); showToast('নির্বাচিত Expense মুছে ফেলা হয়েছে।'); }
+    if (res?.success) {
+        await completeModalAndRefreshAll(null, {
+            toastMessage: 'নির্বাচিত Expense মুছে ফেলা হয়েছে।'
+        });
+    }
 }
 
 function openIncomeListModal() {
@@ -1456,12 +1626,19 @@ function renderLotSummaryUI(summary) {
 }
 
 function openBuyLotModal() {
+    resetModalInputs('buyLotModal');
+    latestLotSummary = null;
     populatePricingSelectsFromConfig(activePricingConfig);
     if (document.getElementById('generatedLotNumber')) document.getElementById('generatedLotNumber').textContent = 'LT-' + Math.floor(1000 + Math.random() * 9000);
     openModal('buyLotModal');
     calculateLotPrice();
 }
-function closeBuyLotModal() { closeModal('buyLotModal'); }
+
+function closeBuyLotModal() {
+    resetModalInputs('buyLotModal');
+    latestLotSummary = null;
+    closeModal('buyLotModal');
+}
 
 async function calculateLotPrice() {
     const qty = parseInt(document.getElementById('lotQuantitySelect')?.value, 10) || 10;
@@ -1493,10 +1670,11 @@ async function handleCashPayLot() {
         gateway_ref: gw.gateway_ref
     });
     if (res?.success) {
-        closeBuyLotModal();
-        await loadAllDatabaseRecords();
         const savedPw = res.password || res.default_password || strongLotPassword;
-        showToast(`${lotNo} লটের ${qty}টি আইডি যুক্ত হয়েছে! Password: ${savedPw}`);
+        await completeModalAndRefreshAll('buyLotModal', {
+            resetCart: true,
+            toastMessage: `${lotNo} লটের ${qty}টি আইডি যুক্ত হয়েছে! Password: ${savedPw}`
+        });
     } else showToast(res?.message || 'লট ক্রয় ব্যর্থ হয়েছে।', 'error');
 }
 
@@ -1548,11 +1726,16 @@ function renderLotInventory() {
 }
 
 function openSellLicenseModal() {
+    resetModalInputs('sellLicenseModal');
     renderLotInventory();
     syncFixedCouponUI(getCurrentFixedCouponCode());
     openModal('sellLicenseModal');
 }
-function closeSellLicenseModal() { closeModal('sellLicenseModal'); }
+
+function closeSellLicenseModal() {
+    resetModalInputs('sellLicenseModal');
+    closeModal('sellLicenseModal');
+}
 
 async function handleSellNewIdSubmit(e) {
     e.preventDefault();
@@ -1575,10 +1758,9 @@ async function handleSellNewIdSubmit(e) {
         buyer_email: buyerEmail
     });
     if (res?.success) {
-        closeSellLicenseModal();
-        await loadAllDatabaseRecords();
-        syncAccountWidgetsUI();
-        showToast('আইডি বিক্রি ও ক্যাশব্যাক সফল হয়েছে!');
+        await completeModalAndRefreshAll('sellLicenseModal', {
+            toastMessage: 'আইডি বিক্রি ও ক্যাশব্যাক সফল হয়েছে!'
+        });
     } else showToast(res?.message || 'আইডি বিক্রি ব্যর্থ হয়েছে।', 'error');
 }
 
@@ -1591,6 +1773,7 @@ function openBuyValidityModal() {
 
 function closeBuyValidityModal() {
     if (isValidityExpiredSession || window.__SIGMA_LOCKED_BY_VALIDITY) return;
+    resetModalInputs('buyValidityModal');
     closeModal('buyValidityModal');
 }
 
@@ -1679,15 +1862,21 @@ async function handleCashPayValidity() {
         if (isValidityExpiredSession || res.awaiting_validity_approval) {
             showWaitForAdminApprovalFullScreen(pendingDays, approvalStatus);
         } else {
-            closeModal('buyValidityModal');
-            await loadAllDatabaseRecords();
+            await completeModalAndRefreshAll('buyValidityModal', { resetCart: true });
         }
         showToast('Wait for Admin Approval — আপনার পেমেন্ট সম্পন্ন হয়েছে, অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।', 'warn');
     } else showToast(res?.message || 'Validity extension failed.', 'error');
 }
 
-function openBalanceTransferModal() { openModal('balanceTransferModal'); }
-function closeBalanceTransferModal() { closeModal('balanceTransferModal'); }
+function openBalanceTransferModal() {
+    resetModalInputs('balanceTransferModal');
+    openModal('balanceTransferModal');
+}
+
+function closeBalanceTransferModal() {
+    resetModalInputs('balanceTransferModal');
+    closeModal('balanceTransferModal');
+}
 
 async function handleBalanceTransferSubmit(e) {
     e.preventDefault();
@@ -1699,8 +1888,11 @@ async function handleBalanceTransferSubmit(e) {
         recipient_id: recipientId,
         amount
     });
-    if (res?.success) { closeBalanceTransferModal(); await loadAllDatabaseRecords(); showToast('ব্যালেন্স ট্রান্সফার সফল হয়েছে!'); }
-    else showToast(res?.message || 'ব্যালেন্স ট্রান্সফার ব্যর্থ হয়েছে।', 'error');
+    if (res?.success) {
+        await completeModalAndRefreshAll('balanceTransferModal', {
+            toastMessage: 'ব্যালেন্স ট্রান্সফার সফল হয়েছে!'
+        });
+    } else showToast(res?.message || 'ব্যালেন্স ট্রান্সফার ব্যর্থ হয়েছে।', 'error');
 }
 
 async function refreshSingleLicensePreview() {
@@ -1723,10 +1915,15 @@ async function refreshSingleLicensePreview() {
 }
 
 function openBuyLicenseLandingModal() {
+    resetModalInputs('buyLicenseLandingModal');
     openModal('buyLicenseLandingModal');
     refreshSingleLicensePreview();
 }
-function closeBuyLicenseLandingModal() { closeModal('buyLicenseLandingModal'); }
+
+function closeBuyLicenseLandingModal() {
+    resetModalInputs('buyLicenseLandingModal');
+    closeModal('buyLicenseLandingModal');
+}
 
 async function handleLandingBuySubmit(e) {
     if (e?.preventDefault) e.preventDefault();
@@ -1756,23 +1953,26 @@ async function handleLandingBuySubmit(e) {
     if (res?.success) {
         const createdAcc = res.processed_account || res.data || null;
         const createdPw = createdAcc?.password || res.password || strongNewIdPassword;
-        document.getElementById('buyLicenseLandingModal')?.querySelector('form')?.reset();
-        closeBuyLicenseLandingModal();
-        if (createdAcc?.user_name || createdAcc?.user_id) {
-            showToast(
-                `নতুন সিঙ্গেল আইডি (${createdAcc.user_name || createdAcc.user_id}) যুক্ত হয়েছে! Password: ${createdPw}`,
-                'success'
-            );
-        } else {
-            showToast(`নতুন সিঙ্গেল আইডি সম্পন্ন হয়েছে! Password: ${createdPw}`);
-        }
+        await completeModalAndRefreshAll('buyLicenseLandingModal', {
+            reloadData: false,
+            toastMessage: (createdAcc?.user_name || createdAcc?.user_id)
+                ? `নতুন সিঙ্গেল আইডি (${createdAcc.user_name || createdAcc.user_id}) যুক্ত হয়েছে! Password: ${createdPw}`
+                : `নতুন সিঙ্গেল আইডি সম্পন্ন হয়েছে! Password: ${createdPw}`
+        });
     } else {
         showToast(res?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
     }
 }
 
-function openAddDeviceModal() { openModal('addDeviceModal'); }
-function closeAddDeviceModal() { closeModal('addDeviceModal'); }
+function openAddDeviceModal() {
+    resetModalInputs('addDeviceModal');
+    openModal('addDeviceModal');
+}
+
+function closeAddDeviceModal() {
+    resetModalInputs('addDeviceModal');
+    closeModal('addDeviceModal');
+}
 
 async function handleAddDeviceSubmit(e) {
     e.preventDefault();
@@ -1781,8 +1981,10 @@ async function handleAddDeviceSubmit(e) {
     if (activeDevices < 2) {
         activeDevices++;
         if (document.getElementById('activeDeviceCount')) document.getElementById('activeDeviceCount').textContent = String(activeDevices);
-        closeAddDeviceModal();
-        showToast('নতুন ডিভাইস যুক্ত হয়েছে!');
+        await completeModalAndRefreshAll('addDeviceModal', {
+            reloadData: false,
+            toastMessage: 'নতুন ডিভাইস যুক্ত হয়েছে!'
+        });
     } else showToast('সর্বোচ্চ ২টি ডিভাইস যুক্ত করা যাবে!', 'warn');
 }
 
@@ -1987,7 +2189,13 @@ function openA4PdfPreview() {
     closeModal('cashMemoModal');
     openModal('a4PdfPreviewModal');
 }
-function saveMemoToDevice() { showToast('ক্যাশ মেমো সেভ হয়েছে!'); closeModal('a4PdfPreviewModal'); }
+function saveMemoToDevice() {
+    memoCart = [];
+    renderMemoCart();
+    resetModalInputs('cashMemoModal');
+    showToast('ক্যাশ মেমো সেভ হয়েছে!');
+    closeModal('a4PdfPreviewModal');
+}
 function printMemoPdf() {
     const area = document.getElementById('a4MemoPrintArea');
     const box = document.getElementById('a4PdfContentBox');
@@ -2001,13 +2209,17 @@ function printMemoPdf() {
  * PASSWORD CHANGE & LISTENERS
  * ========================================================================= */
 function openUserPassModal() {
+    resetModalInputs('userPassModal');
     if (document.getElementById('modalAutoEmail')) document.getElementById('modalAutoEmail').textContent = sessionStorage.getItem('buyer_email') || 'N/A';
     if (document.getElementById('newUsernameInput')) document.getElementById('newUsernameInput').value = sessionStorage.getItem('user_name') || currentUserName || '';
     if (document.getElementById('userPassModal')) document.getElementById('userPassModal').style.display = 'flex';
 }
+
 function closeUserPassModal() {
+    resetModalInputs('userPassModal');
     if (document.getElementById('userPassModal')) document.getElementById('userPassModal').style.display = 'none';
 }
+
 async function submitUserPasswordChange() {
     const newUsername = sanitizeTextInput(document.getElementById('newUsernameInput')?.value || '', 64);
     const oldPassword = String(document.getElementById('oldPasswordInput')?.value || '').trim();
@@ -2019,8 +2231,10 @@ async function submitUserPasswordChange() {
     }
 
     const res = await callBackendApi('user_password_change', { new_username: newUsername, old_password: oldPassword, new_password: newPassword });
-    if (res?.success) { alert(res.message); handleLogOut(); window.location.reload(); }
-    else alert(res?.message || 'পরিবর্তন ব্যর্থ হয়েছে!');
+    if (res?.success) {
+        alert(res.message);
+        handleLogOut();
+    } else alert(res?.message || 'পরিবর্তন ব্যর্থ হয়েছে!');
 }
 
 window.addEventListener('message', (event) => {
