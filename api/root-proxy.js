@@ -226,14 +226,28 @@ function assertAdminScope(actor, requestedCompanyId) {
     if (!['Admin', 'SuperAdmin'].includes(role)) {
         return { ok: false, status: 403, message: 'Forbidden: Admin access required.' };
     }
-    if (role !== 'SuperAdmin' && requestedCompanyId) {
-        const actorCid = String(actor.company_id || '');
-        const reqCid = String(requestedCompanyId || '');
-        if (actorCid && reqCid && actorCid !== reqCid) {
+    if (role !== 'SuperAdmin') {
+        const actorCid = String(actor.company_id || '').trim();
+        const reqCid = String(requestedCompanyId || '').trim();
+        if (!actorCid) {
+            return { ok: false, status: 403, message: 'Forbidden: Missing company scope.' };
+        }
+        if (reqCid && actorCid !== reqCid) {
             return { ok: false, status: 403, message: 'Forbidden: Company scope mismatch.' };
         }
     }
     return { ok: true };
+}
+
+function resolveCompanyScope(actor, requestedCompanyId, fallbackCompanyId = '101') {
+    const actorCid = String(actor?.company_id || '').trim();
+    const reqCid = String(requestedCompanyId || '').trim();
+    const fbCid = String(fallbackCompanyId || '101').trim() || '101';
+
+    if (actor?.role === 'SuperAdmin') {
+        return reqCid || actorCid || fbCid;
+    }
+    return actorCid || reqCid || fbCid;
 }
 
 function normalizeLoanStatus(rawStatus, settledDate = null) {
@@ -662,7 +676,7 @@ async function applyValidityExtensionDirect(requestId) {
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const token = parsedBody?.session_token || parsedBody?.renewal_token || payload?.session_token || bearerToken;
+    const token = bearerToken || parsedBody?.session_token || parsedBody?.renewal_token || payload?.session_token;
     const session = verifySessionToken(token);
 
     if (!session) {
@@ -941,7 +955,7 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_pending_approvals': {
-                const targetCid = String(payload.company_id || actor?.company_id || company_id || '101');
+                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
                 const scopeCheck = assertAdminScope(actor, targetCid);
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
@@ -973,7 +987,7 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_supervisors_and_accounts': {
-                const targetCid = String(payload.company_id || actor?.company_id || company_id || '101');
+                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
                 const scopeCheck = assertAdminScope(actor, targetCid);
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
@@ -990,7 +1004,8 @@ export default async function handler(req, res) {
             }
 
             case 'decide_pending_approval': {
-                const scopeCheck = assertAdminScope(actor, payload.company_id);
+                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
+                const scopeCheck = assertAdminScope(actor, targetCid);
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
@@ -1040,7 +1055,7 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_chats': {
-                const targetCid = String(payload.company_id || actor?.company_id || company_id || '101');
+                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
                 const channel = String(payload.channel || 'Public_Forum').trim();
 
                 const { data, error } = await supabaseServer
@@ -1110,7 +1125,7 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_dashboard_data': {
-                const activeCid = actor.company_id || company_id;
+                const activeCid = resolveCompanyScope(actor, payload.company_id, company_id);
                 const [incExp, loansRec, loansPay, marketExp, accounts, chats, pricing] = await Promise.all([
                     supabaseServer.from('income_expense').select('*').eq('composite_user_id', compUserId)
                         .order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
@@ -1838,7 +1853,8 @@ export default async function handler(req, res) {
             }
 
             case 'approve_validity_request': {
-                const scopeCheck = assertAdminScope(actor, payload.company_id);
+                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
+                const scopeCheck = assertAdminScope(actor, targetCid);
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
@@ -1861,47 +1877,28 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: 'সঠিক প্রাপক এবং অ্যামাউন্ট দিন।' });
                 }
 
-                const [byUserName, byUserId, byCompId] = await Promise.all([
-                    supabaseServer.from('accounts_master').select('id, composite_user_id, wallet_balance').eq('user_name', recipientId).maybeSingle(),
-                    supabaseServer.from('accounts_master').select('id, composite_user_id, wallet_balance').eq('user_id', recipientId).maybeSingle(),
-                    supabaseServer.from('accounts_master').select('id, composite_user_id, wallet_balance').eq('composite_user_id', recipientId).maybeSingle()
-                ]);
+                const { data: rpcResult, error: rpcErr } = await supabaseServer.rpc('transfer_wallet_balance', {
+                    p_sender_composite_user_id: compUserId,
+                    p_recipient_identifier: recipientId,
+                    p_amount: amount,
+                    p_same_company_only: true
+                });
 
-                const recipient = byUserName.data || byUserId.data || byCompId.data;
-                if (!recipient) {
-                    return res.status(200).json({ success: false, message: 'প্রাপক পাওয়া যায়নি।' });
-                }
-                if (recipient.composite_user_id === compUserId) {
-                    return res.status(200).json({ success: false, message: 'নিজের অ্যাকাউন্টে ট্রান্সফার করা যাবে না।' });
-                }
+                if (rpcErr) throw rpcErr;
 
-                const senderBal = roundMoney(Number(actor.wallet_balance || 0));
-                if (senderBal < amount) {
-                    return res.status(200).json({ success: false, message: 'পর্যাপ্ত ব্যালেন্স নেই!' });
+                const resultObj = Array.isArray(rpcResult) ? rpcResult[0] : rpcResult;
+                if (!resultObj?.ok) {
+                    return res.status(200).json({
+                        success: false,
+                        message: resultObj?.message || 'ব্যালেন্স ট্রান্সফার সম্পন্ন করা যায়নি।'
+                    });
                 }
 
-                const nextSenderBal = roundMoney(senderBal - amount);
-                const { error: senderErr } = await supabaseServer
-                    .from('accounts_master')
-                    .update({ wallet_balance: nextSenderBal })
-                    .eq('id', actor.id);
-                if (senderErr) throw senderErr;
-
-                const nextRecipientBal = roundMoney(Number(recipient.wallet_balance || 0) + amount);
-                const { error: recUpdErr } = await supabaseServer
-                    .from('accounts_master')
-                    .update({ wallet_balance: nextRecipientBal })
-                    .eq('id', recipient.id);
-
-                if (recUpdErr) {
-                    await supabaseServer
-                        .from('accounts_master')
-                        .update({ wallet_balance: senderBal })
-                        .eq('id', actor.id);
-                    throw recUpdErr;
-                }
-
-                return res.status(200).json({ success: true, message: 'সফলভাবে ব্যালেন্স ট্রান্সফার সম্পন্ন হয়েছে!' });
+                return res.status(200).json({
+                    success: true,
+                    message: resultObj.message || 'সফলভাবে ব্যালেন্স ট্রান্সফার সম্পন্ন হয়েছে!',
+                    data: resultObj
+                });
             }
 
             case 'send_chat': {
