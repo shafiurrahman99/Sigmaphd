@@ -333,6 +333,22 @@ function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = [])
         });
 }
 
+async function fetchMonthlySummaryWithFallback(compositeUserId, incExpRows = [], marketExpRows = []) {
+    const { data, error } = await supabaseServer.rpc('get_monthly_summary', {
+        p_composite_user_id: compositeUserId
+    });
+    if (!error && Array.isArray(data)) {
+        return data.map((row) => ({
+            period: String(row.period || 'Unknown'),
+            total_income: roundMoney(row.total_income),
+            total_expense: roundMoney(row.total_expense),
+            total_invest: roundMoney(row.total_invest),
+            net_surplus: roundMoney(row.net_surplus)
+        }));
+    }
+    return buildProxyMonthlySummary(incExpRows, marketExpRows);
+}
+
 function getValidityExpiryMs(accountRow = {}) {
     if (accountRow.validity_expires_at) {
         const ts = new Date(accountRow.validity_expires_at).getTime();
@@ -1157,7 +1173,11 @@ export default async function handler(req, res) {
                     };
                 });
 
-                const monthlySummary = buildProxyMonthlySummary(incExp.data || [], marketExp.data || []);
+                const monthlySummary = await fetchMonthlySummaryWithFallback(
+                    compUserId,
+                    incExp.data || [],
+                    marketExp.data || []
+                );
 
                 return res.status(200).json({
                     success: true,
@@ -1315,21 +1335,7 @@ export default async function handler(req, res) {
                     .single();
                 if (error) throw error;
 
-                if (inserted.loan_records_direction === 'receivable' && status === 'Due' && amount > 0) {
-                    const { error: dedErr } = await supabaseServer
-                        .from('income_expense')
-                        .insert([{
-                            composite_user_id: compUserId,
-                            income_expense_type: 'incomededuction',
-                            income_expense_date: inserted.loan_records_entry_date,
-                            income_expense_description: `Receivable Due Deduction (${desc}) [Loan#${inserted.id}]`,
-                            income_expense_amount: amount,
-                            income_expense_status: 'Paid'
-                        }]);
-
-                    if (dedErr) throw dedErr;
-                }
-
+                // Receivable 'Due' deduction is handled automatically by trigger `trg_after_loan_insert`
                 return res.status(200).json({ ok: true, success: true, data: inserted });
             }
 
@@ -1352,48 +1358,7 @@ export default async function handler(req, res) {
                     .eq('id', rec.id).eq('composite_user_id', compUserId).select().single();
                 if (error) throw error;
 
-                const isSettled = ['Paid', 'Due Received'].includes(nextStatus);
-                const principal = Number(updated.loan_records_amount || 0);
-
-                if (updated.loan_records_direction === 'receivable' && isSettled && (principal + nextExtra) > 0) {
-                    const tag = `[LoanSettle#${updated.id}]`;
-                    const { data: dup } = await supabaseServer.from('income_expense').select('id')
-                        .eq('composite_user_id', compUserId).ilike('income_expense_description', `%${tag}%`);
-                    if (!dup?.length) {
-                        await supabaseServer.from('income_expense').insert([{
-                            composite_user_id: compUserId,
-                            income_expense_type: 'income',
-                            income_expense_date: settledDate,
-                            income_expense_description: `Receivable Settled (${updated.loan_records_description || 'Loan'}) ${tag}`,
-                            income_expense_amount: principal + nextExtra,
-                            income_expense_status: 'Paid'
-                        }]);
-                    }
-                }
-
-                if (updated.loan_records_direction === 'payable' && isSettled) {
-                    const match = String(updated.loan_records_description || '').match(/\[ExpDue#([^\]]+)\]/);
-                    if (match?.[1]) {
-                        await supabaseServer.from('income_expense')
-                            .update({ income_expense_status: 'Paid', income_expense_date: settledDate, income_expense_amount: (principal + nextExtra) || principal })
-                            .eq('id', match[1]).eq('composite_user_id', compUserId);
-                    } else if (nextExtra > 0) {
-                        const tag = `[PayableExtra#${updated.id}]`;
-                        const { data: dup } = await supabaseServer.from('income_expense').select('id')
-                            .eq('composite_user_id', compUserId).ilike('income_expense_description', `%${tag}%`);
-                        if (!dup?.length) {
-                            await supabaseServer.from('income_expense').insert([{
-                                composite_user_id: compUserId,
-                                income_expense_type: 'expense',
-                                income_expense_date: settledDate,
-                                income_expense_description: `Payable Extra (${updated.loan_records_description || 'Payable'}) ${tag}`,
-                                income_expense_amount: nextExtra,
-                                income_expense_status: 'Paid'
-                            }]);
-                        }
-                    }
-                }
-
+                // Settlement ledger & ExpDue sync are handled automatically by trigger `trg_after_loan_settle_update`
                 return res.status(200).json({ ok: true, success: true, data: updated });
             }
 
@@ -1491,12 +1456,15 @@ export default async function handler(req, res) {
                 }
 
                 if (useWallet && calc.walletDeducted > 0) {
-                    const nextWallet = Math.max(0, Number((currentWallet - calc.walletDeducted).toFixed(2)));
-                    const { error: wErr } = await supabaseServer
-                        .from('accounts_master')
-                        .update({ wallet_balance: nextWallet })
-                        .eq('id', actor.id);
+                    const { data: dedRes, error: wErr } = await supabaseServer.rpc('deduct_wallet_balance_atomic', {
+                        p_account_id: actor.id,
+                        p_deduct_amount: calc.walletDeducted
+                    });
                     if (wErr) throw wErr;
+                    const dedObj = Array.isArray(dedRes) ? dedRes[0] : dedRes;
+                    if (!dedObj?.ok) {
+                        return res.status(200).json({ success: false, message: dedObj?.message || 'ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।' });
+                    }
                 }
 
                 const plainCredentials = [];
@@ -1581,62 +1549,30 @@ export default async function handler(req, res) {
                 const tempPlainPass = generateStrongPassword8(8);
                 const hashedTempPass = hashPassword(tempPlainPass);
                 const fixedCoupon = computeFixedCouponCode(actor.user_id, actor.buyer_mobile);
-                const nowIso = new Date().toISOString();
-                const expIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-                const { data: updatedSoldItem, error: updErr } = await supabaseServer
-                    .from('accounts_master')
-                    .update({
-                        status: 'Active',
-                        activated_at: nowIso,
-                        validity_expires_at: expIso,
-                        password: hashedTempPass,
-                        buyer_name,
-                        buyer_mobile,
-                        buyer_email,
-                        coupon_code: fixedCoupon
-                    })
-                    .eq('id', sold_item_id)
-                    .select('id, company_id, user_id, user_name, status, buyer_name, buyer_mobile, buyer_email, coupon_code, activated_at, validity_expires_at')
-                    .single();
-                if (updErr) throw updErr;
+                const { data: rpcRes, error: rpcErr } = await supabaseServer.rpc('process_id_sale_cashback_rpc', {
+                    p_seller_composite_user_id: compUserId,
+                    p_sold_item_id: Number(sold_item_id),
+                    p_buyer_name: buyer_name || null,
+                    p_buyer_mobile: buyer_mobile || null,
+                    p_buyer_email: buyer_email || null,
+                    p_hashed_password: hashedTempPass,
+                    p_fixed_coupon: fixedCoupon,
+                    p_direct_bonus: 8.0,
+                    p_chain_pool: 2.0,
+                    p_validity_days: 30
+                });
+                if (rpcErr) throw rpcErr;
 
-                const directBonus = 8.0;
-                const chainPool = 2.0;
-                let sellerBalance = roundMoney(Number(actor.wallet_balance || 0) + directBonus);
-
-                const uplines = [];
-                let nextUpline = actor.upline_id;
-                const visited = new Set([compUserId]);
-
-                while (nextUpline && !visited.has(nextUpline) && uplines.length < 100) {
-                    visited.add(nextUpline);
-                    const { data: up } = await supabaseServer
-                        .from('accounts_master')
-                        .select('composite_user_id, wallet_balance, upline_id')
-                        .eq('composite_user_id', nextUpline)
-                        .single();
-                    if (!up) break;
-                    uplines.push(up);
-                    nextUpline = up.upline_id;
+                const rpcObj = Array.isArray(rpcRes) ? rpcRes[0] : rpcRes;
+                if (!rpcObj?.ok) {
+                    return res.status(200).json({
+                        success: false,
+                        message: rpcObj?.message || 'Sale and cashback failed.'
+                    });
                 }
 
-                const n = uplines.length;
-                if (n === 0) {
-                    sellerBalance = roundMoney(sellerBalance + chainPool);
-                } else {
-                    const weightSum = (n * (n + 1)) / 2;
-                    for (let i = 0; i < n; i++) {
-                        const share = roundMoney((chainPool * (n - i)) / weightSum);
-                        const nextUpBal = roundMoney(Number(uplines[i].wallet_balance || 0) + share);
-                        await supabaseServer
-                            .from('accounts_master')
-                            .update({ wallet_balance: nextUpBal })
-                            .eq('composite_user_id', uplines[i].composite_user_id);
-                    }
-                }
-
-                await supabaseServer.from('accounts_master').update({ wallet_balance: sellerBalance }).eq('composite_user_id', compUserId);
+                const updatedSoldItem = rpcObj.data || null;
 
                 await safeSendEmail(
                     sendSoldIdEmail,
@@ -1651,7 +1587,7 @@ export default async function handler(req, res) {
 
                 return res.status(200).json({
                     success: true,
-                    message: 'Sale and cashback processed.',
+                    message: rpcObj.message || 'Sale and cashback processed.',
                     data: updatedSoldItem
                 });
             }
@@ -1798,13 +1734,18 @@ export default async function handler(req, res) {
                     return res.status(200).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
                 }
 
+                let nextWalletBal = walletBalance;
                 if (useWallet && calc.walletDeducted > 0) {
-                    const nextWallet = Math.max(0, roundMoney(walletBalance - calc.walletDeducted));
-                    const { error: wErr } = await supabaseServer
-                        .from('accounts_master')
-                        .update({ wallet_balance: nextWallet })
-                        .eq('id', actor.id);
+                    const { data: dedRes, error: wErr } = await supabaseServer.rpc('deduct_wallet_balance_atomic', {
+                        p_account_id: actor.id,
+                        p_deduct_amount: calc.walletDeducted
+                    });
                     if (wErr) throw wErr;
+                    const dedObj = Array.isArray(dedRes) ? dedRes[0] : dedRes;
+                    if (!dedObj?.ok) {
+                        return res.status(200).json({ success: false, message: dedObj?.message || 'ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।' });
+                    }
+                    nextWalletBal = roundMoney(dedObj.wallet_balance);
                 }
 
                 const { data: reqRow, error: reqErr } = await supabaseServer
@@ -1830,7 +1771,6 @@ export default async function handler(req, res) {
                 if (reqErr) throw reqErr;
 
                 const nextPendingDays = Number(actor.pending_validity_days || 0) + calc.totalDays;
-                const nextWalletBal = Math.max(0, roundMoney(walletBalance - calc.walletDeducted));
                 await supabaseServer
                     .from('accounts_master')
                     .update({ pending_validity_days: nextPendingDays, validity_approval_status: 'Admin Approval' })
