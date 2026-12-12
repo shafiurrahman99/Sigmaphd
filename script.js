@@ -303,6 +303,18 @@ function formatMoney(num) {
     return '৳ ' + Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+function syncAccountWidgetsUI() {
+    if (document.getElementById('walletBalanceText')) {
+        document.getElementById('walletBalanceText').textContent = formatMoney(currentWalletBalance);
+    }
+    if (document.getElementById('validityWalletBalanceText')) {
+        document.getElementById('validityWalletBalanceText').textContent = formatMoney(currentWalletBalance);
+    }
+    if (document.getElementById('lotWalletBalanceText')) {
+        document.getElementById('lotWalletBalanceText').textContent = formatMoney(currentWalletBalance);
+    }
+}
+
 /* =========================================================================
  * DYNAMIC PRICING DROPDOWN POPULATOR (From DB pricing_config)
  * ========================================================================= */
@@ -655,6 +667,7 @@ async function openExtendValidityModalFromProxy() {
         }
         if (typeof res.wallet_balance === 'number') {
             currentWalletBalance = res.wallet_balance;
+            syncAccountWidgetsUI();
         }
         syncValidityPendingUI(res.pending_validity_days || 0, res.validity_approval_status || 'NONE');
     }
@@ -797,8 +810,7 @@ async function handleMainSignIn(e) {
         if (document.getElementById('currentLoggedInUser')) document.getElementById('currentLoggedInUser').textContent = currentUserName;
         if (currentCompositeUserId) syncCompositeIdToIframe(currentCompositeUserId);
         syncFixedCouponUI(fixedCoupon);
-        if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(currentWalletBalance);
-        if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(currentWalletBalance);
+        syncAccountWidgetsUI();
 
         const awaitingApproval = Boolean(user.awaiting_validity_approval) || user.validity_approval_status === 'Admin Approval' || Number(user.pending_validity_days || 0) > 0;
 
@@ -956,19 +968,52 @@ async function loadAllDatabaseRecords() {
             populatePricingSelectsFromConfig(activePricingConfig);
         }
 
-        const me = accountsMasterRecords.find((a) =>
-            (activeCompId && a.composite_user_id === activeCompId) ||
-            (currentUserName && a.user_name === currentUserName)
-        );
+        const normCompId = String(activeCompId || '').trim().toLowerCase();
+        const normUname = String(currentUserName || '').trim().toLowerCase();
+        const normUid = String(currentUserId || '').trim().toLowerCase();
+
+        const me = accountsMasterRecords.find((a) => {
+            const accComp = String(a.composite_user_id || '').trim().toLowerCase();
+            const accUname = String(a.user_name || '').trim().toLowerCase();
+            const accUid = String(a.user_id || '').trim().toLowerCase();
+            return (
+                (normCompId && accComp === normCompId) ||
+                (normUname && accUname === normUname) ||
+                (normUid && accUid === normUid)
+            );
+        });
+
         if (me) {
+            if (me.composite_user_id && !currentCompositeUserId) {
+                currentCompositeUserId = sanitizeSafeId(me.composite_user_id);
+                window.ACTIVE_COMPOSITE_USER_ID = currentCompositeUserId;
+                try { sessionStorage.setItem('composite_user_id', currentCompositeUserId); } catch (_) {}
+            }
             if (me.user_id) {
                 currentUserId = sanitizeTextInput(me.user_id, 64);
                 try { sessionStorage.setItem('user_id', currentUserId); } catch (_) {}
             }
-            currentWalletBalance = Number(me.wallet_balance || 0) || 0;
+            if (me.user_name && document.getElementById('currentLoggedInUser')) {
+                currentUserName = sanitizeTextInput(me.user_name, 64);
+                document.getElementById('currentLoggedInUser').textContent = currentUserName;
+            }
+
+            currentWalletBalance = Number(me.wallet_balance ?? 0) || 0;
             syncFixedCouponUI(computeFixedCouponCode(me.user_id || currentUserId, me.buyer_mobile || ''));
-            if (document.getElementById('walletBalanceText')) document.getElementById('walletBalanceText').textContent = formatMoney(currentWalletBalance);
-            if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(currentWalletBalance);
+            syncAccountWidgetsUI();
+
+            const myCompLower = String(me.composite_user_id || activeCompId || '').trim().toLowerCase();
+            const activeSubUsers = accountsMasterRecords.filter((acc) => {
+                const isActive = String(acc.status || '').trim().toLowerCase() === 'active';
+                const accUpline = String(acc.upline_id || '').trim().toLowerCase();
+                const isSelf = String(acc.id || '') === String(me.id || '');
+                return isActive && !isSelf && myCompLower && accUpline === myCompLower;
+            });
+
+            if (document.getElementById('subUserCount')) {
+                document.getElementById('subUserCount').textContent = String(activeSubUsers.length);
+            }
+
             syncValidityPendingUI(me.pending_validity_days || 0, me.validity_approval_status || 'NONE');
             if (me.validity_expires_at) {
                 const expTs = new Date(me.validity_expires_at).getTime();
@@ -979,6 +1024,7 @@ async function loadAllDatabaseRecords() {
             }
         } else if (currentUserId || currentFixedCouponCode) {
             syncFixedCouponUI(getCurrentFixedCouponCode());
+            syncAccountWidgetsUI();
         }
     }
     renderMonthlySummaryTable();
@@ -1468,11 +1514,12 @@ function setLotPasswordDisplay(passwordValue = '') {
 }
 
 function renderLotInventory() {
-    const compId = resolveCompositeUserId();
-    const inStock = accountsMasterRecords.filter((a) =>
-        (compId ? a.owner_id === compId : true) &&
-        String(a.status || '').toLowerCase() === 'in_stock'
-    );
+    const compId = String(resolveCompositeUserId() || '').trim().toLowerCase();
+    const inStock = accountsMasterRecords.filter((a) => {
+        const ownerLower = String(a.owner_id || '').trim().toLowerCase();
+        return (compId ? ownerLower === compId : true) &&
+            String(a.status || '').toLowerCase() === 'in_stock';
+    });
     if (document.getElementById('availableLotIdsCount')) document.getElementById('availableLotIdsCount').textContent = String(inStock.length);
     const listEl = document.getElementById('lotInventorySummaryList');
     const selectEl = document.getElementById('sellLotIdSelect');
@@ -1528,8 +1575,12 @@ async function handleSellNewIdSubmit(e) {
         buyer_mobile: buyerMobile,
         buyer_email: buyerEmail
     });
-    if (res?.success) { closeSellLicenseModal(); await loadAllDatabaseRecords(); showToast('আইডি বিক্রি ও ক্যাশব্যাক সফল হয়েছে!'); }
-    else showToast(res?.message || 'আইডি বিক্রি ব্যর্থ হয়েছে।', 'error');
+    if (res?.success) {
+        closeSellLicenseModal();
+        await loadAllDatabaseRecords();
+        syncAccountWidgetsUI();
+        showToast('আইডি বিক্রি ও ক্যাশব্যাক সফল হয়েছে!');
+    } else showToast(res?.message || 'আইডি বিক্রি ব্যর্থ হয়েছে।', 'error');
 }
 
 function openBuyValidityModal() {
@@ -1979,13 +2030,27 @@ window.addEventListener('message', (event) => {
     if (!data || data.channel !== BRIDGE_CHANNEL) return;
     if (data.type === 'SET_USER_SCOPE') {
         const nextId = sanitizeSafeId(data.payload?.composite_user_id || data.compositeUserId || '');
+        const nextUser = sanitizeTextInput(data.payload?.user_name || '', 64);
+        const nextBal = data.payload?.wallet_balance;
+
+        if (nextUser) {
+            currentUserName = nextUser;
+            if (document.getElementById('currentLoggedInUser')) {
+                document.getElementById('currentLoggedInUser').textContent = nextUser;
+            }
+        }
+        if (nextBal !== undefined && nextBal !== null && Number.isFinite(Number(nextBal))) {
+            currentWalletBalance = Number(nextBal);
+            syncAccountWidgetsUI();
+        }
         if (nextId) {
             syncCompositeIdToIframe(nextId);
             if (
                 document.getElementById('monthly-summary-body') ||
                 document.getElementById('monthlyRowsContainer') ||
                 document.getElementById('receivable-list-body') ||
-                document.getElementById('daily-expenses-body')
+                document.getElementById('daily-expenses-body') ||
+                document.getElementById('walletBalanceText')
             ) {
                 loadAllDatabaseRecords();
             }
