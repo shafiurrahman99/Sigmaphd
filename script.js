@@ -997,8 +997,7 @@ async function loadAllDatabaseRecords() {
                 currentUserName = sanitizeTextInput(me.user_name, 64);
                 document.getElementById('currentLoggedInUser').textContent = currentUserName;
             }
-
-            currentWalletBalance = Number(me.wallet_balance ?? 0) || 0;
+            currentWalletBalance = Number(me.wallet_balance ?? me.balance ?? 0) || 0;
             syncFixedCouponUI(computeFixedCouponCode(me.user_id || currentUserId, me.buyer_mobile || ''));
             syncAccountWidgetsUI();
 
