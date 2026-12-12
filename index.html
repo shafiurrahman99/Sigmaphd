@@ -189,14 +189,22 @@
                 loading="eager"></iframe>
         </div>
 
-        <!-- Navigation Tabs Bar -->
+        <!-- Navigation Tabs Bar + In-Session Refresh Button -->
         <div id="dashboardNavTabsBar" class="bg-[#131822] border border-slate-800/80 rounded-2xl p-2 shadow-xl">
-            <div class="grid grid-cols-3 gap-1 text-xs">
-                <button type="button" onclick="setDashboardFrameTab('dashboard')" class="bg-emerald-600 text-white font-bold py-2 rounded-xl text-center shadow-md">Dashboard</button>
-                <button type="button" onclick="openMyChatModal()" class="bg-[#1a2130] hover:bg-slate-800 text-slate-300 font-medium py-2 rounded-xl text-center border border-slate-700/50">My Chat</button>
-                <button type="button" onclick="openCashMemoModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 rounded-xl text-center shadow-md flex items-center justify-center space-x-1">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
+                <button type="button" onclick="setDashboardFrameTab('dashboard')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-2 rounded-xl text-center shadow-md cursor-pointer transition-all">
+                    Dashboard
+                </button>
+                <button type="button" onclick="openMyChatModal()" class="bg-[#1a2130] hover:bg-slate-800 text-slate-300 font-medium py-2 px-2 rounded-xl text-center border border-slate-700/50 cursor-pointer transition-all">
+                    My Chat
+                </button>
+                <button type="button" onclick="openCashMemoModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 px-2 rounded-xl text-center shadow-md flex items-center justify-center space-x-1 cursor-pointer transition-all">
                     <i class="fa-solid fa-receipt"></i>
                     <span>Cash Memo</span>
+                </button>
+                <button type="button" id="page2RefreshBtn" onclick="triggerPage2SessionRefresh()" class="bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold py-2 px-2 rounded-xl text-center shadow-md flex items-center justify-center space-x-1.5 cursor-pointer transition-all" title="Refresh Dashboard & Settings Without Logging Out">
+                    <i class="fa-solid fa-rotate-right"></i>
+                    <span>Refresh</span>
                 </button>
             </div>
         </div>
@@ -770,6 +778,30 @@
                 const allowedTabs = ['dashboard', 'ledger', 'reports', 'loans'];
                 const safeTab = allowedTabs.includes(tabName) ? tabName : 'dashboard';
                 postToFrame(dashboardFrame, 'SWITCH_TAB', { tab: safeTab });
+            };
+
+            window.triggerPage2SessionRefresh = async function triggerPage2SessionRefresh() {
+                if (window.__SIGMA_LOCKED_BY_VALIDITY) return;
+                const page2El = document.getElementById('page2');
+                if (page2El) page2El.classList.remove('hidden');
+
+                const btn = document.getElementById('page2RefreshBtn');
+                const icon = btn ? btn.querySelector('i') : null;
+                if (btn) btn.disabled = true;
+                if (icon) icon.classList.add('fa-spin');
+
+                try {
+                    if (typeof window.refreshLoggedInDashboard === 'function') {
+                        await window.refreshLoggedInDashboard();
+                    }
+                    postToFrame(accountsFrame, 'SET_USER_SCOPE', { refresh: true });
+                    postToFrame(accountsFrame, 'REQUEST_HEIGHT');
+                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', { refresh: true });
+                    postToFrame(dashboardFrame, 'REQUEST_HEIGHT');
+                } finally {
+                    if (icon) icon.classList.remove('fa-spin');
+                    if (btn) btn.disabled = false;
+                }
             };
 
             [accountsFrame, dashboardFrame].forEach((frameEl) => {
