@@ -8,11 +8,11 @@ import {
     sendSoldIdEmail
 } from './email-sender.js';
 
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const supabaseUrl = process.env.SIGMAPHD_URL || process.env.SUPABASE_URL;
+const supabaseServiceKey = process.env.SIGMAPHD_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!supabaseUrl || !supabaseServiceKey) {
-    console.error('[PROXY CONFIG WARNING]: Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.');
+    console.error('[PROXY CONFIG WARNING]: Missing database URL or service role key.');
 }
 
 const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '', {
@@ -21,6 +21,8 @@ const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '',
 
 const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
+const MAX_CHAT_LENGTH = 1000;
+const ALLOWED_CHAT_CHANNELS = new Set(['Public_Forum', 'Support_Forum']);
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
 if (!process.env.SESSION_SECRET) {
@@ -29,7 +31,7 @@ if (!process.env.SESSION_SECRET) {
 
 const rateLimitStore = new Map();
 
-function checkRateLimit(key, maxRequests = 15, windowMs = 60 * 1000) {
+function checkMemoryRateLimit(key, maxRequests = 15, windowMs = 60 * 1000) {
     const now = Date.now();
     const entry = rateLimitStore.get(key);
     if (!entry || now > entry.resetAt) {
@@ -41,6 +43,29 @@ function checkRateLimit(key, maxRequests = 15, windowMs = 60 * 1000) {
     }
     entry.count += 1;
     return { allowed: true, retryAfterSec: 0 };
+}
+
+async function checkRateLimit(key, maxRequests = 15, windowMs = 60 * 1000) {
+    const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+    try {
+        const { data, error } = await supabaseServer.rpc('check_rate_limit_atomic', {
+            p_key: String(key),
+            p_max_requests: maxRequests,
+            p_window_seconds: windowSec
+        });
+        if (!error && data) {
+            const row = Array.isArray(data) ? data[0] : data;
+            if (row && typeof row.allowed === 'boolean') {
+                return {
+                    allowed: row.allowed,
+                    retryAfterSec: Number(row.retry_after_sec || 0)
+                };
+            }
+        }
+    } catch (_) {
+        // Fallback to in-memory rate limit if RPC is not yet deployed
+    }
+    return checkMemoryRateLimit(key, maxRequests, windowMs);
 }
 
 function getClientIp(req) {
@@ -61,23 +86,22 @@ function hashPassword(plainPassword) {
 
 function verifyPassword(plainPassword, storedPassword) {
     const plain = String(plainPassword ?? '');
-    const stored = String(storedPassword ?? '');
+    const stored = String(storedPassword ?? '').trim();
     if (!plain || !stored) return false;
 
-    if (stored.startsWith('scrypt:')) {
-        const parts = stored.split(':');
-        if (parts.length !== 3) return false;
-        const [, salt, originalHex] = parts;
-        const derivedBuf = crypto.scryptSync(plain, salt, 64);
-        const originalBuf = Buffer.from(originalHex, 'hex');
-        if (derivedBuf.length !== originalBuf.length) return false;
-        return crypto.timingSafeEqual(derivedBuf, originalBuf);
+    if (!stored.startsWith('scrypt:')) {
+        return false;
     }
 
-    const a = Buffer.from(plain);
-    const b = Buffer.from(stored);
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
+    const parts = stored.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, originalHex] = parts;
+    if (!salt || !originalHex) return false;
+
+    const derivedBuf = crypto.scryptSync(plain, salt, 64);
+    const originalBuf = Buffer.from(originalHex, 'hex');
+    if (derivedBuf.length !== originalBuf.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, originalBuf);
 }
 
 async function safeSendEmail(fn, params, label) {
@@ -196,6 +220,11 @@ function isValidPhoneFormat(phone) {
     return /^[0-9+\-\s]{7,20}$/.test(String(phone ?? '').trim());
 }
 
+function sanitizeChatChannel(rawChannel) {
+    const clean = String(rawChannel || 'Public_Forum').trim();
+    return ALLOWED_CHAT_CHANNELS.has(clean) ? clean : 'Public_Forum';
+}
+
 function signSessionToken(payloadObj) {
     const data = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
     const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
@@ -219,6 +248,10 @@ function verifySessionToken(token) {
     } catch (_) {
         return null;
     }
+}
+
+function isAdminRole(role) {
+    return ['Admin', 'SuperAdmin'].includes(String(role || ''));
 }
 
 function assertAdminScope(actor, requestedCompanyId) {
@@ -586,7 +619,7 @@ function extractDeleteIds(body, payload) {
         .filter((v) => v !== undefined && v !== null && String(v).trim() !== '');
 }
 
-async function approveSingleLicenseRequest(payload = {}) {
+async function approveSingleLicenseRequest(payload = {}, scopedCompanyId = null, isSuperAdmin = false) {
     const requestId = payload.request_id;
     const compUserId = String(payload.composite_user_id || '').trim();
     const decision = String(payload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
@@ -603,6 +636,10 @@ async function approveSingleLicenseRequest(payload = {}) {
     const { data: targetAcc, error: fetchErr } = await query.single();
     if (fetchErr || !targetAcc) {
         throw new Error('পেন্ডিং লাইসেন্স অ্যাকাউন্ট খুঁজে পাওয়া যায়নি।');
+    }
+
+    if (!isSuperAdmin && scopedCompanyId && String(targetAcc.company_id || '').trim() !== String(scopedCompanyId).trim()) {
+        throw new Error('Forbidden: Target account belongs to another company.');
     }
 
     if (decision === 'Rejected') {
@@ -639,7 +676,7 @@ async function approveSingleLicenseRequest(payload = {}) {
     return approvedRow;
 }
 
-async function applyValidityExtensionDirect(requestId) {
+async function applyValidityExtensionDirect(requestId, scopedCompanyId = null, isSuperAdmin = false) {
     const { data: reqItem, error: rErr } = await supabaseServer
         .from('validity_extension_requests')
         .select('*')
@@ -647,6 +684,10 @@ async function applyValidityExtensionDirect(requestId) {
         .single();
     if (rErr || !reqItem) {
         throw new Error('Validity extension request খুঁজে পাওয়া যায়নি।');
+    }
+
+    if (!isSuperAdmin && scopedCompanyId && String(reqItem.company_id || '').trim() !== String(scopedCompanyId).trim()) {
+        throw new Error('Forbidden: Validity request belongs to another company.');
     }
 
     let accQuery = supabaseServer.from('accounts_master').select('*');
@@ -792,7 +833,7 @@ export default async function handler(req, res) {
 
         if (rateLimitedPublicActions.includes(action)) {
             const ip = getClientIp(req);
-            const rl = checkRateLimit(`${action}:${ip}`, 15, 60 * 1000);
+            const rl = await checkRateLimit(`${action}:${ip}`, 15, 60 * 1000);
             if (!rl.allowed) {
                 return res.status(429).json({
                     success: false,
@@ -830,7 +871,7 @@ export default async function handler(req, res) {
                 const cid = String(srcPayload.company_id || company_id || '101').trim() || '101';
 
                 if (!userName || !buyerMobile) {
-                    return res.status(200).json({
+                    return res.status(400).json({
                         success: false,
                         ok: false,
                         error: 'user_name এবং buyer_mobile দুটোই আবশ্যক।'
@@ -855,7 +896,7 @@ export default async function handler(req, res) {
                 });
 
                 if (!matched) {
-                    return res.status(200).json({
+                    return res.status(404).json({
                         success: false,
                         ok: false,
                         error: 'প্রদত্ত ইউজারনেম এবং মোবাইল নম্বরের সাথে কোনো অ্যাকাউন্ট মিলেনি।'
@@ -910,7 +951,7 @@ export default async function handler(req, res) {
                 const username = String(payload.username || payload.user_name || '').trim();
                 const password = String(payload.password || '').trim();
                 if (!username || !password) {
-                    return res.status(200).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড দিন।' });
+                    return res.status(400).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড দিন।' });
                 }
 
                 const { data: vaultRow } = await supabaseServer
@@ -922,7 +963,7 @@ export default async function handler(req, res) {
                 const isSuperAdmin = Boolean(vaultRow && verifyPassword(password, String(vaultRow.password).trim()));
 
                 if (!isSuperAdmin) {
-                    return res.status(200).json({ success: false, message: 'ভুল এডমিন আইডি বা পাসওয়ার্ড!' });
+                    return res.status(401).json({ success: false, message: 'ভুল এডমিন আইডি বা পাসওয়ার্ড!' });
                 }
 
                 const sessionToken = signSessionToken({
@@ -1026,6 +1067,7 @@ export default async function handler(req, res) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
 
+                const isSuper = actor.role === 'SuperAdmin';
                 const approvalType = String(payload.approval_type || '').trim();
                 const decision = String(payload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
                 const requestId = Number(payload.request_id);
@@ -1033,16 +1075,20 @@ export default async function handler(req, res) {
 
                 if (approvalType === 'validity') {
                     if (!requestId) {
-                        return res.status(200).json({ success: false, message: 'Validity Request ID প্রয়োজন।' });
+                        return res.status(400).json({ success: false, message: 'Validity Request ID প্রয়োজন।' });
                     }
 
                     if (decision === 'Rejected') {
-                        const { data: reqRow } = await supabaseServer
+                        let rejQuery = supabaseServer
                             .from('validity_extension_requests')
                             .update({ status: 'Rejected' })
-                            .eq('id', requestId)
-                            .select()
-                            .single();
+                            .eq('id', requestId);
+                        if (!isSuper) rejQuery = rejQuery.eq('company_id', targetCid);
+
+                        const { data: reqRow, error: rejErr } = await rejQuery.select().single();
+                        if (rejErr || !reqRow) {
+                            return res.status(404).json({ success: false, message: 'Validity request not found in scope.' });
+                        }
 
                         if (reqRow?.composite_user_id) {
                             await supabaseServer
@@ -1053,9 +1099,13 @@ export default async function handler(req, res) {
                         return res.status(200).json({ success: true, decision: 'Rejected', data: reqRow });
                     }
 
-                    const { data, error } = await supabaseServer.rpc('approve_validity_extension', { p_request_id: requestId });
+                    const { data, error } = await supabaseServer.rpc('approve_validity_extension', {
+                        p_request_id: requestId,
+                        p_company_id: targetCid,
+                        p_is_super_admin: isSuper
+                    });
                     if (error) {
-                        const fallbackRow = await applyValidityExtensionDirect(requestId);
+                        const fallbackRow = await applyValidityExtensionDirect(requestId, targetCid, isSuper);
                         return res.status(200).json({ success: true, decision: 'Approved', approved: fallbackRow });
                     }
                     return res.status(200).json({ success: true, decision: 'Approved', approved: Array.isArray(data) ? data[0] : data });
@@ -1065,14 +1115,14 @@ export default async function handler(req, res) {
                     request_id: requestId || null,
                     composite_user_id: compUid,
                     decision
-                });
+                }, targetCid, isSuper);
                 const { password: _omitAccPw, ...safeApprovedAcc } = updatedAccount || {};
                 return res.status(200).json({ success: true, decision, data: safeApprovedAcc });
             }
 
             case 'fetch_chats': {
                 const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
-                const channel = String(payload.channel || 'Public_Forum').trim();
+                const channel = sanitizeChatChannel(payload.channel);
 
                 const { data, error } = await supabaseServer
                     .from('forum_chat')
@@ -1089,7 +1139,7 @@ export default async function handler(req, res) {
                 const userName = String(payload.user_name || '').trim();
                 const password = String(payload.password || '').trim();
                 if (!userName || !password) {
-                    return res.status(200).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড উভয়ই দিন।' });
+                    return res.status(400).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড উভয়ই দিন।' });
                 }
 
                 const { data, error } = await supabaseServer
@@ -1100,10 +1150,10 @@ export default async function handler(req, res) {
                     .maybeSingle();
 
                 if (error || !data || !verifyPassword(password, data.password)) {
-                    return res.status(200).json({ success: false, message: 'ভুল ইউজারনেম অথবা পাসওয়ার্ড!' });
+                    return res.status(401).json({ success: false, message: 'ভুল ইউজারনেম অথবা পাসওয়ার্ড!' });
                 }
                 if (data.status === 'Pending') {
-                    return res.status(200).json({ success: false, message: 'আপনার অ্যাকাউন্টটি এখনো পেন্ডিং রয়েছে।' });
+                    return res.status(403).json({ success: false, message: 'আপনার অ্যাকাউন্টটি এখনো পেন্ডিং রয়েছে।' });
                 }
 
                 const meta = getValidityStateMeta(data);
@@ -1142,6 +1192,12 @@ export default async function handler(req, res) {
 
             case 'fetch_dashboard_data': {
                 const activeCid = resolveCompanyScope(actor, payload.company_id, company_id);
+                const privileged = isAdminRole(actor?.role);
+
+                const accountSelectCols = privileged
+                    ? 'id, company_id, user_id, user_name, composite_user_id, role, status, request_type, lot_id, owner_id, buyer_name, buyer_mobile, buyer_email, coupon_code, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status, token_version, session_revoked_at'
+                    : 'id, company_id, user_id, user_name, composite_user_id, role, status, request_type, lot_id, owner_id, coupon_code, validity_expires_at, activated_at, validity_days';
+
                 const [incExp, loansRec, loansPay, marketExp, accounts, chats, pricing] = await Promise.all([
                     supabaseServer.from('income_expense').select('*').eq('composite_user_id', compUserId)
                         .order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
@@ -1152,7 +1208,7 @@ export default async function handler(req, res) {
                     supabaseServer.from('income_expense').select('*').eq('composite_user_id', compUserId)
                         .eq('income_expense_type', 'expense').order('income_expense_date', { ascending: false }).order('created_at', { ascending: false }),
                     supabaseServer.from('accounts_master')
-                        .select('id, company_id, user_id, user_name, composite_user_id, role, status, request_type, lot_id, owner_id, buyer_name, buyer_mobile, buyer_email, coupon_code, upline_id, wallet_balance, validity_expires_at, activated_at, validity_days, pending_validity_days, validity_approval_status, token_version, session_revoked_at')
+                        .select(accountSelectCols)
                         .eq('company_id', activeCid),
                     supabaseServer.from('forum_chat').select('*')
                         .eq('company_id', activeCid).eq('chat_channel', 'Public_Forum').order('created_at', { ascending: true }),
@@ -1165,12 +1221,22 @@ export default async function handler(req, res) {
                 }));
 
                 const normalizedAccounts = (accounts.data || []).map((acc) => {
-                    const fixedCoupon = computeFixedCouponCode(acc.user_id, acc.buyer_mobile);
-                    return {
+                    const isSelf = String(acc.composite_user_id || '') === String(compUserId || '');
+                    const fixedCoupon = computeFixedCouponCode(acc.user_id, isSelf ? actor?.buyer_mobile : '');
+                    const baseRow = {
                         ...acc,
                         coupon_code: acc.coupon_code || fixedCoupon,
                         fixed_coupon_code: fixedCoupon
                     };
+                    if (!privileged && !isSelf) {
+                        delete baseRow.buyer_mobile;
+                        delete baseRow.buyer_email;
+                        delete baseRow.wallet_balance;
+                        delete baseRow.upline_id;
+                        delete baseRow.token_version;
+                        delete baseRow.session_revoked_at;
+                    }
+                    return baseRow;
                 });
 
                 const monthlySummary = await fetchMonthlySummaryWithFallback(
@@ -1198,10 +1264,10 @@ export default async function handler(req, res) {
                 const newUserName = String(payload.new_username || actor.user_name).trim();
 
                 if (!oldPass || !newPass || newPass.length < 6) {
-                    return res.status(200).json({ success: false, message: 'সঠিক পুরাতন ও কমপক্ষে ৬ অক্ষরের নতুন পাসওয়ার্ড দিন।' });
+                    return res.status(400).json({ success: false, message: 'সঠিক পুরাতন ও কমপক্ষে ৬ অক্ষরের নতুন পাসওয়ার্ড দিন।' });
                 }
                 if (!verifyPassword(oldPass, actor.password)) {
-                    return res.status(200).json({ success: false, message: 'পুরাতন পাসওয়ার্ডটি ভুল দিয়েছেন!' });
+                    return res.status(401).json({ success: false, message: 'পুরাতন পাসওয়ার্ডটি ভুল দিয়েছেন!' });
                 }
 
                 const nextVersion = Number(actor.token_version || 1) + 1;
@@ -1239,7 +1305,7 @@ export default async function handler(req, res) {
                 const amount = Number(rec.amount ?? rec.income_expense_amount ?? 0);
                 const desc = String(rec.desc ?? rec.description ?? rec.income_expense_description ?? '').trim();
                 if (!desc || !(amount > 0)) {
-                    return res.status(200).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
+                    return res.status(400).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
                 }
 
                 const normalizedType = normalizeIncomeExpenseType(rec.type || rec.entry_type || rec.income_expense_type || 'income');
@@ -1310,7 +1376,7 @@ export default async function handler(req, res) {
                 const amount = Number(rec.amount ?? rec.loan_records_amount ?? 0);
                 const desc = String(rec.description ?? rec.person_name ?? rec.loan_records_description ?? '').trim();
                 if (!desc || !(amount > 0)) {
-                    return res.status(200).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
+                    return res.status(400).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
                 }
 
                 const rawDir = String(rec.direction || rec.category || rec.loan_type || rec.loan_records_direction || 'receivable').toLowerCase();
@@ -1335,7 +1401,6 @@ export default async function handler(req, res) {
                     .single();
                 if (error) throw error;
 
-                // Receivable 'Due' deduction is handled automatically by trigger `trg_after_loan_insert`
                 return res.status(200).json({ ok: true, success: true, data: inserted });
             }
 
@@ -1346,7 +1411,7 @@ export default async function handler(req, res) {
 
                 const { data: existing, error: fetchErr } = await supabaseServer
                     .from('loan_records').select('*').eq('id', rec.id).eq('composite_user_id', compUserId).single();
-                if (fetchErr || !existing) return res.status(200).json({ success: false, message: 'Loan record not found.' });
+                if (fetchErr || !existing) return res.status(404).json({ success: false, message: 'Loan record not found.' });
 
                 const settledDate = rec.loan_records_settled_date || rec.settled_date || rec.settle_date || new Date().toISOString().slice(0, 10);
                 const nextStatus = normalizeLoanStatus(rec.loan_records_status ?? rec.status ?? 'Paid', settledDate);
@@ -1358,7 +1423,6 @@ export default async function handler(req, res) {
                     .eq('id', rec.id).eq('composite_user_id', compUserId).select().single();
                 if (error) throw error;
 
-                // Settlement ledger & ExpDue sync are handled automatically by trigger `trg_after_loan_settle_update`
                 return res.status(200).json({ ok: true, success: true, data: updated });
             }
 
@@ -1376,7 +1440,7 @@ export default async function handler(req, res) {
                 const amount = Number(payload.amount ?? 0);
                 const desc = String(payload.description ?? payload.desc ?? '').trim();
                 if (!desc || !(amount > 0)) {
-                    return res.status(200).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
+                    return res.status(400).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
                 }
 
                 const cleanStatus = String(payload.status || 'Paid').trim().toLowerCase() === 'due' ? 'Due' : 'Paid';
@@ -1435,7 +1499,7 @@ export default async function handler(req, res) {
             case 'buy_lot': {
                 const qty = Math.min(2000, Math.max(1, parseInt(payload.quantity, 10) || 1));
                 const lotId = String(payload.lot_id || '').trim();
-                if (!lotId) return res.status(200).json({ success: false, message: 'Lot ID প্রয়োজন।' });
+                if (!lotId) return res.status(400).json({ success: false, message: 'Lot ID প্রয়োজন।' });
 
                 const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
@@ -1452,7 +1516,7 @@ export default async function handler(req, res) {
                     contextType: 'BUY_LOT'
                 });
                 if (!gatewayInfo.verified) {
-                    return res.status(200).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                    return res.status(400).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
                 }
 
                 if (useWallet && calc.walletDeducted > 0) {
@@ -1463,7 +1527,7 @@ export default async function handler(req, res) {
                     if (wErr) throw wErr;
                     const dedObj = Array.isArray(dedRes) ? dedRes[0] : dedRes;
                     if (!dedObj?.ok) {
-                        return res.status(200).json({ success: false, message: dedObj?.message || 'ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।' });
+                        return res.status(400).json({ success: false, message: dedObj?.message || 'ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।' });
                     }
                 }
 
@@ -1533,7 +1597,7 @@ export default async function handler(req, res) {
 
             case 'process_id_sale_cashback': {
                 const { sold_item_id, buyer_name, buyer_mobile, buyer_email } = payload;
-                if (!sold_item_id) return res.status(200).json({ success: false, message: 'Sold item required.' });
+                if (!sold_item_id) return res.status(400).json({ success: false, message: 'Sold item required.' });
 
                 const { data: soldItem, error: soldErr } = await supabaseServer
                     .from('accounts_master')
@@ -1543,7 +1607,7 @@ export default async function handler(req, res) {
                     .eq('status', 'In_Stock')
                     .single();
                 if (soldErr || !soldItem) {
-                    return res.status(200).json({ success: false, message: 'Stock item not found or already sold.' });
+                    return res.status(404).json({ success: false, message: 'Stock item not found or already sold.' });
                 }
 
                 const tempPlainPass = generateStrongPassword8(8);
@@ -1566,7 +1630,7 @@ export default async function handler(req, res) {
 
                 const rpcObj = Array.isArray(rpcRes) ? rpcRes[0] : rpcRes;
                 if (!rpcObj?.ok) {
-                    return res.status(200).json({
+                    return res.status(400).json({
                         success: false,
                         message: rpcObj?.message || 'Sale and cashback failed.'
                     });
@@ -1611,7 +1675,7 @@ export default async function handler(req, res) {
                 const email = String(payload.email || '').trim();
 
                 if (!name || !isValidPhoneFormat(mobile) || (email && !isValidEmailFormat(email))) {
-                    return res.status(200).json({
+                    return res.status(400).json({
                         success: false,
                         message: 'নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।'
                     });
@@ -1630,7 +1694,7 @@ export default async function handler(req, res) {
                     contextType: 'NEW_LICENSE'
                 });
                 if (!gatewayInfo.verified) {
-                    return res.status(200).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                    return res.status(400).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
                 }
 
                 const adminId = `${cid}_admin`;
@@ -1719,7 +1783,7 @@ export default async function handler(req, res) {
                 const walletBalance = Number(actor.wallet_balance || 0);
                 const calc = calculateValidityWithRules(payload.items || [], pricing, useWallet, walletBalance);
                 if (calc.totalDays <= 0) {
-                    return res.status(200).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
+                    return res.status(400).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
@@ -1731,7 +1795,7 @@ export default async function handler(req, res) {
                     contextType: 'BUY_VALIDITY'
                 });
                 if (!gatewayInfo.verified) {
-                    return res.status(200).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                    return res.status(400).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
                 }
 
                 let nextWalletBal = walletBalance;
@@ -1743,7 +1807,7 @@ export default async function handler(req, res) {
                     if (wErr) throw wErr;
                     const dedObj = Array.isArray(dedRes) ? dedRes[0] : dedRes;
                     if (!dedObj?.ok) {
-                        return res.status(200).json({ success: false, message: dedObj?.message || 'ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।' });
+                        return res.status(400).json({ success: false, message: dedObj?.message || 'ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।' });
                     }
                     nextWalletBal = roundMoney(dedObj.wallet_balance);
                 }
@@ -1798,12 +1862,17 @@ export default async function handler(req, res) {
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
+                const isSuper = actor.role === 'SuperAdmin';
                 const requestId = Number(payload.request_id);
-                if (!requestId) return res.status(200).json({ success: false, message: 'Request ID প্রয়োজন।' });
+                if (!requestId) return res.status(400).json({ success: false, message: 'Request ID প্রয়োজন।' });
 
-                const { data, error } = await supabaseServer.rpc('approve_validity_extension', { p_request_id: requestId });
+                const { data, error } = await supabaseServer.rpc('approve_validity_extension', {
+                    p_request_id: requestId,
+                    p_company_id: targetCid,
+                    p_is_super_admin: isSuper
+                });
                 if (error) {
-                    const fallbackRow = await applyValidityExtensionDirect(requestId);
+                    const fallbackRow = await applyValidityExtensionDirect(requestId, targetCid, isSuper);
                     return res.status(200).json({ success: true, approved: fallbackRow });
                 }
 
@@ -1814,7 +1883,7 @@ export default async function handler(req, res) {
                 const amount = roundMoney(Number(payload.amount || 0));
                 const recipientId = String(payload.recipient_id || '').trim().replace(/[^a-zA-Z0-9_@.-]/g, '');
                 if (!(amount > 0) || !recipientId) {
-                    return res.status(200).json({ success: false, message: 'সঠিক প্রাপক এবং অ্যামাউন্ট দিন।' });
+                    return res.status(400).json({ success: false, message: 'সঠিক প্রাপক এবং অ্যামাউন্ট দিন।' });
                 }
 
                 const { data: rpcResult, error: rpcErr } = await supabaseServer.rpc('transfer_wallet_balance', {
@@ -1828,7 +1897,7 @@ export default async function handler(req, res) {
 
                 const resultObj = Array.isArray(rpcResult) ? rpcResult[0] : rpcResult;
                 if (!resultObj?.ok) {
-                    return res.status(200).json({
+                    return res.status(400).json({
                         success: false,
                         message: resultObj?.message || 'ব্যালেন্স ট্রান্সফার সম্পন্ন করা যায়নি।'
                     });
@@ -1843,8 +1912,13 @@ export default async function handler(req, res) {
 
             case 'send_chat': {
                 const message = String(payload.message || '').trim();
-                const channel = String(payload.channel || 'Public_Forum').trim();
-                if (!message) return res.status(200).json({ success: false, message: 'মেসেজ খালি রাখা যাবে না।' });
+                const channel = sanitizeChatChannel(payload.channel);
+                if (!message || message.length > MAX_CHAT_LENGTH) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `মেসেজ খালি রাখা যাবে না এবং সর্বোচ্চ ${MAX_CHAT_LENGTH} অক্ষরের মধ্যে হতে হবে।`
+                    });
+                }
 
                 const { error } = await supabaseServer.from('forum_chat').insert([{
                     company_id: actor.company_id,
