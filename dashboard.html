@@ -39,6 +39,12 @@
     ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.45); border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.7); }
 
+    /* My Chat hidden */
+    #tab-btn-chat,
+    #view-chat {
+      display: none !important;
+    }
+
     table {
       border-collapse: separate;
       border-spacing: 0;
@@ -127,13 +133,13 @@
   <div id="dashboard-app-shell" class="w-full max-w-3xl mx-auto px-2.5 sm:px-5 py-3 sm:py-4 space-y-4">
 
     <header id="iframe-top-header" class="bg-navy-900/95 border border-slate-800/90 rounded-2xl p-2.5 shadow-xl space-y-2">
-      <nav class="grid grid-cols-3 gap-2" aria-label="Primary Navigation">
+      <nav class="grid grid-cols-2 gap-2" aria-label="Primary Navigation">
         <button id="tab-btn-dashboard" type="button" onclick="switchTopTab('dashboard')"
           class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 shadow-md transition-all cursor-pointer">
           Dashboard
         </button>
-        <button id="tab-btn-chat" type="button" onclick="switchTopTab('chat')"
-          class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold bg-navy-850 hover:bg-navy-800 text-slate-200 border border-slate-800/70 cursor-pointer transition-all">
+        <button id="tab-btn-chat" type="button" aria-hidden="true" tabindex="-1"
+          class="hidden py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold bg-navy-850 hover:bg-navy-800 text-slate-200 border border-slate-800/70 cursor-pointer transition-all">
           My Chat
         </button>
         <button id="tab-btn-memo" type="button" onclick="switchTopTab('memo')"
@@ -357,8 +363,8 @@
       </section>
     </main>
 
-    <!-- ==================== MY CHAT VIEW ==================== -->
-    <section id="view-chat" class="hidden bg-navy-900/95 border border-slate-800/90 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
+    <!-- ==================== MY CHAT VIEW (HIDDEN) ==================== -->
+    <section id="view-chat" aria-hidden="true" class="hidden bg-navy-900/95 border border-slate-800/90 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
       <div class="flex items-center justify-between border-b border-slate-800 pb-3">
         <div>
           <h2 class="text-base font-bold text-slate-100">Ledger Notes &amp; Quick Log</h2>
@@ -736,7 +742,8 @@
           applyCompositeUserScope(nextId);
           emitHeightToParent();
         } else if (data.type === 'SWITCH_TAB' && data.payload?.tab) {
-          if (typeof window.switchTopTab === 'function') window.switchTopTab(data.payload.tab);
+          const targetTab = data.payload.tab === 'chat' ? 'dashboard' : data.payload.tab;
+          if (typeof window.switchTopTab === 'function') window.switchTopTab(targetTab);
           emitHeightToParent();
         } else if (data.type === 'REQUEST_HEIGHT') {
           emitHeightToParent();
@@ -760,8 +767,108 @@
 
   <script src="./script.js"></script>
 
-  <!-- Table Layout Normalizer, Invest Dropdown Sync, Fullscreen & Checkbox Delete Helpers -->
+  <!-- Tab Guard, Memo Number & Device Download Helpers, Table Layout & Fullscreen -->
   <script>
+    (function guardHiddenChatTab() {
+      const originalSwitchTab = window.switchTopTab;
+      window.switchTopTab = function guardedSwitchTopTab(tabName) {
+        const safeTab = String(tabName || 'dashboard').toLowerCase() === 'chat' ? 'dashboard' : tabName;
+        const chatSec = document.getElementById('view-chat');
+        if (chatSec) chatSec.classList.add('hidden');
+        if (typeof originalSwitchTab === 'function') {
+          return originalSwitchTab.call(this, safeTab);
+        }
+      };
+    })();
+
+    window.formatCompanySlug = function formatCompanySlug(companyName) {
+      const clean = String(companyName || 'SIGMAPHD')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '');
+      return clean || 'SIGMAPHD';
+    };
+
+    window.generateDateTimeMemoNumber = function generateDateTimeMemoNumber(companyName = 'SIGMAPHD', memoDateStr = '') {
+      const company = window.formatCompanySlug(companyName);
+      let dateSource = new Date();
+      if (memoDateStr) {
+        const parsed = new Date(memoDateStr);
+        if (!Number.isNaN(parsed.getTime())) dateSource = parsed;
+      }
+      const yyyy = String(dateSource.getFullYear());
+      const mm = String(dateSource.getMonth() + 1).padStart(2, '0');
+      const dd = String(dateSource.getDate()).padStart(2, '0');
+
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const min = String(now.getMinutes()).padStart(2, '0');
+
+      return `${yyyy}${mm}${dd}-${company}-${hh}${min}`;
+    };
+
+    window.downloadCashMemoToDevice = function downloadCashMemoToDevice(memoData = {}) {
+      const memoNo = memoData.memoNo || window.generateDateTimeMemoNumber(memoData.companyName || 'SIGMAPHD', memoData.date);
+      const safeFileBase = String(memoNo).replace(/[^a-zA-Z0-9_-]+/g, '-');
+      const fileName = `${safeFileBase}.html`;
+
+      const rowsHtml = (memoData.items || []).map((item) => `
+        <tr>
+          <td style="padding:8px;border:1px solid #cbd5e1;">${escapeHtmlFallback(item.name)}</td>
+          <td style="padding:8px;border:1px solid #cbd5e1;text-align:right;">${Number(item.qty || 0)}</td>
+          <td style="padding:8px;border:1px solid #cbd5e1;text-align:right;">৳ ${Number(item.rate || 0).toFixed(2)}</td>
+          <td style="padding:8px;border:1px solid #cbd5e1;text-align:right;">৳ ${Number(item.total || 0).toFixed(2)}</td>
+        </tr>
+      `).join('');
+
+      const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Cash Memo - ${escapeHtmlFallback(memoNo)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; }
+    h1 { margin: 0 0 4px; font-size: 22px; }
+    .meta { margin: 14px 0; font-size: 14px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    .total { margin-top: 16px; text-align: right; font-size: 18px; font-weight: bold; }
+    @media print { button { display: none; } }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtmlFallback(memoData.companyName || 'Sigma PhD™')}</h1>
+  <div>CASH MEMO — <strong>${escapeHtmlFallback(memoNo)}</strong></div>
+  <div class="meta">
+    <div><strong>Customer:</strong> ${escapeHtmlFallback(memoData.customer || '-')}</div>
+    <div><strong>Mobile:</strong> ${escapeHtmlFallback(memoData.mobile || '-')}</div>
+    <div><strong>Date:</strong> ${escapeHtmlFallback(memoData.date || '-')}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="padding:8px;border:1px solid #cbd5e1;text-align:left;">Item</th>
+        <th style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Qty</th>
+        <th style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Rate</th>
+        <th style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Total</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="total">Grand Total: ৳ ${Number(memoData.grandTotal || 0).toFixed(2)}</div>
+  <script>window.onload = function () { setTimeout(() => window.print(), 250); };<\/script>
+</body>
+</html>`;
+
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    };
+
     window.getSelectedIncomeExpenseType = function getSelectedIncomeExpenseType() {
       const sel = document.getElementById('ie-type');
       const val = String(sel?.value || 'income').trim().toLowerCase();
@@ -1032,6 +1139,8 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+      const chatSec = document.getElementById('view-chat');
+      if (chatSec) chatSec.classList.add('hidden');
       ensureRowCheckboxesForFullscreen();
       normalizeTableCellsLayout();
       bindExpandableDoubleClick();
