@@ -39,6 +39,7 @@ let loanGivenRecords = [];
 let loanTakenRecords = [];
 let marketExpenses = [];
 let memoCart = [];
+let currentMemoNumber = "";
 let validityCart = [];
 let latestLotSummary = null;
 
@@ -48,6 +49,54 @@ let privateMessagesMap = {};
 
 const expandedSummaryYears = {};
 const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/* =========================================================================
+ * FRONTEND CALCULATOR CASH MEMO NUMBER GENERATOR (YYYYMMDD-COMPANY-HHMM)
+ * ========================================================================= */
+function formatMemoCompanyCode(rawCompanyName = '') {
+    const cleanSource = String(rawCompanyName || '').trim();
+    const firstLine = cleanSource.split(/\r?\n/)[0] || 'SIGMAPHD';
+    const cleaned = firstLine
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '');
+    return cleaned || 'SIGMAPHD';
+}
+
+function generateCalculatorMemoNumber(companyName = 'SIGMAPHD', memoDateStr = '') {
+    const companyCode = formatMemoCompanyCode(companyName);
+
+    let dateObj = new Date();
+    if (memoDateStr) {
+        const parsed = new Date(memoDateStr);
+        if (!Number.isNaN(parsed.getTime())) {
+            dateObj = parsed;
+        }
+    }
+
+    const yyyy = String(dateObj.getFullYear());
+    const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const dd = String(dateObj.getDate()).padStart(2, '0');
+    const yyyymmdd = `${yyyy}${mm}${dd}`;
+
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const min = String(now.getMinutes()).padStart(2, '0');
+    const hhmm = `${hh}${min}`;
+
+    const baseCode = `${yyyymmdd}-${companyCode}-${hhmm}`;
+
+    try {
+        const key = `SIGMA_CALC_MEMO_${baseCode}`;
+        const prevCount = parseInt(localStorage.getItem(key) || '0', 10) || 0;
+        const nextCount = prevCount + 1;
+        localStorage.setItem(key, String(nextCount));
+        if (nextCount > 1) {
+            return `${baseCode}-${String(nextCount).padStart(2, '0')}`;
+        }
+    } catch (_) {}
+
+    return baseCode;
+}
 
 /* =========================================================================
  * STRONG PASSWORD GENERATOR (8 CHARS: UPPER + LOWER + NUMBER + SYMBOL)
@@ -976,6 +1025,7 @@ function handleLogOut() {
     loanTakenRecords = [];
     marketExpenses = [];
     memoCart = [];
+    currentMemoNumber = '';
     validityCart = [];
     latestLotSummary = null;
     universalMessages = [];
@@ -1989,7 +2039,7 @@ async function handleAddDeviceSubmit(e) {
 }
 
 /* =========================================================================
- * CHAT & CASH MEMO
+ * CHAT & CASH MEMO (FRONTEND CALCULATOR MODE)
  * ========================================================================= */
 function openMyChatModal() {
     exitIndividualChat();
@@ -2124,8 +2174,13 @@ async function sendIndividualMessage(e) {
     }
 }
 
-function openCashMemoModal() { openModal('cashMemoModal'); }
+function openCashMemoModal() {
+    currentMemoNumber = '';
+    openModal('cashMemoModal');
+}
+
 function openSettingsModal() { openModal('settingsModal'); }
+
 function toggleAccountsSection() {
     const c = document.getElementById('accountsSectionContainer');
     if (!c) return;
@@ -2133,16 +2188,19 @@ function toggleAccountsSection() {
     if (document.getElementById('accountsToggleText')) document.getElementById('accountsToggleText').textContent = c.classList.contains('hidden') ? 'Show Accounts' : 'Hide Accounts';
     notifyParentFrameHeight();
 }
+
 function copyCouponCode() {
     const code = getCurrentFixedCouponCode() || document.getElementById('userCouponCode')?.textContent || '';
     if (code && navigator.clipboard) navigator.clipboard.writeText(code);
     showToast('Coupon Copied!');
 }
+
 function lockBusinessSetup() {
     document.getElementById('memoHeaderConfig')?.setAttribute('readonly', true);
     document.getElementById('memoFooterConfig')?.setAttribute('readonly', true);
     showToast('বিজনেস সেটআপ লক করা হয়েছে!');
 }
+
 function addProductToMemoCart() {
     const desc = sanitizeTextInput(document.getElementById('memoProdDesc')?.value || '', 140);
     const qty = parseInt(document.getElementById('memoProdQty')?.value, 10);
@@ -2151,9 +2209,11 @@ function addProductToMemoCart() {
         showToast('সঠিক Item Description, Qty এবং Rate দিন।', 'warn');
         return;
     }
+    currentMemoNumber = '';
     memoCart.push({ desc, qty, rate, total: Math.round(qty * rate * 100) / 100 });
     renderMemoCart();
 }
+
 function renderMemoCart() {
     const tbody = document.getElementById('memoCartTableBody');
     if (!tbody) return;
@@ -2165,44 +2225,127 @@ function renderMemoCart() {
     tbody.querySelectorAll('.js-rm-memo-item').forEach((cell) => {
         cell.addEventListener('click', () => {
             memoCart.splice(Number(cell.dataset.idx), 1);
+            currentMemoNumber = '';
             renderMemoCart();
         });
     });
     if (document.getElementById('memoCartGrandTotal')) document.getElementById('memoCartGrandTotal').textContent = formatMoney(grand);
 }
-function openA4PdfPreview() {
-    const header = escapeHtml(sanitizeTextInput(document.getElementById('memoHeaderConfig')?.value || '', 160));
-    const footer = escapeHtml(sanitizeTextInput(document.getElementById('memoFooterConfig')?.value || '', 160));
-    const custName = escapeHtml(sanitizeTextInput(document.getElementById('memoCustomerName')?.value || '', 100));
-    const custMob = escapeHtml(sanitizeTextInput(document.getElementById('memoCustomerMobile')?.value || '', 20));
+
+function buildMemoSnapshotHtml() {
+    const headerRaw = sanitizeTextInput(document.getElementById('memoHeaderConfig')?.value || 'Sigma PhD™', 160);
+    const footerRaw = sanitizeTextInput(document.getElementById('memoFooterConfig')?.value || '', 160);
+    const custNameRaw = sanitizeTextInput(document.getElementById('memoCustomerName')?.value || '', 100);
+    const custMobRaw = sanitizeTextInput(document.getElementById('memoCustomerMobile')?.value || '', 20);
+    const memoDateIso = new Date().toISOString().split('T')[0];
+
+    if (!currentMemoNumber) {
+        currentMemoNumber = generateCalculatorMemoNumber(headerRaw || 'SIGMAPHD', memoDateIso);
+    }
+
+    const header = escapeHtml(headerRaw || 'Sigma PhD™');
+    const footer = escapeHtml(footerRaw);
+    const custName = escapeHtml(custNameRaw);
+    const custMob = escapeHtml(custMobRaw);
+    const memoNoEsc = escapeHtml(currentMemoNumber);
     const grand = memoCart.reduce((acc, i) => acc + i.total, 0);
-    const box = document.getElementById('a4PdfContentBox');
-    if (box) {
-        box.innerHTML = `
-            <div style="text-align:center;border-bottom:2px solid #333;padding-bottom:10px;margin-bottom:15px;"><h2 style="margin:0;font-size:20px;font-weight:bold;">${header}</h2><h3 style="margin:8px 0 0;font-size:14px;background:#eee;display:inline-block;padding:2px 20px;border-radius:4px;">CASH MEMO</h3></div>
-            <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:15px;"><div><strong>Customer:</strong> ${custName}<br><strong>Mobile:</strong> ${custMob}</div><div style="text-align:right;"><strong>Date:</strong> ${escapeHtml(formatDisplayDate(new Date().toISOString().split('T')[0]))}</div></div>
-            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px;"><thead><tr style="background:#f1f5f9;border-bottom:1px solid #cbd5e1;"><th style="padding:8px;text-align:left;">Item</th><th style="padding:8px;text-align:center;">Qty</th><th style="padding:8px;text-align:right;">Rate</th><th style="padding:8px;text-align:right;">Total</th></tr></thead><tbody>${memoCart.map((i) => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:8px;">${escapeHtml(i.desc)}</td><td style="padding:8px;text-align:center;">${escapeHtml(i.qty)}</td><td style="padding:8px;text-align:right;">৳ ${escapeHtml(i.rate)}</td><td style="padding:8px;text-align:right;font-weight:bold;">৳ ${escapeHtml(i.total)}</td></tr>`).join('')}</tbody></table>
+
+    return {
+        memoNo: currentMemoNumber,
+        grandTotal: grand,
+        html: `
+            <div style="text-align:center;border-bottom:2px solid #333;padding-bottom:10px;margin-bottom:15px;">
+                <h2 style="margin:0;font-size:20px;font-weight:bold;">${header}</h2>
+                <h3 style="margin:8px 0 0;font-size:14px;background:#eee;display:inline-block;padding:2px 20px;border-radius:4px;">CASH MEMO</h3>
+                <div style="margin-top:6px;font-size:12px;font-family:monospace;font-weight:bold;">Memo No: ${memoNoEsc}</div>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:15px;">
+                <div><strong>Customer:</strong> ${custName || '-'}<br><strong>Mobile:</strong> ${custMob || '-'}</div>
+                <div style="text-align:right;"><strong>Memo No:</strong> ${memoNoEsc}<br><strong>Date:</strong> ${escapeHtml(formatDisplayDate(memoDateIso))}</div>
+            </div>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px;">
+                <thead>
+                    <tr style="background:#f1f5f9;border-bottom:1px solid #cbd5e1;">
+                        <th style="padding:8px;text-align:left;">Item</th>
+                        <th style="padding:8px;text-align:center;">Qty</th>
+                        <th style="padding:8px;text-align:right;">Rate</th>
+                        <th style="padding:8px;text-align:right;">Total</th>
+                    </tr>
+                </thead>
+                <tbody>${memoCart.map((i) => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:8px;">${escapeHtml(i.desc)}</td><td style="padding:8px;text-align:center;">${escapeHtml(i.qty)}</td><td style="padding:8px;text-align:right;">৳ ${escapeHtml(i.rate)}</td><td style="padding:8px;text-align:right;font-weight:bold;">৳ ${escapeHtml(i.total)}</td></tr>`).join('')}</tbody>
+            </table>
             <div style="text-align:right;font-size:15px;font-weight:bold;margin-bottom:30px;">Grand Total: ৳ ${grand.toFixed(2)}</div>
             <div style="text-align:center;font-size:11px;color:#64748b;border-top:1px dashed #cbd5e1;padding-top:8px;">${footer}</div>
-        `;
+        `
+    };
+}
+
+function openA4PdfPreview() {
+    const snap = buildMemoSnapshotHtml();
+    const box = document.getElementById('a4PdfContentBox');
+    if (box) {
+        box.innerHTML = snap.html;
     }
     closeModal('cashMemoModal');
     openModal('a4PdfPreviewModal');
 }
+
 function saveMemoToDevice() {
+    const snap = buildMemoSnapshotHtml();
+    const safeFileName = String(snap.memoNo || 'cash-memo').replace(/[^a-zA-Z0-9_-]+/g, '-') + '.html';
+
+    const fullHtmlDocument = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cash Memo - ${escapeHtml(snap.memoNo)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; background: #ffffff; max-width: 780px; margin: 0 auto; }
+    @media print { body { padding: 0; } }
+  </style>
+</head>
+<body>
+  ${snap.html}
+  <script>window.onload = function () { setTimeout(() => window.print(), 250); };<\/script>
+</body>
+</html>`;
+
+    try {
+        const blob = new Blob([fullHtmlDocument], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = safeFileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (_) {}
+
     memoCart = [];
+    currentMemoNumber = '';
     renderMemoCart();
     resetModalInputs('cashMemoModal');
-    showToast('ক্যাশ মেমো সেভ হয়েছে!');
+    showToast(`ক্যাশ মেমো (${snap.memoNo}) ডিভাইসে সেভ/ডাউনলোড হয়েছে!`);
     closeModal('a4PdfPreviewModal');
 }
+
 function printMemoPdf() {
+    const snap = buildMemoSnapshotHtml();
     const area = document.getElementById('a4MemoPrintArea');
     const box = document.getElementById('a4PdfContentBox');
-    if (area && box) { area.innerHTML = box.innerHTML; area.classList.remove('hidden'); }
+    if (box && !box.innerHTML.trim()) {
+        box.innerHTML = snap.html;
+    }
+    if (area) {
+        area.innerHTML = (box && box.innerHTML.trim()) ? box.innerHTML : snap.html;
+        area.classList.remove('hidden');
+    }
     closeModal('a4PdfPreviewModal');
     window.print();
     if (area) area.classList.add('hidden');
+    currentMemoNumber = '';
 }
 
 /* =========================================================================
