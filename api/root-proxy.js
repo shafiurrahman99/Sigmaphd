@@ -106,12 +106,34 @@ function verifyPassword(plainPassword, storedPassword) {
 
 async function safeSendEmail(fn, params, label) {
     try {
-        await fn(params);
+        const targetEmail = String(params?.toEmail || '').trim();
+        if (!targetEmail || !isValidEmailFormat(targetEmail)) {
+            return false;
+        }
+        const res = await fn(params);
+        if (res && typeof res === 'object' && 'sent' in res) {
+            if (!res.sent) {
+                console.warn(`[EMAIL NOT SENT - ${label}]:`, res.reason || 'UNKNOWN_REASON');
+            }
+            return Boolean(res.sent);
+        }
         return true;
     } catch (err) {
         console.error(`[EMAIL ERROR - ${label}]:`, err);
         return false;
     }
+}
+
+function resolveVerifiedEmail(primaryEmail, fallbackEmail = '') {
+    const cleanPrimary = String(primaryEmail || '').trim();
+    if (cleanPrimary && isValidEmailFormat(cleanPrimary)) {
+        return cleanPrimary;
+    }
+    const cleanFallback = String(fallbackEmail || '').trim();
+    if (cleanFallback && isValidEmailFormat(cleanFallback)) {
+        return cleanFallback;
+    }
+    return '';
 }
 
 function generateStrongPassword8(length = 8) {
@@ -919,10 +941,10 @@ export default async function handler(req, res) {
 
                 if (updErr) throw updErr;
 
-                const targetEmail = updatedAcc?.buyer_email || matched.buyer_email;
+                const targetEmail = resolveVerifiedEmail(updatedAcc?.buyer_email, matched.buyer_email);
                 let emailSent = false;
 
-                if (targetEmail && isValidEmailFormat(targetEmail)) {
+                if (targetEmail) {
                     emailSent = await safeSendEmail(
                         sendPasswordChangedEmail,
                         {
@@ -1283,10 +1305,11 @@ export default async function handler(req, res) {
                     .eq('composite_user_id', compUserId);
                 if (error) throw error;
 
+                const verifiedRecipient = resolveVerifiedEmail(actor.buyer_email);
                 await safeSendEmail(
                     sendPasswordChangedEmail,
                     {
-                        toEmail: actor.buyer_email,
+                        toEmail: verifiedRecipient,
                         newUserName,
                         newPassword: newPass
                     },
@@ -1295,7 +1318,7 @@ export default async function handler(req, res) {
 
                 return res.status(200).json({
                     success: true,
-                    message: `ইউজারনেম ও পাসওয়ার্ড আপডেট হয়েছে! (${actor.buyer_email || 'N/A'})`
+                    message: `ইউজারনেম ও পাসওয়ার্ড আপডেট হয়েছে! (${verifiedRecipient || 'N/A'})`
                 });
             }
 
@@ -1573,7 +1596,7 @@ export default async function handler(req, res) {
                     ...cred,
                     lot_id: lotId
                 }));
-                const buyerMail = payload.buyer_email || actor.buyer_email;
+                const buyerMail = resolveVerifiedEmail(actor.buyer_email, payload.buyer_email);
 
                 await safeSendEmail(
                     sendNewLotEmail,
@@ -1613,13 +1636,14 @@ export default async function handler(req, res) {
                 const tempPlainPass = generateStrongPassword8(8);
                 const hashedTempPass = hashPassword(tempPlainPass);
                 const fixedCoupon = computeFixedCouponCode(actor.user_id, actor.buyer_mobile);
+                const cleanBuyerEmail = isValidEmailFormat(buyer_email) ? String(buyer_email).trim() : null;
 
                 const { data: rpcRes, error: rpcErr } = await supabaseServer.rpc('process_id_sale_cashback_rpc', {
                     p_seller_composite_user_id: compUserId,
                     p_sold_item_id: Number(sold_item_id),
                     p_buyer_name: buyer_name || null,
                     p_buyer_mobile: buyer_mobile || null,
-                    p_buyer_email: buyer_email || null,
+                    p_buyer_email: cleanBuyerEmail,
                     p_hashed_password: hashedTempPass,
                     p_fixed_coupon: fixedCoupon,
                     p_direct_bonus: 8.0,
@@ -1637,12 +1661,16 @@ export default async function handler(req, res) {
                 }
 
                 const updatedSoldItem = rpcObj.data || null;
+                const verifiedSaleRecipient = resolveVerifiedEmail(
+                    updatedSoldItem?.buyer_email,
+                    cleanBuyerEmail || actor.buyer_email
+                );
 
                 await safeSendEmail(
                     sendSoldIdEmail,
                     {
-                        toEmail: buyer_email,
-                        buyerName: buyer_name,
+                        toEmail: verifiedSaleRecipient,
+                        buyerName: updatedSoldItem?.buyer_name || buyer_name,
                         userName: updatedSoldItem?.user_name || soldItem.user_name,
                         password: tempPlainPass
                     },
@@ -1731,10 +1759,11 @@ export default async function handler(req, res) {
                     .single();
                 if (error) throw error;
 
+                const verifiedNewRecipient = resolveVerifiedEmail(createdRow?.buyer_email, email);
                 await safeSendEmail(
                     sendNewLicenseEmail,
                     {
-                        toEmail: email,
+                        toEmail: verifiedNewRecipient,
                         buyerName: name,
                         userName: createdRow?.user_name || generatedUserName,
                         password: generatedPassword
