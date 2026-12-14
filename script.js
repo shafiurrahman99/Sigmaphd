@@ -19,6 +19,8 @@ let currentUserId = "";
 let currentCompositeUserId = "";
 let currentFixedCouponCode = "";
 let currentWalletBalance = 0;
+let emailOtpChallengeToken = "";
+let pendingEmailChangeTarget = "";
 let activePricingConfig = {
     vatPct: 0,
     calcMode: 'AFTER_WALLET',
@@ -174,6 +176,169 @@ window.requestPasswordRecovery = async function requestPasswordRecovery({ user_n
     }
     return data;
 };
+
+/* =========================================================================
+ * EMAIL CHANGE OTP FLOW (Request OTP + Verify OTP + Modal UI)
+ * ========================================================================= */
+function syncAccountEmailState(updatedEmail) {
+    const cleanEmail = sanitizeTextInput(updatedEmail || '', 150).toLowerCase();
+    if (!cleanEmail || !isValidEmail(cleanEmail)) return;
+
+    try {
+        sessionStorage.setItem('buyer_email', cleanEmail);
+    } catch (_) {}
+
+    if (document.getElementById('modalAutoEmail')) {
+        document.getElementById('modalAutoEmail').textContent = cleanEmail;
+    }
+    if (document.getElementById('currentAccountEmailText')) {
+        document.getElementById('currentAccountEmailText').textContent = cleanEmail;
+    }
+
+    const targetCompId = String(resolveCompositeUserId() || '').trim().toLowerCase();
+    if (targetCompId && Array.isArray(accountsMasterRecords)) {
+        accountsMasterRecords = accountsMasterRecords.map((acc) => {
+            if (String(acc.composite_user_id || '').trim().toLowerCase() === targetCompId) {
+                return { ...acc, buyer_email: cleanEmail };
+            }
+            return acc;
+        });
+    }
+}
+
+async function requestEmailChangeOtp(rawNewEmail = '') {
+    const inputEl = document.getElementById('newEmailInput') || document.getElementById('emailChangeNewInput');
+    const candidateEmail = sanitizeTextInput(rawNewEmail || inputEl?.value || '', 150).toLowerCase();
+
+    if (!isValidEmail(candidateEmail)) {
+        showToast('সঠিক নতুন ইমেইল ঠিকানা দিন।', 'warn');
+        return { success: false, message: 'সঠিক নতুন ইমেইল ঠিকানা দিন।' };
+    }
+
+    const res = await callBackendApi('request_email_change_otp', {
+        new_email: candidateEmail
+    });
+
+    if (res?.success) {
+        pendingEmailChangeTarget = candidateEmail;
+        emailOtpChallengeToken = res.otp_challenge_token || '';
+        const otpGroup = document.getElementById('emailOtpVerifyGroup') || document.getElementById('otpVerifySection');
+        if (otpGroup) otpGroup.classList.remove('hidden');
+        const statusEl = document.getElementById('emailOtpStatusText');
+        if (statusEl) {
+            statusEl.textContent = res.message || `${candidateEmail} এ OTP পাঠানো হয়েছে।`;
+        }
+        showToast(res.message || `${candidateEmail} এ ৬-ডিজিট OTP পাঠানো হয়েছে।`, 'success');
+    } else {
+        showToast(res?.message || 'OTP পাঠানো যায়নি।', 'error');
+    }
+
+    return res || { success: false };
+}
+
+async function verifyEmailChangeOtp(rawNewEmail = '', rawOtp = '') {
+    const emailInput = document.getElementById('newEmailInput') || document.getElementById('emailChangeNewInput');
+    const otpInput = document.getElementById('emailOtpInput') || document.getElementById('emailChangeOtpInput');
+
+    const targetEmail = sanitizeTextInput(
+        rawNewEmail || emailInput?.value || pendingEmailChangeTarget || '',
+        150
+    ).toLowerCase();
+    const otpCode = String(rawOtp || otpInput?.value || '').trim();
+
+    if (!isValidEmail(targetEmail) || !/^\d{6}$/.test(otpCode)) {
+        showToast('সঠিক নতুন ইমেইল এবং ৬-ডিজিট OTP দিন।', 'warn');
+        return { success: false, message: 'সঠিক নতুন ইমেইল এবং ৬-ডিজিট OTP দিন।' };
+    }
+
+    const res = await callBackendApi('verify_email_change_otp', {
+        new_email: targetEmail,
+        otp: otpCode,
+        otp_challenge_token: emailOtpChallengeToken || undefined
+    });
+
+    if (res?.success) {
+        const finalEmail = sanitizeTextInput(res.buyer_email || targetEmail, 150).toLowerCase();
+        emailOtpChallengeToken = '';
+        pendingEmailChangeTarget = '';
+        syncAccountEmailState(finalEmail);
+
+        if (emailInput) emailInput.value = '';
+        if (otpInput) otpInput.value = '';
+        const otpGroup = document.getElementById('emailOtpVerifyGroup') || document.getElementById('otpVerifySection');
+        if (otpGroup) otpGroup.classList.add('hidden');
+        const statusEl = document.getElementById('emailOtpStatusText');
+        if (statusEl) statusEl.textContent = '';
+
+        closeModal('emailChangeModal');
+        broadcastDashboardSync({ buyer_email: finalEmail });
+        showToast(res.message || 'ইমেইল সফলভাবে আপডেট হয়েছে!', 'success');
+    } else {
+        showToast(res?.message || 'OTP যাচাই ব্যর্থ হয়েছে।', 'error');
+    }
+
+    return res || { success: false };
+}
+
+function ensureDynamicEmailChangeModal() {
+    let modal = document.getElementById('emailChangeModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'emailChangeModal';
+    modal.className = 'hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3';
+    modal.innerHTML = `
+        <div class="bg-[#131822] border border-slate-700 w-full max-w-md rounded-2xl p-5 shadow-2xl relative space-y-3.5 text-xs text-slate-200">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                <div>
+                    <h3 class="text-sm font-bold text-white">ইমেইল পরিবর্তন ও OTP যাচাই</h3>
+                    <p class="text-[11px] text-slate-400 mt-0.5">বর্তমান ইমেইল: <span id="currentAccountEmailText" class="text-emerald-400 font-mono">${escapeHtml(sessionStorage.getItem('buyer_email') || 'N/A')}</span></p>
+                </div>
+                <button type="button" id="closeDynamicEmailModalBtn" class="text-slate-400 hover:text-white text-base font-bold px-2 cursor-pointer">✕</button>
+            </div>
+
+            <div class="space-y-2">
+                <label class="block text-[11px] font-semibold text-slate-300">নতুন ইমেইল ঠিকানা</label>
+                <div class="flex gap-2">
+                    <input id="newEmailInput" type="email" placeholder="name@example.com" class="flex-1 bg-[#0b0f17] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500" />
+                    <button type="button" id="sendEmailOtpBtn" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-3 py-2 rounded-xl whitespace-nowrap cursor-pointer">OTP পাঠান</button>
+                </div>
+            </div>
+
+            <div id="emailOtpVerifyGroup" class="hidden space-y-2 pt-1 border-t border-slate-800/80">
+                <label class="block text-[11px] font-semibold text-slate-300">৬-ডিজিট OTP কোড</label>
+                <div class="flex gap-2">
+                    <input id="emailOtpInput" type="text" inputmode="numeric" maxlength="6" placeholder="123456" class="flex-1 bg-[#0b0f17] border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono tracking-widest text-white focus:outline-none focus:border-indigo-500" />
+                    <button type="button" id="verifyEmailOtpBtn" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-3.5 py-2 rounded-xl whitespace-nowrap cursor-pointer">যাচাই ও সেভ</button>
+                </div>
+            </div>
+
+            <p id="emailOtpStatusText" class="text-[11px] text-slate-400 min-h-[16px]"></p>
+        </div>
+    `;
+
+    document.body.appendChild(modal);
+    modal.querySelector('#closeDynamicEmailModalBtn')?.addEventListener('click', () => closeModal('emailChangeModal'));
+    modal.querySelector('#sendEmailOtpBtn')?.addEventListener('click', () => requestEmailChangeOtp());
+    modal.querySelector('#verifyEmailOtpBtn')?.addEventListener('click', () => verifyEmailChangeOtp());
+
+    return modal;
+}
+
+function openEmailChangeModal() {
+    ensureDynamicEmailChangeModal();
+    const curMail = sessionStorage.getItem('buyer_email') || 'N/A';
+    if (document.getElementById('currentAccountEmailText')) {
+        document.getElementById('currentAccountEmailText').textContent = curMail;
+    }
+    const statusEl = document.getElementById('emailOtpStatusText');
+    if (statusEl) statusEl.textContent = '';
+    openModal('emailChangeModal');
+}
+
+window.requestEmailChangeOtp = requestEmailChangeOtp;
+window.verifyEmailChangeOtp = verifyEmailChangeOtp;
+window.openEmailChangeModal = openEmailChangeModal;
 
 /* =========================================================================
  * SANITIZATION, FORMATTERS & SESSION HELPERS
@@ -1018,6 +1183,8 @@ function handleLogOut() {
     currentCompositeUserId = '';
     currentFixedCouponCode = '';
     currentWalletBalance = 0;
+    emailOtpChallengeToken = '';
+    pendingEmailChangeTarget = '';
     activePrivatePartner = null;
     accountsMasterRecords = [];
     incomeExpenseRecords = [];
@@ -1054,7 +1221,8 @@ function handleLogOut() {
         'cashMemoModal',
         'a4PdfPreviewModal',
         'settingsModal',
-        'forgotPasswordModal'
+        'forgotPasswordModal',
+        'emailChangeModal'
     ].forEach((mId) => {
         resetModalInputs(mId);
         closeModal(mId);
@@ -1194,6 +1362,9 @@ async function loadAllDatabaseRecords() {
             if (me.user_name && document.getElementById('currentLoggedInUser')) {
                 currentUserName = sanitizeTextInput(me.user_name, 64);
                 document.getElementById('currentLoggedInUser').textContent = currentUserName;
+            }
+            if (me.buyer_email && isValidEmail(me.buyer_email)) {
+                syncAccountEmailState(me.buyer_email);
             }
             currentWalletBalance = Number(me.wallet_balance ?? me.balance ?? 0) || 0;
             syncFixedCouponUI(computeFixedCouponCode(me.user_id || currentUserId, me.buyer_mobile || ''));
@@ -2380,6 +2551,25 @@ async function submitUserPasswordChange() {
     } else alert(res?.message || 'পরিবর্তন ব্যর্থ হয়েছে!');
 }
 
+function wireEmailOtpDomEvents() {
+    const sendBtn = document.getElementById('sendEmailOtpBtn') || document.getElementById('requestEmailOtpBtn');
+    const verifyBtn = document.getElementById('verifyEmailOtpBtn') || document.getElementById('confirmEmailOtpBtn');
+    const openEmailBtn = document.getElementById('openEmailChangeModalBtn') || document.getElementById('changeEmailBtn');
+
+    if (sendBtn && !sendBtn.dataset.otpBound) {
+        sendBtn.dataset.otpBound = '1';
+        sendBtn.addEventListener('click', () => requestEmailChangeOtp());
+    }
+    if (verifyBtn && !verifyBtn.dataset.otpBound) {
+        verifyBtn.dataset.otpBound = '1';
+        verifyBtn.addEventListener('click', () => verifyEmailChangeOtp());
+    }
+    if (openEmailBtn && !openEmailBtn.dataset.otpBound) {
+        openEmailBtn.dataset.otpBound = '1';
+        openEmailBtn.addEventListener('click', () => openEmailChangeModal());
+    }
+}
+
 window.addEventListener('message', (event) => {
     if (!event.origin || event.origin !== TRUSTED_ORIGIN) return;
     const data = event.data;
@@ -2388,12 +2578,16 @@ window.addEventListener('message', (event) => {
         const nextId = sanitizeSafeId(data.payload?.composite_user_id || data.compositeUserId || '');
         const nextUser = sanitizeTextInput(data.payload?.user_name || '', 64);
         const nextBal = data.payload?.wallet_balance;
+        const nextEmail = sanitizeTextInput(data.payload?.buyer_email || '', 150);
 
         if (nextUser) {
             currentUserName = nextUser;
             if (document.getElementById('currentLoggedInUser')) {
                 document.getElementById('currentLoggedInUser').textContent = nextUser;
             }
+        }
+        if (nextEmail && isValidEmail(nextEmail)) {
+            syncAccountEmailState(nextEmail);
         }
         if (nextBal !== undefined && nextBal !== null && Number.isFinite(Number(nextBal))) {
             currentWalletBalance = Number(nextBal);
@@ -2422,6 +2616,7 @@ window.addEventListener('message', (event) => {
 });
 
 window.addEventListener('DOMContentLoaded', () => {
+    wireEmailOtpDomEvents();
     const today = new Date().toISOString().split('T')[0];
     ['incomeDate', 'loanDate', 'marketDate', 'settleDate', 'ie-date', 'loan-date', 'dexp-date'].forEach((id) => {
         const el = document.getElementById(id);
