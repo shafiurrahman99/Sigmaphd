@@ -5,7 +5,8 @@ import {
     sendNewLicenseEmail,
     sendNewLotEmail,
     sendPasswordChangedEmail,
-    sendSoldIdEmail
+    sendSoldIdEmail,
+    sendSystemEmail
 } from './email-sender.js';
 
 const supabaseUrl = process.env.SIGMAPHD_URL || process.env.SUPABASE_URL;
@@ -134,6 +135,25 @@ function resolveVerifiedEmail(primaryEmail, fallbackEmail = '') {
         return cleanFallback;
     }
     return '';
+}
+
+function generateOtpCode6() {
+    return String(crypto.randomInt(100000, 1000000));
+}
+
+function hashOtpCode(code, compositeUserId, newEmail) {
+    return crypto
+        .createHmac('sha256', SESSION_SECRET)
+        .update(`${compositeUserId}:${String(newEmail || '').toLowerCase()}:${code}`)
+        .digest('hex');
+}
+
+function verifyOtpHash(code, compositeUserId, newEmail, expectedHex) {
+    const actualHex = hashOtpCode(code, compositeUserId, newEmail);
+    const a = Buffer.from(actualHex, 'utf8');
+    const b = Buffer.from(String(expectedHex || ''), 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
 }
 
 function generateStrongPassword8(length = 8) {
@@ -887,6 +907,238 @@ export default async function handler(req, res) {
         const compUserId = actor?.composite_user_id;
 
         switch (action) {
+            case 'request_email_change_otp': {
+                const newEmail = String(srcPayload.new_email || srcPayload.email || '').trim().toLowerCase();
+                if (!isValidEmailFormat(newEmail)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'সঠিক নতুন ইমেইল ঠিকানা দিন।'
+                    });
+                }
+
+                const currentEmail = String(actor.buyer_email || '').trim().toLowerCase();
+                if (currentEmail && currentEmail === newEmail) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'নতুন ইমেইলটি ইতিমধ্যেই আপনার অ্যাকাউন্টে সেট করা আছে।'
+                    });
+                }
+
+                const rl = await checkRateLimit(`email_change_otp:${compUserId}`, 5, 10 * 60 * 1000);
+                if (!rl.allowed) {
+                    return res.status(429).json({
+                        success: false,
+                        message: `অতিরিক্ত OTP অনুরোধ পাঠানো হয়েছে। ${rl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
+                    });
+                }
+
+                const otpCode = generateOtpCode6();
+                const otpHash = hashOtpCode(otpCode, compUserId, newEmail);
+                const expiresAtMs = Date.now() + 10 * 60 * 1000;
+                const expiresAt = new Date(expiresAtMs).toISOString();
+
+                let storedInDb = false;
+                try {
+                    await supabaseServer
+                        .from('email_change_otps')
+                        .update({ consumed_at: new Date().toISOString() })
+                        .eq('composite_user_id', compUserId)
+                        .is('consumed_at', null);
+
+                    const { error: insErr } = await supabaseServer
+                        .from('email_change_otps')
+                        .insert([{
+                            composite_user_id: compUserId,
+                            company_id: String(actor.company_id || company_id || '101'),
+                            new_email: newEmail,
+                            otp_hash: otpHash,
+                            attempts: 0,
+                            max_attempts: 5,
+                            expires_at: expiresAt
+                        }]);
+                    if (!insErr) storedInDb = true;
+                } catch (_) {
+                    // Fallback to signed OTP token if table is not yet created
+                }
+
+                const sentToNew = await safeSendEmail(
+                    sendSystemEmail,
+                    {
+                        toEmail: newEmail,
+                        subject: 'আপনার ইমেইল পরিবর্তনের OTP কোড',
+                        text: `আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন করে ${newEmail} করার জন্য নিচের ৬-ডিজিট OTP কোডটি ব্যবহার করুন:\n\nOTP: ${otpCode}\n\nএই কোডটি ১০ মিনিট পর্যন্ত কার্যকর থাকবে।`
+                    },
+                    'request_email_change_otp_new'
+                );
+
+                if (!sentToNew) {
+                    return res.status(502).json({
+                        success: false,
+                        message: 'নতুন ইমেইলে OTP পাঠানো যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
+                    });
+                }
+
+                if (currentEmail && isValidEmailFormat(currentEmail)) {
+                    await safeSendEmail(
+                        sendSystemEmail,
+                        {
+                            toEmail: currentEmail,
+                            subject: 'অ্যাকাউন্টের ইমেইল পরিবর্তনের অনুরোধ',
+                            text: `আপনার অ্যাকাউন্টের রেজিস্টার্ড ইমেইল পরিবর্তন করে ${newEmail} করার জন্য একটি OTP অনুরোধ করা হয়েছে। এটি আপনি না করে থাকলে অবিলম্বে পাসওয়ার্ড পরিবর্তন করুন।`
+                        },
+                        'request_email_change_otp_old_alert'
+                    );
+                }
+
+                const otpChallengeToken = storedInDb
+                    ? null
+                    : signSessionToken({
+                        purpose: 'email_change_otp',
+                        composite_user_id: compUserId,
+                        new_email: newEmail,
+                        otp_hash: otpHash,
+                        exp: expiresAtMs
+                    });
+
+                return res.status(200).json({
+                    success: true,
+                    message: `নতুন ইমেইল (${newEmail}) এ ৬-ডিজিট OTP পাঠানো হয়েছে। ১০ মিনিটের মধ্যে যাচাই করুন।`,
+                    expires_at: expiresAt,
+                    otp_challenge_token: otpChallengeToken
+                });
+            }
+
+            case 'verify_email_change_otp': {
+                const newEmail = String(srcPayload.new_email || srcPayload.email || '').trim().toLowerCase();
+                const otpCode = String(srcPayload.otp || srcPayload.otp_code || '').trim();
+                const challengeToken = String(srcPayload.otp_challenge_token || '').trim();
+
+                if (!isValidEmailFormat(newEmail) || !/^\d{6}$/.test(otpCode)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'সঠিক নতুন ইমেইল এবং ৬-ডিজিট OTP দিন।'
+                    });
+                }
+
+                let verifiedOtp = false;
+                try {
+                    const { data: otpRow, error: otpErr } = await supabaseServer
+                        .from('email_change_otps')
+                        .select('*')
+                        .eq('composite_user_id', compUserId)
+                        .eq('new_email', newEmail)
+                        .is('consumed_at', null)
+                        .order('created_at', { ascending: false })
+                        .limit(1)
+                        .maybeSingle();
+
+                    if (!otpErr && otpRow) {
+                        if (Date.now() > new Date(otpRow.expires_at).getTime()) {
+                            await supabaseServer
+                                .from('email_change_otps')
+                                .update({ consumed_at: new Date().toISOString() })
+                                .eq('id', otpRow.id);
+                            return res.status(400).json({
+                                success: false,
+                                message: 'OTP-এর মেয়াদ শেষ হয়ে গেছে। নতুন OTP অনুরোধ করুন।'
+                            });
+                        }
+
+                        if (Number(otpRow.attempts || 0) >= Number(otpRow.max_attempts || 5)) {
+                            await supabaseServer
+                                .from('email_change_otps')
+                                .update({ consumed_at: new Date().toISOString() })
+                                .eq('id', otpRow.id);
+                            return res.status(429).json({
+                                success: false,
+                                message: 'সর্বোচ্চ চেষ্টা সীমা অতিক্রম করেছে। নতুন OTP অনুরোধ করুন।'
+                            });
+                        }
+
+                        if (!verifyOtpHash(otpCode, compUserId, newEmail, otpRow.otp_hash)) {
+                            const nextAttempts = Number(otpRow.attempts || 0) + 1;
+                            await supabaseServer
+                                .from('email_change_otps')
+                                .update({
+                                    attempts: nextAttempts,
+                                    consumed_at: nextAttempts >= Number(otpRow.max_attempts || 5) ? new Date().toISOString() : null
+                                })
+                                .eq('id', otpRow.id);
+                            return res.status(400).json({
+                                success: false,
+                                message: 'ভুল OTP কোড দিয়েছেন।'
+                            });
+                        }
+
+                        const { data: consumedRow } = await supabaseServer
+                            .from('email_change_otps')
+                            .update({ consumed_at: new Date().toISOString() })
+                            .eq('id', otpRow.id)
+                            .is('consumed_at', null)
+                            .select('id')
+                            .maybeSingle();
+
+                        if (!consumedRow) {
+                            return res.status(400).json({
+                                success: false,
+                                message: 'এই OTP ইতিমধ্যে ব্যবহৃত হয়েছে।'
+                            });
+                        }
+                        verifiedOtp = true;
+                    }
+                } catch (_) {
+                    // Fallback to challenge token verification below
+                }
+
+                if (!verifiedOtp) {
+                    const parsedChallenge = verifySessionToken(challengeToken);
+                    if (
+                        !parsedChallenge ||
+                        parsedChallenge.purpose !== 'email_change_otp' ||
+                        String(parsedChallenge.composite_user_id) !== String(compUserId) ||
+                        String(parsedChallenge.new_email).toLowerCase() !== newEmail ||
+                        !verifyOtpHash(otpCode, compUserId, newEmail, parsedChallenge.otp_hash)
+                    ) {
+                        return res.status(400).json({
+                            success: false,
+                            message: 'OTP যাচাই করা যায়নি বা মেয়াদ শেষ হয়ে গেছে।'
+                        });
+                    }
+                }
+
+                const previousEmail = String(actor.buyer_email || '').trim();
+                const nextTokenVersion = Number(actor.token_version || 1) + 1;
+
+                const { error: updErr } = await supabaseServer
+                    .from('accounts_master')
+                    .update({
+                        buyer_email: newEmail,
+                        token_version: nextTokenVersion
+                    })
+                    .eq('id', actor.id)
+                    .eq('composite_user_id', compUserId);
+
+                if (updErr) throw updErr;
+
+                if (previousEmail && isValidEmailFormat(previousEmail) && previousEmail.toLowerCase() !== newEmail) {
+                    await safeSendEmail(
+                        sendSystemEmail,
+                        {
+                            toEmail: previousEmail,
+                            subject: 'আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন সম্পন্ন হয়েছে',
+                            text: `আপনার অ্যাকাউন্টের রেজিস্টার্ড ইমেইল পরিবর্তন করে ${newEmail} করা হয়েছে।`
+                        },
+                        'verify_email_change_otp_old_confirm'
+                    );
+                }
+
+                return res.status(200).json({
+                    success: true,
+                    message: 'ইমেইল সফলভাবে ভেরিফাই ও আপডেট হয়েছে।',
+                    buyer_email: newEmail
+                });
+            }
+
             case 'recover_password': {
                 const userName = String(srcPayload.user_name || srcPayload.username || '').trim();
                 const buyerMobile = String(srcPayload.buyer_mobile || srcPayload.mobile || '').trim();
