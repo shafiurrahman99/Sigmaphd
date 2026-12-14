@@ -11,9 +11,14 @@ import {
 
 const supabaseUrl = process.env.SIGMAPHD_URL || process.env.SUPABASE_URL;
 const supabaseServiceKey = process.env.SIGMAPHD_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+const SESSION_SECRET = String(process.env.SESSION_SECRET || '').trim();
 
 if (!supabaseUrl || !supabaseServiceKey) {
-    console.error('[PROXY CONFIG WARNING]: Missing database URL or service role key.');
+    console.error('[PROXY CONFIG CRITICAL]: Missing database URL or service role key.');
+}
+
+if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
+    console.error('[PROXY SECURITY CRITICAL]: SESSION_SECRET is missing or shorter than 32 characters.');
 }
 
 const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '', {
@@ -24,11 +29,7 @@ const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
 const MAX_CHAT_LENGTH = 1000;
 const ALLOWED_CHAT_CHANNELS = new Set(['Public_Forum', 'Support_Forum']);
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-
-if (!process.env.SESSION_SECRET) {
-    console.warn('[PROXY SECURITY WARNING]: SESSION_SECRET is not set in environment; using ephemeral secret.');
-}
+const ALLOW_MEMORY_RATE_LIMIT_FALLBACK = String(process.env.ALLOW_MEMORY_RATE_LIMIT_FALLBACK || 'false').toLowerCase() === 'true';
 
 const rateLimitStore = new Map();
 
@@ -63,10 +64,16 @@ async function checkRateLimit(key, maxRequests = 15, windowMs = 60 * 1000) {
                 };
             }
         }
-    } catch (_) {
-        // Fallback to in-memory rate limit if RPC is not yet deployed
+        console.warn('[RATE LIMIT WARNING]: Atomic RPC unavailable or returned unexpected response.');
+    } catch (err) {
+        console.warn('[RATE LIMIT WARNING]: Atomic RPC failed:', err?.message || err);
     }
-    return checkMemoryRateLimit(key, maxRequests, windowMs);
+
+    if (ALLOW_MEMORY_RATE_LIMIT_FALLBACK || process.env.NODE_ENV !== 'production') {
+        return checkMemoryRateLimit(key, maxRequests, windowMs);
+    }
+
+    return { allowed: false, retryAfterSec: 15 };
 }
 
 function getClientIp(req) {
@@ -135,6 +142,15 @@ function resolveVerifiedEmail(primaryEmail, fallbackEmail = '') {
         return cleanFallback;
     }
     return '';
+}
+
+function maskEmailAddress(email) {
+    const clean = String(email || '').trim();
+    if (!clean || !clean.includes('@')) return null;
+    const [localPart, domainPart] = clean.split('@');
+    if (!localPart || !domainPart) return null;
+    const visiblePrefix = localPart.slice(0, Math.min(2, localPart.length));
+    return `${visiblePrefix}***@${domainPart}`;
 }
 
 function generateOtpCode6() {
@@ -227,6 +243,11 @@ function toSafeNumber(val, fallback = 0) {
     return Number.isFinite(num) ? num : fallback;
 }
 
+function toPositiveInt(val) {
+    const n = Number(val);
+    return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 function roundMoney(val) {
     return Number(toSafeNumber(val, 0).toFixed(2));
 }
@@ -267,6 +288,13 @@ function sanitizeChatChannel(rawChannel) {
     return ALLOWED_CHAT_CHANNELS.has(clean) ? clean : 'Public_Forum';
 }
 
+function sanitizeChatMessage(rawMessage) {
+    return String(rawMessage ?? '')
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+        .replace(/[<>]/g, '')
+        .trim();
+}
+
 function signSessionToken(payloadObj) {
     const data = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
     const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
@@ -275,7 +303,9 @@ function signSessionToken(payloadObj) {
 
 function verifySessionToken(token) {
     if (!token || typeof token !== 'string' || !token.includes('.')) return null;
-    const [data, sig] = token.split('.');
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [data, sig] = parts;
     if (!data || !sig) return null;
     const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
     const sigBuf = Buffer.from(sig);
@@ -560,7 +590,7 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
     const items = (Array.isArray(cartItems) ? cartItems : []).map((item) => {
         const rawDays = parseInt(item?.days, 10);
         const months = Math.max(1, parseInt(item?.months, 10) || 1);
-        const qty = Math.max(1, parseInt(item?.qty, 10) || 1);
+        const qty = Math.min(100, Math.max(1, parseInt(item?.qty, 10) || 1));
         const unitDays = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : months * 30;
         const days = unitDays * qty;
 
@@ -658,11 +688,12 @@ function extractDeleteIds(body, payload) {
 
     return raw
         .map((v) => (typeof v === 'object' && v !== null ? (v.id ?? v.row_id ?? v.entry_id) : v))
-        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '');
+        .map((v) => toPositiveInt(v))
+        .filter((v) => v !== null);
 }
 
 async function approveSingleLicenseRequest(payload = {}, scopedCompanyId = null, isSuperAdmin = false) {
-    const requestId = payload.request_id;
+    const requestId = toPositiveInt(payload.request_id);
     const compUserId = String(payload.composite_user_id || '').trim();
     const decision = String(payload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
 
@@ -719,10 +750,15 @@ async function approveSingleLicenseRequest(payload = {}, scopedCompanyId = null,
 }
 
 async function applyValidityExtensionDirect(requestId, scopedCompanyId = null, isSuperAdmin = false) {
+    const validRequestId = toPositiveInt(requestId);
+    if (!validRequestId) {
+        throw new Error('Invalid validity extension request ID.');
+    }
+
     const { data: reqItem, error: rErr } = await supabaseServer
         .from('validity_extension_requests')
         .select('*')
-        .eq('id', requestId)
+        .eq('id', validRequestId)
         .single();
     if (rErr || !reqItem) {
         throw new Error('Validity extension request খুঁজে পাওয়া যায়নি।');
@@ -764,7 +800,7 @@ async function applyValidityExtensionDirect(requestId, scopedCompanyId = null, i
     const { data: updatedReq, error: uErr } = await supabaseServer
         .from('validity_extension_requests')
         .update({ status: 'Approved' })
-        .eq('id', requestId)
+        .eq('id', validRequestId)
         .select()
         .single();
     if (uErr) throw uErr;
@@ -775,11 +811,14 @@ async function applyValidityExtensionDirect(requestId, scopedCompanyId = null, i
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const token = bearerToken || parsedBody?.session_token || parsedBody?.renewal_token || payload?.session_token;
-    const session = verifySessionToken(token);
 
+    if (!bearerToken) {
+        return { error: 'Unauthorized: Bearer authorization header required.' };
+    }
+
+    const session = verifySessionToken(bearerToken);
     if (!session) {
-        return { error: 'Unauthorized: Valid session required.' };
+        return { error: 'Unauthorized: Invalid or expired session token.' };
     }
 
     if (session?.role === 'SuperAdmin') {
@@ -847,6 +886,10 @@ export default async function handler(req, res) {
         return res.status(405).json({ success: false, message: `Method ${req.method} Not Allowed` });
     }
 
+    if (!supabaseUrl || !supabaseServiceKey || !SESSION_SECRET || SESSION_SECRET.length < 32) {
+        return res.status(500).json({ success: false, message: 'Server security configuration error.' });
+    }
+
     try {
         const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
         const { action, company_id = '101', payload = {} } = body;
@@ -866,16 +909,10 @@ export default async function handler(req, res) {
             'buy_validity'
         ];
 
-        const rateLimitedPublicActions = [
-            'auth_login',
-            'authenticate_user',
-            'recover_password',
-            'register_new_license'
-        ];
-
-        if (rateLimitedPublicActions.includes(action)) {
+        if (publicActions.includes(action)) {
             const ip = getClientIp(req);
-            const rl = await checkRateLimit(`${action}:${ip}`, 15, 60 * 1000);
+            const maxReq = action === 'preview_single_license' ? 30 : 15;
+            const rl = await checkRateLimit(`${action}:${ip}`, maxReq, 60 * 1000);
             if (!rl.allowed) {
                 return res.status(429).json({
                     success: false,
@@ -1194,6 +1231,7 @@ export default async function handler(req, res) {
                 if (updErr) throw updErr;
 
                 const targetEmail = resolveVerifiedEmail(updatedAcc?.buyer_email, matched.buyer_email);
+                const maskedEmail = maskEmailAddress(targetEmail);
                 let emailSent = false;
 
                 if (targetEmail) {
@@ -1214,10 +1252,10 @@ export default async function handler(req, res) {
                     password_reset: true,
                     email_sent: emailSent,
                     message: emailSent
-                        ? `নতুন পাসওয়ার্ড সেট করা হয়েছে এবং রেজিস্টার্ড ইমেইল (${targetEmail}) এ পাঠানো হয়েছে।`
+                        ? `নতুন পাসওয়ার্ড সেট করা হয়েছে এবং রেজিস্টার্ড ইমেইল (${maskedEmail}) এ পাঠানো হয়েছে।`
                         : 'নতুন পাসওয়ার্ড সেট করা হয়েছে।',
                     user_name: updatedAcc?.user_name || matched.user_name,
-                    buyer_email: targetEmail || null
+                    buyer_email_masked: maskedEmail
                 });
             }
 
@@ -1344,7 +1382,7 @@ export default async function handler(req, res) {
                 const isSuper = actor.role === 'SuperAdmin';
                 const approvalType = String(payload.approval_type || '').trim();
                 const decision = String(payload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
-                const requestId = Number(payload.request_id);
+                const requestId = toPositiveInt(payload.request_id);
                 const compUid = String(payload.composite_user_id || '').trim();
 
                 if (approvalType === 'validity') {
@@ -1570,14 +1608,14 @@ export default async function handler(req, res) {
 
                 return res.status(200).json({
                     success: true,
-                    message: `ইউজারনেম ও পাসওয়ার্ড আপডেট হয়েছে! (${verifiedRecipient || 'N/A'})`
+                    message: `ইউজারনেম ও পাসওয়ার্ড আপডেট হয়েছে! (${maskEmailAddress(verifiedRecipient) || 'N/A'})`
                 });
             }
 
             case 'save_income_expense':
             case 'insert_income_expense': {
                 const rec = payload.record || payload;
-                const amount = Number(rec.amount ?? rec.income_expense_amount ?? 0);
+                const amount = roundMoney(Number(rec.amount ?? rec.income_expense_amount ?? 0));
                 const desc = String(rec.desc ?? rec.description ?? rec.income_expense_description ?? '').trim();
                 if (!desc || !(amount > 0)) {
                     return res.status(400).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
@@ -1605,9 +1643,9 @@ export default async function handler(req, res) {
             }
 
             case 'update_income_expense_status': {
-                const id = body.id ?? payload.id;
+                const id = toPositiveInt(body.id ?? payload.id);
                 const status = String(body.status ?? payload.status ?? 'Paid').trim().toLowerCase() === 'due' ? 'Due' : 'Paid';
-                if (!id) return res.status(400).json({ success: false, message: 'id is required.' });
+                if (!id) return res.status(400).json({ success: false, message: 'Valid id is required.' });
 
                 const { data: updated, error } = await supabaseServer
                     .from('income_expense')
@@ -1634,7 +1672,7 @@ export default async function handler(req, res) {
             case 'delete_invest_entries':
             case 'delete_market_expenses': {
                 const ids = extractDeleteIds(body, payload);
-                if (!ids.length) return res.status(400).json({ success: false, message: 'ids array is required.' });
+                if (!ids.length) return res.status(400).json({ success: false, message: 'Valid ids array is required.' });
 
                 let q = supabaseServer.from('income_expense').delete().in('id', ids).eq('composite_user_id', compUserId);
                 if (action === 'delete_market_expenses') q = q.eq('income_expense_type', 'expense');
@@ -1648,7 +1686,7 @@ export default async function handler(req, res) {
             case 'save_loan':
             case 'insert_loan_record': {
                 const rec = payload.record || payload;
-                const amount = Number(rec.amount ?? rec.loan_records_amount ?? 0);
+                const amount = roundMoney(Number(rec.amount ?? rec.loan_records_amount ?? 0));
                 const desc = String(rec.description ?? rec.person_name ?? rec.loan_records_description ?? '').trim();
                 if (!desc || !(amount > 0)) {
                     return res.status(400).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
@@ -1668,7 +1706,7 @@ export default async function handler(req, res) {
                         loan_records_amount: amount,
                         loan_records_entry_date: rec.entry_date || rec.date || rec.loan_records_entry_date || new Date().toISOString().slice(0, 10),
                         loan_records_settled_date: settledDate,
-                        loan_records_extra_amount: Number(rec.extra_amount ?? rec.loan_records_extra_amount ?? 0) || 0,
+                        loan_records_extra_amount: Math.max(0, roundMoney(Number(rec.extra_amount ?? rec.loan_records_extra_amount ?? 0) || 0)),
                         loan_records_status: status,
                         loan_records_source: String(rec.source ?? rec.loan_records_source ?? 'Ledger').trim()
                     }])
@@ -1682,20 +1720,21 @@ export default async function handler(req, res) {
             case 'settle_loan':
             case 'settle_loan_record': {
                 const rec = payload.record || payload;
-                if (!rec.id) return res.status(400).json({ success: false, message: 'id is required.' });
+                const recId = toPositiveInt(rec.id);
+                if (!recId) return res.status(400).json({ success: false, message: 'Valid id is required.' });
 
                 const { data: existing, error: fetchErr } = await supabaseServer
-                    .from('loan_records').select('*').eq('id', rec.id).eq('composite_user_id', compUserId).single();
+                    .from('loan_records').select('*').eq('id', recId).eq('composite_user_id', compUserId).single();
                 if (fetchErr || !existing) return res.status(404).json({ success: false, message: 'Loan record not found.' });
 
                 const settledDate = rec.loan_records_settled_date || rec.settled_date || rec.settle_date || new Date().toISOString().slice(0, 10);
                 const nextStatus = normalizeLoanStatus(rec.loan_records_status ?? rec.status ?? 'Paid', settledDate);
-                const nextExtra = Math.max(0, Number(rec.loan_records_extra_amount ?? rec.extra_amount ?? existing.loan_records_extra_amount ?? 0) || 0);
+                const nextExtra = Math.max(0, roundMoney(Number(rec.loan_records_extra_amount ?? rec.extra_amount ?? existing.loan_records_extra_amount ?? 0) || 0));
 
                 const { data: updated, error } = await supabaseServer
                     .from('loan_records')
                     .update({ loan_records_status: nextStatus, loan_records_settled_date: settledDate, loan_records_extra_amount: nextExtra })
-                    .eq('id', rec.id).eq('composite_user_id', compUserId).select().single();
+                    .eq('id', recId).eq('composite_user_id', compUserId).select().single();
                 if (error) throw error;
 
                 return res.status(200).json({ ok: true, success: true, data: updated });
@@ -1705,14 +1744,14 @@ export default async function handler(req, res) {
             case 'delete_loan_entries':
             case 'delete_loans': {
                 const ids = extractDeleteIds(body, payload);
-                if (!ids.length) return res.status(400).json({ success: false, message: 'ids array is required.' });
+                if (!ids.length) return res.status(400).json({ success: false, message: 'Valid ids array is required.' });
                 const { data, error } = await supabaseServer.from('loan_records').delete().in('id', ids).eq('composite_user_id', compUserId).select('id');
                 if (error) throw error;
                 return res.status(200).json({ ok: true, success: true, deleted: (data || []).length, ids });
             }
 
             case 'save_market_expense': {
-                const amount = Number(payload.amount ?? 0);
+                const amount = roundMoney(Number(payload.amount ?? 0));
                 const desc = String(payload.description ?? payload.desc ?? '').trim();
                 if (!desc || !(amount > 0)) {
                     return res.status(400).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
@@ -1871,13 +1910,14 @@ export default async function handler(req, res) {
             }
 
             case 'process_id_sale_cashback': {
-                const { sold_item_id, buyer_name, buyer_mobile, buyer_email } = payload;
-                if (!sold_item_id) return res.status(400).json({ success: false, message: 'Sold item required.' });
+                const soldItemId = toPositiveInt(payload.sold_item_id);
+                const { buyer_name, buyer_mobile, buyer_email } = payload;
+                if (!soldItemId) return res.status(400).json({ success: false, message: 'Valid sold item required.' });
 
                 const { data: soldItem, error: soldErr } = await supabaseServer
                     .from('accounts_master')
                     .select('id, user_id, user_name, owner_id, status')
-                    .eq('id', sold_item_id)
+                    .eq('id', soldItemId)
                     .eq('owner_id', compUserId)
                     .eq('status', 'In_Stock')
                     .single();
@@ -1892,7 +1932,7 @@ export default async function handler(req, res) {
 
                 const { data: rpcRes, error: rpcErr } = await supabaseServer.rpc('process_id_sale_cashback_rpc', {
                     p_seller_composite_user_id: compUserId,
-                    p_sold_item_id: Number(sold_item_id),
+                    p_sold_item_id: soldItemId,
                     p_buyer_name: buyer_name || null,
                     p_buyer_mobile: buyer_mobile || null,
                     p_buyer_email: cleanBuyerEmail,
@@ -2144,8 +2184,8 @@ export default async function handler(req, res) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
                 const isSuper = actor.role === 'SuperAdmin';
-                const requestId = Number(payload.request_id);
-                if (!requestId) return res.status(400).json({ success: false, message: 'Request ID প্রয়োজন।' });
+                const requestId = toPositiveInt(payload.request_id);
+                if (!requestId) return res.status(400).json({ success: false, message: 'Valid Request ID প্রয়োজন।' });
 
                 const { data, error } = await supabaseServer.rpc('approve_validity_extension', {
                     p_request_id: requestId,
@@ -2192,7 +2232,7 @@ export default async function handler(req, res) {
             }
 
             case 'send_chat': {
-                const message = String(payload.message || '').trim();
+                const message = sanitizeChatMessage(payload.message);
                 const channel = sanitizeChatChannel(payload.channel);
                 if (!message || message.length > MAX_CHAT_LENGTH) {
                     return res.status(400).json({
