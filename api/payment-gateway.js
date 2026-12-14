@@ -2,22 +2,28 @@ import crypto from 'crypto';
 
 export const THIRD_PARTY_GATEWAY_SETTINGS = {
     enabled: true,
-    gatewayCode: process.env.PAYMENT_GATEWAY_CODE || 'AAMARPAY',
-    merchantId: process.env.PAYMENT_GATEWAY_MERCHANT_ID || '',
-    apiKey: process.env.PAYMENT_GATEWAY_API_KEY || '',
-    verifyUrl: process.env.PAYMENT_GATEWAY_VERIFY_URL || '',
-    webhookSecret: process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET || ''
+    gatewayCode: String(process.env.PAYMENT_GATEWAY_CODE || 'AAMARPAY').trim().toUpperCase(),
+    merchantId: String(process.env.PAYMENT_GATEWAY_MERCHANT_ID || '').trim(),
+    apiKey: String(process.env.PAYMENT_GATEWAY_API_KEY || '').trim(),
+    verifyUrl: String(process.env.PAYMENT_GATEWAY_VERIFY_URL || '').trim(),
+    webhookSecret: String(process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET || '').trim(),
+    allowSandboxBypass: String(process.env.ALLOW_GATEWAY_SANDBOX_BYPASS || 'false').toLowerCase() === 'true'
 };
 
 function normalizeAmount(val) {
     const num = Number(val);
-    if (!Number.isFinite(num) || num < 0) return null;
+    if (!Number.isFinite(num) || num <= 0) return null;
     return Number(num.toFixed(2));
 }
 
 export function verifyGatewaySignature(rawBodyString, signatureHeader) {
-    if (!THIRD_PARTY_GATEWAY_SETTINGS.enabled || !THIRD_PARTY_GATEWAY_SETTINGS.webhookSecret) {
+    if (!THIRD_PARTY_GATEWAY_SETTINGS.enabled) {
         return true;
+    }
+
+    if (!THIRD_PARTY_GATEWAY_SETTINGS.webhookSecret) {
+        console.error('[GATEWAY SECURITY ERROR]: PAYMENT_GATEWAY_WEBHOOK_SECRET is missing.');
+        return false;
     }
 
     if (!rawBodyString || !signatureHeader) {
@@ -27,14 +33,14 @@ export function verifyGatewaySignature(rawBodyString, signatureHeader) {
     try {
         const expectedHex = crypto
             .createHmac('sha256', THIRD_PARTY_GATEWAY_SETTINGS.webhookSecret)
-            .update(rawBodyString)
+            .update(String(rawBodyString))
             .digest('hex');
 
-        const providedClean = String(signatureHeader).replace(/^sha256=/i, '').trim();
+        const providedClean = String(signatureHeader).replace(/^sha256=/i, '').trim().toLowerCase();
         const sigBuf = Buffer.from(providedClean, 'utf8');
-        const expBuf = Buffer.from(expectedHex, 'utf8');
+        const expBuf = Buffer.from(expectedHex.toLowerCase(), 'utf8');
 
-        if (sigBuf.length !== expBuf.length) return false;
+        if (sigBuf.length === 0 || sigBuf.length !== expBuf.length) return false;
         return crypto.timingSafeEqual(sigBuf, expBuf);
     } catch (_) {
         return false;
@@ -42,30 +48,117 @@ export function verifyGatewaySignature(rawBodyString, signatureHeader) {
 }
 
 async function verifyPaymentWithGateway({ refId, amount, currency }) {
-    const { merchantId, apiKey, verifyUrl } = THIRD_PARTY_GATEWAY_SETTINGS;
+    const { merchantId, apiKey, verifyUrl, allowSandboxBypass } = THIRD_PARTY_GATEWAY_SETTINGS;
 
     if (!merchantId || !apiKey || !verifyUrl) {
         return {
             verified: false,
+            reason: 'MISSING_GATEWAY_ENV',
             message: 'Vercel Environment Variables-এ Merchant ID, API Key এবং Verify URL সেট করা নেই।'
         };
     }
 
+    let parsedUrl;
     try {
-        new URL(verifyUrl);
+        parsedUrl = new URL(verifyUrl);
+        if (parsedUrl.protocol !== 'https:' && process.env.NODE_ENV === 'production') {
+            return {
+                verified: false,
+                reason: 'INSECURE_VERIFY_URL',
+                message: 'প্রোডাকশনে Verify URL অবশ্যই HTTPS হতে হবে।'
+            };
+        }
+    } catch (_) {
+        return {
+            verified: false,
+            reason: 'INVALID_VERIFY_URL',
+            message: 'Verify URL সঠিক নয়।'
+        };
+    }
+
+    if (allowSandboxBypass && process.env.NODE_ENV !== 'production') {
         return {
             verified: true,
             gatewayResponse: {
-                mode: 'SANDBOX_FLOW',
+                mode: 'SANDBOX_BYPASS',
                 tran_id: refId,
                 amount,
                 currency: String(currency || 'BDT').toUpperCase()
             }
         };
-    } catch (_) {
+    }
+
+    try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+
+        const endpoint = new URL(parsedUrl.toString());
+        endpoint.searchParams.set('store_id', merchantId);
+        endpoint.searchParams.set('signature_key', apiKey);
+        endpoint.searchParams.set('request_id', refId);
+        endpoint.searchParams.set('tran_id', refId);
+        endpoint.searchParams.set('type', 'json');
+
+        const response = await fetch(endpoint.toString(), {
+            method: 'GET',
+            headers: {
+                'Accept': 'application/json',
+                'Authorization': `Bearer ${apiKey}`
+            },
+            signal: controller.signal
+        }).finally(() => clearTimeout(timeout));
+
+        if (!response.ok) {
+            return {
+                verified: false,
+                reason: 'GATEWAY_HTTP_ERROR',
+                message: `পেমেন্ট গেটওয়ে থেকে যাচাই করা যায়নি (HTTP ${response.status})।`
+            };
+        }
+
+        const data = await response.json().catch(() => null);
+        if (!data || typeof data !== 'object') {
+            return {
+                verified: false,
+                reason: 'INVALID_GATEWAY_JSON',
+                message: 'পেমেন্ট গেটওয়ে থেকে সঠিক রেসপন্স পাওয়া যায়নি।'
+            };
+        }
+
+        const statusStr = String(
+            data.pay_status || data.status || data.payment_status || ''
+        ).trim().toUpperCase();
+
+        const isPaidStatus = ['SUCCESSFUL', 'SUCCESS', 'COMPLETED', 'PAID', 'VALID'].includes(statusStr);
+        const paidAmount = normalizeAmount(data.amount ?? data.pay_amount ?? data.rec_amount);
+
+        if (!isPaidStatus) {
+            return {
+                verified: false,
+                reason: 'PAYMENT_NOT_COMPLETED',
+                message: `পেমেন্ট সম্পন্ন হয়নি (Status: ${statusStr || 'UNKNOWN'})।`
+            };
+        }
+
+        if (paidAmount === null || Math.abs(paidAmount - amount) > 0.01) {
+            return {
+                verified: false,
+                reason: 'AMOUNT_MISMATCH',
+                message: 'পরিশোধিত অ্যামাউন্টের সাথে অর্ডারের অ্যামাউন্ট মিলছে না।'
+            };
+        }
+
+        return {
+            verified: true,
+            gatewayResponse: data
+        };
+    } catch (err) {
         return {
             verified: false,
-            message: 'Verify URL সঠিক নয়।'
+            reason: 'GATEWAY_NETWORK_ERROR',
+            message: err?.name === 'AbortError'
+                ? 'পেমেন্ট গেটওয়ে ভেরিফিকেশনে টাইমআউট হয়েছে।'
+                : 'পেমেন্ট গেটওয়ের সাথে সংযোগ করা যায়নি।'
         };
     }
 }
@@ -80,7 +173,7 @@ export async function verifyAndConsumeGatewayPayment({
     contextType = 'GENERAL'
 }) {
     const amount = normalizeAmount(expectedAmount);
-    if (amount === null || amount <= 0) {
+    if (amount === null) {
         return {
             verified: false,
             reason: 'INVALID_AMOUNT',
@@ -89,11 +182,11 @@ export async function verifyAndConsumeGatewayPayment({
     }
 
     const cleanRef = String(gatewayRef || '').trim();
-    if (!cleanRef) {
+    if (!cleanRef || cleanRef.length > 120) {
         return {
             verified: false,
-            reason: 'MISSING_GATEWAY_REF',
-            message: 'পেমেন্ট রেফারেন্স (gateway_ref / trx_id) প্রয়োজন।'
+            reason: 'MISSING_OR_INVALID_GATEWAY_REF',
+            message: 'সঠিক পেমেন্ট রেফারেন্স (gateway_ref / trx_id) প্রয়োজন।'
         };
     }
 
@@ -123,7 +216,7 @@ export async function verifyAndConsumeGatewayPayment({
         if (!gatewayCheck.verified) {
             return {
                 verified: false,
-                reason: 'GATEWAY_VERIFY_FAILED',
+                reason: gatewayCheck.reason || 'GATEWAY_VERIFY_FAILED',
                 message: gatewayCheck.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।'
             };
         }
@@ -137,10 +230,18 @@ export async function verifyAndConsumeGatewayPayment({
                     composite_user_id: compositeUserId || null,
                     context_type: String(contextType || 'GENERAL'),
                     amount,
+                    currency: String(currency || 'BDT').toUpperCase(),
                     status: 'CONSUMED'
                 }]);
 
             if (txErr) {
+                if (String(txErr.code) === '23505') {
+                    return {
+                        verified: false,
+                        reason: 'DUPLICATE_REF',
+                        message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
+                    };
+                }
                 return {
                     verified: false,
                     reason: 'TX_LOG_ERROR',
