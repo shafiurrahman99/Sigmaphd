@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 const MAIL_FROM = (
     process.env.SIGMAPHD_MAIL_FROM ||
     'no-reply@sigmaphd.com'
@@ -13,6 +15,15 @@ const LOGIN_URL = (
     process.env.LOGIN_URL ||
     'https://www.sigmaphd.com'
 ).trim();
+
+const INTERNAL_MAIL_SECRET = (
+    process.env.SIGMAPHD_MAIL_INTERNAL_SECRET ||
+    process.env.INTERNAL_MAIL_SECRET ||
+    ''
+).trim();
+
+const RATE_LIMIT_WINDOW_MS = Number(process.env.MAIL_RATE_LIMIT_WINDOW_MS) || 60_000;
+const RATE_LIMIT_MAX_REQUESTS = Number(process.env.MAIL_RATE_LIMIT_MAX_REQUESTS) || 30;
 
 const FETCH_TIMEOUT_MS = Number(process.env.MAIL_FETCH_TIMEOUT_MS) || 8000;
 
@@ -36,6 +47,8 @@ const dailyUsage = {
     brevoCount: 0
 };
 
+const rateLimitStore = new Map();
+
 function getTodayKey() {
     return new Date().toISOString().slice(0, 10);
 }
@@ -46,6 +59,55 @@ function syncUsageDate() {
         dailyUsage.dateKey = today;
         dailyUsage.brevoCount = 0;
     }
+}
+
+function timingSafeEqualString(a, b) {
+    const bufA = Buffer.from(String(a || ''), 'utf8');
+    const bufB = Buffer.from(String(b || ''), 'utf8');
+    if (bufA.length === 0 || bufA.length !== bufB.length) {
+        return false;
+    }
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isAuthorizedRequest(req) {
+    if (!INTERNAL_MAIL_SECRET) {
+        return false;
+    }
+    const headerSecret = String(
+        req.headers?.['x-internal-mail-secret'] ||
+        req.headers?.['X-Internal-Mail-Secret'] ||
+        ''
+    ).trim();
+    return timingSafeEqualString(headerSecret, INTERNAL_MAIL_SECRET);
+}
+
+function getClientKey(req) {
+    const forwarded = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+    return forwarded || req.socket?.remoteAddress || 'unknown';
+}
+
+function checkRateLimit(key) {
+    const now = Date.now();
+    const current = rateLimitStore.get(key);
+
+    if (!current || now > current.resetAt) {
+        rateLimitStore.set(key, {
+            count: 1,
+            resetAt: now + RATE_LIMIT_WINDOW_MS
+        });
+        return { allowed: true };
+    }
+
+    if (current.count >= RATE_LIMIT_MAX_REQUESTS) {
+        return {
+            allowed: false,
+            retryAfterSec: Math.max(1, Math.ceil((current.resetAt - now) / 1000))
+        };
+    }
+
+    current.count += 1;
+    return { allowed: true };
 }
 
 function isValidEmail(email) {
@@ -404,6 +466,25 @@ export async function sendSoldIdEmail(payload = {}) {
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         return res.status(405).json({ sent: false, reason: 'METHOD_NOT_ALLOWED' });
+    }
+
+    if (!INTERNAL_MAIL_SECRET) {
+        console.error('[email-sender] Missing INTERNAL_MAIL_SECRET configuration');
+        return res.status(503).json({ sent: false, reason: 'AUTH_NOT_CONFIGURED' });
+    }
+
+    if (!isAuthorizedRequest(req)) {
+        return res.status(401).json({ sent: false, reason: 'UNAUTHORIZED' });
+    }
+
+    const rate = checkRateLimit(getClientKey(req));
+    if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        return res.status(429).json({
+            sent: false,
+            reason: 'RATE_LIMIT_EXCEEDED',
+            retryAfterSec: rate.retryAfterSec
+        });
     }
 
     const { type, ...payload } = req.body || {};
