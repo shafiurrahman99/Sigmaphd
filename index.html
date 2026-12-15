@@ -186,6 +186,110 @@
                 </div>
             </section>
         </div>
+
+        <!-- ================= TEMPORARY SMS TRIAL BOX (REMOVE AFTER TESTING) ================= -->
+        <div id="tempSmsTrialBox" class="bg-[#131822] border border-amber-500/40 rounded-2xl p-4 shadow-xl text-xs space-y-2.5">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span class="font-bold text-amber-400">TEMP: Manual SMS to Backend</span>
+                <button type="button" onclick="document.getElementById('tempSmsTrialBox').classList.toggle('hidden')" class="text-slate-400 hover:text-white text-[11px] cursor-pointer">
+                    Hide
+                </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block text-slate-400 mb-1">API Endpoint</label>
+                    <input type="text" id="tempSmsEndpoint" value="/api/submit-payment-sms"
+                        class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-1.5 px-2.5 text-slate-200 font-mono text-[11px]">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Sender (bKash/Nagad/Rocket)</label>
+                    <input type="text" id="tempSmsSender" value="bKash"
+                        class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-1.5 px-2.5 text-slate-200 text-[11px]">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block text-slate-400 mb-1">Sender Account</label>
+                    <input type="text" id="tempSmsSenderAccount" placeholder="017XXXXXXXX"
+                        class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-1.5 px-2.5 text-emerald-400 font-mono text-[11px]">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Webhook Secret (Optional)</label>
+                    <input type="password" id="tempSmsSecret" placeholder="x-webhook-secret"
+                        class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-1.5 px-2.5 text-slate-200 font-mono text-[11px]">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-slate-400 mb-1">SMS Message</label>
+                <textarea id="tempSmsMessage" rows="3"
+                    placeholder="You have received Tk 100.00 from 017XXXXXXXX. Fee Tk 0.00. Balance Tk 500.00. TrxID 9AB12CD3EF at 15/12/2026 22:05"
+                    class="w-full bg-[#080a0f] border border-slate-700 rounded-xl p-2 text-slate-200 text-[11px]"></textarea>
+            </div>
+
+            <button type="button" id="tempSmsPostBtn" onclick="postTempSmsToBackend()"
+                class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold py-2 rounded-xl text-xs cursor-pointer transition">
+                Post SMS to Backend
+            </button>
+
+            <pre id="tempSmsResult" class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 text-[11px] text-emerald-300 overflow-x-auto whitespace-pre-wrap min-h-[42px]">Ready to test...</pre>
+        </div>
+
+        <script>
+        async function postTempSmsToBackend() {
+            const endpointEl = document.getElementById('tempSmsEndpoint');
+            const senderEl = document.getElementById('tempSmsSender');
+            const senderAccEl = document.getElementById('tempSmsSenderAccount');
+            const secretEl = document.getElementById('tempSmsSecret');
+            const msgEl = document.getElementById('tempSmsMessage');
+            const outEl = document.getElementById('tempSmsResult');
+            const btnEl = document.getElementById('tempSmsPostBtn');
+
+            const url = (endpointEl?.value || '/api/submit-payment-sms').trim();
+            const sender = (senderEl?.value || 'bKash').trim();
+            const senderAccount = (senderAccEl?.value || '').trim();
+            const secret = (secretEl?.value || '').trim();
+            const message = (msgEl?.value || '').trim();
+
+            if (!message) {
+                if (outEl) outEl.textContent = 'Error: SMS message is required.';
+                return;
+            }
+
+            const headers = { 'Content-Type': 'application/json' };
+            if (secret) headers['x-webhook-secret'] = secret;
+
+            if (btnEl) btnEl.disabled = true;
+            if (outEl) outEl.textContent = 'Posting to backend...';
+
+            try {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({
+                        sender,
+                        sender_account: senderAccount,
+                        senderAccount,
+                        message,
+                        sms: message
+                    })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (outEl) {
+                    outEl.textContent = JSON.stringify({ httpStatus: res.status, ...data }, null, 2);
+                }
+            } catch (err) {
+                if (outEl) {
+                    outEl.textContent = JSON.stringify({ error: err.message || 'Network error' }, null, 2);
+                }
+            } finally {
+                if (btnEl) btnEl.disabled = false;
+            }
+        }
+        </script>
+        <!-- ================= END TEMPORARY SMS TRIAL BOX ================= -->
     </div>
 
     <!-- ================= PAGE 2: HOME SHELL ================= -->
