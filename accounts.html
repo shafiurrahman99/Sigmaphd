@@ -207,7 +207,7 @@
         </div>
 
         <!-- ================= FULL-SCREEN WAIT FOR ADMIN APPROVAL OVERLAY ================= -->
-        <div id="waitForAdminApprovalScreen" class="hidden fixed inset-0 z-[100] bg-[#07090d]/95 backdrop-blur-md flex items-center justify-center p-4">
+        <div id="waitForAdminApprovalScreen" class="hidden fixed inset-0 z-[100] bg-[#07090d] flex items-center justify-center p-4">
             <div class="bg-[#131822] border border-amber-500/40 w-full max-w-md rounded-3xl p-6 shadow-2xl text-center space-y-4">
                 <div class="w-14 h-14 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 text-2xl">
                     <i class="fa-solid fa-hourglass-half animate-pulse"></i>
@@ -230,7 +230,7 @@
 
         <!-- ================= ACCOUNT MODALS ================= -->
         <!-- Email Change & OTP Verification Modal -->
-        <div id="emailChangeModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+        <div id="emailChangeModal" class="hidden fixed inset-0 z-50 bg-[#07090d] flex items-center justify-center p-3">
             <div class="bg-[#131822] border border-slate-700 w-full max-w-md rounded-3xl p-5 shadow-2xl relative space-y-3.5 text-xs text-slate-200">
                 <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
                     <div>
@@ -271,7 +271,7 @@
             </div>
         </div>
 
-        <!-- Buy Validity Modal (Full-Screen on Expiry) -->
+        <!-- Buy Validity Modal -->
         <div id="buyValidityModal" class="hidden fixed inset-0 z-50 bg-[#07090d] flex items-center justify-center p-3">
             <div id="buyValidityPanelBox" class="bg-[#131822] border border-slate-700 w-full max-w-md rounded-3xl p-5 shadow-2xl relative space-y-3.5 text-xs transition-all max-h-[94vh] overflow-y-auto">
                 <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
@@ -519,12 +519,13 @@
                 document.body.classList.add('in-iframe');
             }
 
-            function setParentBottomChromeHidden(hidden) {
+            // Hide or show everything on parent page except the open modal
+            function setParentPageIsolated(hidden) {
                 if (!isEmbedded) return;
                 try {
                     window.parent.postMessage({
                         channel: CHANNEL,
-                        type: 'MODAL_VISIBILITY',
+                        type: 'MODAL_ISOLATION',
                         hidden: Boolean(hidden)
                     }, TRUSTED_ORIGIN);
                 } catch (_) {}
@@ -532,21 +533,58 @@
                 try {
                     if (window.top && window.top !== window && window.top.location.origin === TRUSTED_ORIGIN) {
                         const topDoc = window.top.document;
-                        const candidates = topDoc.querySelectorAll(
-                            'footer, nav, [id*="bottom"], [class*="bottom-nav"], [class*="tab-bar"]'
-                        );
-                        candidates.forEach((el) => {
-                            if (el && el.textContent && (el.textContent.includes('Dashboard') || el.textContent.includes('My Chat'))) {
-                                el.style.display = hidden ? 'none' : '';
+                        const topBodyChildren = Array.from(topDoc.body.children || []);
+                        topBodyChildren.forEach((child) => {
+                            if (!child || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') return;
+                            if (child.contains(window.frameElement)) return;
+                            if (hidden) {
+                                if (child.dataset.prevDisplay === undefined) {
+                                    child.dataset.prevDisplay = child.style.display || '';
+                                }
+                                child.style.display = 'none';
+                            } else if (child.dataset.prevDisplay !== undefined) {
+                                child.style.display = child.dataset.prevDisplay;
+                                delete child.dataset.prevDisplay;
                             }
                         });
+
+                        // Also hide bottom action bar (Dashboard / My Chat / Cash Memo / Refresh)
+                        const bars = topDoc.querySelectorAll('footer, nav, [class*="bottom"], [id*="bottom"]');
+                        bars.forEach((el) => {
+                            if (el && !el.contains(window.frameElement) && /Dashboard|My Chat|Cash Memo|Refresh/i.test(el.textContent || '')) {
+                                if (hidden) {
+                                    if (el.dataset.prevDisplay === undefined) {
+                                        el.dataset.prevDisplay = el.style.display || '';
+                                    }
+                                    el.style.display = 'none';
+                                } else if (el.dataset.prevDisplay !== undefined) {
+                                    el.style.display = el.dataset.prevDisplay;
+                                    delete el.dataset.prevDisplay;
+                                }
+                            }
+                        });
+
+                        if (window.frameElement) {
+                            if (hidden) {
+                                if (!window.frameElement.dataset.prevStyle) {
+                                    window.frameElement.dataset.prevStyle = window.frameElement.getAttribute('style') || '';
+                                }
+                                window.frameElement.setAttribute(
+                                    'style',
+                                    'position:fixed;inset:0;width:100vw;height:100vh;z-index:99999;border:none;margin:0;padding:0;'
+                                );
+                            } else if (window.frameElement.dataset.prevStyle !== undefined) {
+                                window.frameElement.setAttribute('style', window.frameElement.dataset.prevStyle);
+                                delete window.frameElement.dataset.prevStyle;
+                            }
+                        }
                     }
                 } catch (_) {}
             }
 
             window.setModalIsolationState = function (isOpen) {
                 document.body.classList.toggle('modal-open-lock', Boolean(isOpen));
-                setParentBottomChromeHidden(Boolean(isOpen));
+                setParentPageIsolated(Boolean(isOpen));
             };
 
             function applyWalletBalanceUI(rawBal) {
@@ -581,7 +619,7 @@
 
             const baseLogOut = window.handleLogOut;
             window.handleLogOut = function () {
-                setParentBottomChromeHidden(false);
+                setParentPageIsolated(false);
                 if (typeof baseLogOut === 'function') {
                     baseLogOut();
                 } else {
@@ -670,7 +708,7 @@
     </script>
 
     <script>
-        (function initGatewayBelowFlow() {
+        (function initExactModalAndPaymentFlow() {
             let selectedSourceKey = null;
             let loadedAccountsByChannel = {
                 nagad: null,
@@ -681,7 +719,7 @@
             let gatewayWaitTimer = null;
             let gatewayCountdownInterval = null;
             let gatewayOpenedOrCompleted = false;
-            let activeContext = 'validity';
+            let activeContext = 'lot';
 
             let fadeEraseTimer = null;
             let submitRevealTimer = null;
@@ -689,6 +727,8 @@
             let crossCheckInterval = null;
 
             let extractedPayload = null;
+            let currentNetPayableAmount = null;
+            let currentNetPayableText = '';
             let isSubmittingSms = false;
 
             const modalIds = [
@@ -723,8 +763,8 @@
                 if (passModal) obs.observe(passModal, { attributes: true, attributeFilter: ['style'] });
             }
 
-            // Initially only Online Payment Gateway button sits below the cart/bill/wallet section;
-            // everything under it stays hidden until timeout occurs.
+            // Initially only Online Payment Gateway sits below the top summary section;
+            // post-timeout controls and SMS box are hidden until timeout occurs.
             function buildPaymentFlowTemplate(ctx) {
                 return `
                     <div class="space-y-2.5 text-xs">
@@ -738,6 +778,12 @@
 
                         <!-- Shown ONLY under Online Payment Gateway after timeout -->
                         <div data-role="post-timeout-stage" class="hidden space-y-2.5">
+                            <!-- Only Net Payable label + dynamic amount shown at top of timeout stage -->
+                            <div data-role="timeout-net-payable-banner" class="bg-[#080a0f] border border-emerald-500/40 rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
+                                <span class="text-slate-300 font-bold text-xs">নেট পেয়েবল</span>
+                                <strong data-role="timeout-net-payable-value" class="text-emerald-400 font-mono font-extrabold text-sm">-</strong>
+                            </div>
+
                             <div data-role="source-selector-card" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
                                 <div class="flex items-center justify-between">
                                     <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
@@ -867,6 +913,35 @@
 
             function qsaActive(selector) {
                 return Array.from(getActiveContainer().querySelectorAll(selector));
+            }
+
+            function parseNumericAmount(rawText) {
+                if (rawText === null || rawText === undefined) return NaN;
+                const cleaned = String(rawText).replace(/[^0-9.]/g, '');
+                if (!cleaned) return NaN;
+                const num = Number(cleaned);
+                return Number.isFinite(num) ? num : NaN;
+            }
+
+            function readNetPayableFromSource(ctx) {
+                const elId = ctx === 'lot' ? 'lotNetTotalText' : 'validityPayableText';
+                const el = document.getElementById(elId);
+                let raw = el ? el.textContent.trim() : '';
+
+                if (!raw && typeof window.lastCalculatedNetPayable !== 'undefined') {
+                    raw = String(window.lastCalculatedNetPayable);
+                }
+
+                const numeric = parseNumericAmount(raw);
+                const display = raw
+                    ? (raw.includes('৳') ? raw : `৳ ${raw}`)
+                    : (Number.isFinite(numeric) ? `৳ ${numeric.toFixed(2)}` : '-');
+
+                currentNetPayableAmount = numeric;
+                currentNetPayableText = display;
+
+                const bannerVal = qsActive('[data-role="timeout-net-payable-value"]');
+                if (bannerVal) bannerVal.textContent = display;
             }
 
             function formatAccountTypeLabel(rawType) {
@@ -1027,12 +1102,17 @@
                 });
             };
 
-            // Resets post-timeout UI below Online Payment Gateway while keeping cart/bill/wallet intact
             window.hidePaymentSmsFallbackBox = function () {
                 clearGatewayTimers();
                 clearSmsTransitionTimers();
                 clearCrossCheckTimers();
 
+                document.querySelectorAll('[data-role="step-initial-summary"]').forEach((el) => {
+                    el.classList.remove('hidden');
+                });
+                document.querySelectorAll('[data-role="gateway-actions-wrap"]').forEach((el) => {
+                    el.classList.remove('hidden');
+                });
                 document.querySelectorAll('[data-role="post-timeout-stage"]').forEach((stage) => {
                     stage.classList.add('hidden');
                 });
@@ -1073,6 +1153,7 @@
                 if (ctx) activeContext = ctx;
                 clearGatewayTimers();
                 clearSmsTransitionTimers();
+                readNetPayableFromSource(activeContext);
 
                 const container = getActiveContainer();
                 const postStage = container.querySelector('[data-role="post-timeout-stage"]');
@@ -1080,7 +1161,6 @@
                 const openSmsBtn = container.querySelector('[data-role="open-sms-step-btn"]');
                 const wrap = container.querySelector('[data-role="sms-box-wrap"]');
 
-                // Keep top cart/bill/wallet section untouched; hide source/submit step above SMS box
                 if (postStage) postStage.classList.remove('hidden');
                 if (sourceCard) sourceCard.classList.add('hidden');
                 if (openSmsBtn) openSmsBtn.classList.add('hidden');
@@ -1116,15 +1196,19 @@
             function revealAfterGatewayTimeout() {
                 if (gatewayOpenedOrCompleted) return;
                 clearGatewayTimers();
+                readNetPayableFromSource(activeContext);
 
                 const container = getActiveContainer();
+                const initialSummary = container.querySelector('[data-role="step-initial-summary"]');
+                const gwActions = container.querySelector('[data-role="gateway-actions-wrap"]');
                 const postStage = container.querySelector('[data-role="post-timeout-stage"]');
                 const sourceCard = container.querySelector('[data-role="source-selector-card"]');
                 const openSmsBtn = container.querySelector('[data-role="open-sms-step-btn"]');
                 const smsWrap = container.querySelector('[data-role="sms-box-wrap"]');
 
-                // Cart/bill/wallet above Online Payment Gateway stays visible;
-                // post-timeout controls appear right beneath Online Payment Gateway.
+                // Hide previous summary/gateway button on timeout; show Net Payable + channel/copy + Submit Payment
+                if (initialSummary) initialSummary.classList.add('hidden');
+                if (gwActions) gwActions.classList.add('hidden');
                 if (postStage) postStage.classList.remove('hidden');
                 if (sourceCard) sourceCard.classList.remove('hidden');
                 if (openSmsBtn) openSmsBtn.classList.remove('hidden');
@@ -1143,6 +1227,7 @@
                 activeContext = contextType;
                 gatewayOpenedOrCompleted = false;
                 clearGatewayTimers();
+                readNetPayableFromSource(contextType);
 
                 const respEl = qsActive('[data-role="server-response"]');
                 if (respEl) respEl.textContent = '';
@@ -1150,14 +1235,14 @@
                 let secLeft = 10;
                 const cdEl = qsActive('[data-role="gateway-countdown"]');
                 if (cdEl) {
-                    cdEl.textContent = `অনলাইন পেমেন্ট গেটওয়ে চেক করা হচ্ছে... ${secLeft} সেকেন্ড`;
+                    cdEl.textContent = `অনলাইন পেমেন্ট গেটওয়ে প্রসেসিং চলছে... ${secLeft} সেকেন্ড`;
                 }
 
                 gatewayCountdownInterval = setInterval(() => {
                     secLeft -= 1;
                     const activeCd = qsActive('[data-role="gateway-countdown"]');
                     if (secLeft > 0 && activeCd && !gatewayOpenedOrCompleted) {
-                        activeCd.textContent = `অনলাইন পেমেন্ট গেটওয়ে চেক করা হচ্ছে... ${secLeft} সেকেন্ড`;
+                        activeCd.textContent = `অনলাইন পেমেন্ট গেটওয়ে প্রসেসিং চলছে... ${secLeft} সেকেন্ড`;
                     }
                 }, 1000);
 
@@ -1237,6 +1322,12 @@
                 };
             }
 
+            function isSmsAmountEqualToNetPayable(smsAmount) {
+                readNetPayableFromSource(activeContext);
+                if (!Number.isFinite(currentNetPayableAmount)) return true;
+                return Math.abs(Number(smsAmount) - Number(currentNetPayableAmount)) < 0.01;
+            }
+
             function startGradualEraseAndFadeSubmit(data, wrapEl) {
                 clearSmsTransitionTimers();
 
@@ -1251,8 +1342,6 @@
                 const subBtn = wrapEl.querySelector('[data-role="submit-btn"]');
                 const respNode = wrapEl.querySelector('[data-role="server-response"]');
 
-                extractedPayload = data;
-
                 if (recNode) recNode.textContent = data.receiver_account;
                 if (amtNode) amtNode.textContent = `Tk ${data.amount}`;
                 if (trxNode) trxNode.textContent = data.trx_id;
@@ -1261,6 +1350,32 @@
 
                 if (rowsNode) rowsNode.classList.remove('hidden');
                 if (respNode) respNode.textContent = '';
+
+                // Frontend cross-check: SMS amount vs Net Payable
+                const amountsMatch = isSmsAmountEqualToNetPayable(data.amount);
+                if (!amountsMatch) {
+                    extractedPayload = null;
+                    if (subBtn) {
+                        subBtn.classList.add('hidden');
+                        subBtn.classList.remove('is-visible');
+                    }
+                    if (statusNode) {
+                        statusNode.className = 'text-[11px] text-rose-400 font-bold min-h-[16px]';
+                        statusNode.textContent =
+                            `অ্যামাউন্ট মিলছে না! SMS অ্যামাউন্ট (Tk ${data.amount}) এবং নেট পেয়েবল (${currentNetPayableText}) সমান হতে হবে।`;
+                    }
+                    if (typeof window.notifyParentFrameHeight === 'function') {
+                        window.notifyParentFrameHeight();
+                    }
+                    return;
+                }
+
+                extractedPayload = data;
+                if (statusNode) {
+                    statusNode.className = 'text-[11px] text-sky-300 font-medium min-h-[16px]';
+                    statusNode.textContent =
+                        `অ্যামাউন্ট মিলেছে (${currentNetPayableText})। মেসেজ বক্স ধীরে ধীরে মুছে যাচ্ছে...`;
+                }
 
                 if (subBtn) {
                     subBtn.classList.add('hidden');
@@ -1271,9 +1386,6 @@
                 if (ta) {
                     applyBlueThemeToSmsBox(ta);
                     ta.style.opacity = '0.35';
-                }
-                if (statusNode) {
-                    statusNode.textContent = '৪টি রোতে ডাটা বসেছে। মেসেজ বক্স ধীরে ধীরে মুছে যাচ্ছে...';
                 }
 
                 fadeEraseTimer = setTimeout(() => {
@@ -1297,7 +1409,7 @@
 
                     submitRevealTimer = setTimeout(() => {
                         if (statusNode) {
-                            statusNode.textContent = 'Submit বাটনে ক্লিক করে ক্রস-চেক শুরু করুন।';
+                            statusNode.textContent = 'Submit বাটনে ক্লিক করে পরবর্তী ধাপে যান।';
                         }
                         if (typeof window.notifyParentFrameHeight === 'function') {
                             window.notifyParentFrameHeight();
@@ -1323,6 +1435,7 @@
                         trx_id: payload.trx_id,
                         receiver_account: payload.receiver_account,
                         amount: payload.amount,
+                        net_payable: currentNetPayableAmount,
                         payment_time: payload.payment_time,
                         payment_date: payload.payment_date,
                         message: payload.raw_message
@@ -1350,14 +1463,14 @@
 
                 if (isCrossCheckOk) {
                     if (ccTimerEl) {
-                        ccTimerEl.textContent = 'ক্রস-চেক সফল হয়েছে (OK)';
+                        ccTimerEl.textContent = 'ভেরিফিকেশন সফল হয়েছে — পরবর্তী সাবমিশনে যাচ্ছে';
                         ccTimerEl.className = 'text-emerald-400 font-bold';
                     }
                     if (respNode) {
                         respNode.className = 'text-[11px] font-semibold text-emerald-400 min-h-[18px]';
                         respNode.textContent =
                             result.notice ||
-                            'ট্রানজ্যাকশন সফল হয়েছে! পরবর্তী ধাপে আপডেট করা হচ্ছে...';
+                            'পেমেন্ট যাচাই সফল হয়েছে! পরবর্তী ধাপ সম্পন্ন করা হচ্ছে...';
                     }
 
                     if (typeof window.onPaymentCrossCheckSuccess === 'function') {
@@ -1374,7 +1487,7 @@
                         respNode.className = 'text-[11px] font-semibold text-amber-300 min-h-[18px]';
                         respNode.textContent =
                             result.notice ||
-                            'Wait for Admin Approval — ব্যাকএন্ড যাচাইয়ের পর অনুমোদন দেওয়া হবে।';
+                            'Wait for Admin Approval — অ্যাডমিন অনুমোদনের পর পরবর্তী ধাপ কার্যকর হবে।';
                     }
                 }
             }
@@ -1393,11 +1506,11 @@
                 let secLeft = 10;
                 if (ccTimerEl) {
                     ccTimerEl.className = 'text-sky-300 font-bold';
-                    ccTimerEl.textContent = `ব্যাকএন্ডের সাথে ক্রস-চেক চলছে... ${secLeft} সেকেন্ড`;
+                    ccTimerEl.textContent = `ক্রস-চেক ও পরবর্তী সাবমিশন চলছে... ${secLeft} সেকেন্ড`;
                 }
                 if (ccListEl) {
                     ccListEl.textContent =
-                        `যাচাই হচ্ছে: TrxID (${payload.trx_id}), Amount (Tk ${payload.amount}), Time (${payload.payment_time}), Date (${payload.payment_date})...`;
+                        `যাচাই হচ্ছে: TrxID (${payload.trx_id}), Amount (Tk ${payload.amount} == ${currentNetPayableText}), Time (${payload.payment_time}), Date (${payload.payment_date})...`;
                 }
 
                 const backendPromise = postVerificationToBackend(payload).catch((err) => ({
@@ -1409,7 +1522,7 @@
                 crossCheckInterval = setInterval(() => {
                     secLeft -= 1;
                     if (secLeft > 0 && ccTimerEl) {
-                        ccTimerEl.textContent = `ব্যাকএন্ডের সাথে ক্রস-চেক চলছে... ${secLeft} সেকেন্ড`;
+                        ccTimerEl.textContent = `ক্রস-চেক ও পরবর্তী সাবমিশন চলছে... ${secLeft} সেকেন্ড`;
                     }
                 }, 1000);
 
@@ -1446,7 +1559,10 @@
                                 subBtn.classList.add('hidden');
                                 subBtn.classList.remove('is-visible');
                             }
-                            if (statusNode) statusNode.textContent = '';
+                            if (statusNode) {
+                                statusNode.className = 'text-[11px] text-sky-300 font-medium min-h-[16px]';
+                                statusNode.textContent = '';
+                            }
                         }
                     });
                 }
@@ -1454,9 +1570,10 @@
                 if (subBtn) {
                     subBtn.addEventListener('click', () => {
                         if (!extractedPayload || isSubmittingSms) return;
+                        if (!isSmsAmountEqualToNetPayable(extractedPayload.amount)) return;
                         isSubmittingSms = true;
                         subBtn.disabled = true;
-                        subBtn.textContent = 'Cross-Checking...';
+                        subBtn.textContent = 'Submitting...';
                         runTenSecondBackendCrossCheck(extractedPayload, wrapEl);
                     });
                 }
