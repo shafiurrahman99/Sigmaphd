@@ -54,22 +54,27 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
   const parsed = parsePaymentSms({
     senderId: body.sender || body.senderId || body.from || '',
     message: body.message || body.sms || body.text || '',
-    fallbackReceiver: body.receiverAccount || ''
+    fallbackReceiver: body.receiverAccount || body.receiver_account || ''
   });
 
   if (!parsed.matched) {
     return res.status(200).json({ ok: false, ignored: true, reason: parsed.reason });
   }
 
-  const effectiveSender =
-    normalizeMobile(body.senderAccount || body.sender_account) || parsed.sender_account;
+  const role = body.role === 'receiver' || body.role === 'sender' ? body.role : parsed.role;
   const expectedReceiver = DEFINED_RECEIVERS[parsed.payment_method];
   const effectiveReceiver =
     normalizeMobile(body.receiverAccount || body.receiver_account) ||
     parsed.receiver_account ||
     expectedReceiver;
 
-  if (!effectiveSender) {
+  // রিসিভারের ক্ষেত্রে সেন্ডার নাম্বার না থাকলে মাস্কড বা fallback রাখা যাবে; সেন্ডারের ক্ষেত্রে sender_account দরকার
+  const effectiveSender =
+    normalizeMobile(body.senderAccount || body.sender_account) ||
+    parsed.sender_account ||
+    (role === 'receiver' ? 'UNKNOWN_SENDER' : '');
+
+  if (role !== 'receiver' && !effectiveSender) {
     return res.status(400).json({
       ok: false,
       error: 'Missing sender_account'
@@ -105,7 +110,7 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
 
     // ১. আগে থেকে কোনো রো না থাকলে -> ১টি নতুন রো তৈরি হবে
     if (lockRes.rows.length === 0) {
-      const isSender = parsed.role === 'sender';
+      const isSender = role === 'sender';
       const initialStatus = isSender ? 'wait_for_admin_approval' : 'wait_for_user_message';
 
       await client.query(
@@ -153,7 +158,10 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
     }
 
     const amountMatches = Number(row.amount) === Number(parsed.amount);
-    const senderMatches = isStrictSenderMatch(row.sender_account, effectiveSender);
+    const senderMatches =
+      role === 'receiver' && effectiveSender === 'UNKNOWN_SENDER'
+        ? true
+        : isStrictSenderMatch(row.sender_account, effectiveSender);
     const receiverMatches =
       !effectiveReceiver ||
       effectiveReceiver.includes('*') ||
@@ -169,12 +177,10 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
       await client.query(
         `UPDATE payment_verifications
          SET status = 'not_matched',
-             mismatch_reason = $1,
-             sender_submitted = CASE WHEN $2 = 'sender' THEN TRUE ELSE sender_submitted END,
-             receiver_submitted = CASE WHEN $2 = 'receiver' THEN TRUE ELSE receiver_submitted END,
-             updated_at = NOW()
-         WHERE id = $3`,
-        [reason, parsed.role, row.id]
+             sender_submitted = CASE WHEN $1 = 'sender' THEN TRUE ELSE sender_submitted END,
+             receiver_submitted = CASE WHEN $1 = 'receiver' THEN TRUE ELSE receiver_submitted END
+         WHERE id = $2`,
+        [role, row.id]
       );
 
       if (usePool) await client.query('COMMIT');
@@ -186,18 +192,19 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
       });
     }
 
-    const nextSenderSubmitted = row.sender_submitted || parsed.role === 'sender';
-    const nextReceiverSubmitted = row.receiver_submitted || parsed.role === 'receiver';
+    const nextSenderSubmitted = row.sender_submitted || role === 'sender';
+    const nextReceiverSubmitted = row.receiver_submitted || role === 'receiver';
     const canVerify = nextSenderSubmitted && nextReceiverSubmitted;
     const nextStatus = canVerify
       ? 'verified'
-      : parsed.role === 'sender'
+      : role === 'sender'
         ? 'wait_for_admin_approval'
         : 'wait_for_user_message';
 
     // আনমাস্ক নাম্বার পেলে সেটি রো-তে সংরক্ষণ করা হবে
     const resolvedSender =
-      row.sender_account.includes('*') && !effectiveSender.includes('*')
+      effectiveSender !== 'UNKNOWN_SENDER' &&
+      (!row.sender_account || (row.sender_account.includes('*') && !effectiveSender.includes('*')))
         ? effectiveSender
         : row.sender_account;
 
@@ -212,14 +219,12 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
            sender_submitted = $6,
            receiver_submitted = $7,
            status = $8,
-           mismatch_reason = NULL,
-           updated_at = NOW(),
            verified_at = CASE WHEN $8 = 'verified' THEN NOW() ELSE verified_at END
        WHERE id = $9`,
       [
         resolvedSender,
         effectiveReceiver,
-        parsed.role,
+        role,
         parsed.date,
         parsed.time,
         nextSenderSubmitted,
