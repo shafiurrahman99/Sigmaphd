@@ -1,0 +1,58 @@
+import pg from 'pg';
+import { handlePaymentWebhook } from './payment-webhook-handler.js';
+
+const { Pool } = pg;
+
+const connectionString =
+  process.env.DATABASE_URL ||
+  process.env.SUPABASE_DB_URL ||
+  process.env.SIGMAPHD_DATABASE_URL;
+
+const globalForPg = globalThis;
+
+if (!globalForPg.__pgPaymentPool) {
+  globalForPg.__pgPaymentPool = new Pool({
+    connectionString,
+    ssl: connectionString ? { rejectUnauthorized: false } : undefined,
+    max: 5,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000
+  });
+}
+
+const pool = globalForPg.__pgPaymentPool;
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+  }
+
+  if (!connectionString) {
+    return res.status(500).json({ ok: false, error: 'Database not configured' });
+  }
+
+  if (!process.env.SMS_WEBHOOK_SECRET) {
+    return res.status(500).json({ ok: false, error: 'Webhook secret not configured' });
+  }
+
+  const body = req.body || {};
+  const senderAccount = String(body.sender_account || body.senderAccount || '').trim();
+
+  if (!senderAccount) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Sender account is required for verification'
+    });
+  }
+
+  // অভ্যন্তরীণভাবে সার্ভার-টু-সার্ভার হেডার যুক্ত করা হচ্ছে
+  req.headers['x-webhook-secret'] = process.env.SMS_WEBHOOK_SECRET;
+  req.body = {
+    ...body,
+    role: 'sender',
+    sender_account: senderAccount,
+    senderAccount
+  };
+
+  return handlePaymentWebhook(req, res, pool);
+}
