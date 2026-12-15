@@ -1097,7 +1097,6 @@
                 const sourceStage = container.querySelector('[data-role="gateway-and-source-stage"]');
                 const wrap = container.querySelector('[data-role="sms-box-wrap"]');
 
-                // Hide previous steps so only SMS box & results advance cleanly
                 if (initialSummary) initialSummary.classList.add('hidden');
                 if (sourceStage) sourceStage.classList.add('hidden');
                 if (wrap) wrap.classList.remove('hidden');
@@ -1192,13 +1191,15 @@
             }
 
             function extractTimeAndDate(text) {
-                const timeMatch = text.match(/\b(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)\b/i);
-                const dateMatch = text.match(
-                    /\b(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}(?:,?\s+\d{2,4})?)\b/i
-                );
+                const timeMatch = text.match(/(?:^|[^0-9:])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?(?=$|[^0-9:])/i);
+                const dateMatch = text.match(/(?:^|[^0-9\/-])(\d{1,2}[\/-]\d{1,2}[\/-]\d{4})(?=$|[^0-9\/-])/);
+                const namedDateMatch = !dateMatch
+                    ? text.match(/(?:^|[^A-Za-z0-9])(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*,?\s+\d{2,4})(?=$|[^A-Za-z0-9])/i)
+                    : null;
+
                 return {
-                    payment_time: timeMatch ? timeMatch[1].trim() : null,
-                    payment_date: dateMatch ? dateMatch[1].trim() : null
+                    payment_time: timeMatch ? timeMatch[0].trim() : null,
+                    payment_date: dateMatch ? dateMatch[1].trim() : (namedDateMatch ? namedDateMatch[1].trim() : null)
                 };
             }
 
