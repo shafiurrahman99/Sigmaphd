@@ -27,19 +27,19 @@ function isStrictSenderMatch(storedSender, candidateSender) {
   const storedMasked = storedSender.includes('*');
   const candidateMasked = candidateSender.includes('*');
 
-  // ১. উভয়টিই আনমাস্ক হলে হুবহু মিলতে হবে
+  // ১. উভয় নাম্বারই আনমাস্ক হলে পুরো নাম্বার হুবহু মিলতে হবে
   if (!storedMasked && !candidateMasked) {
     return storedSender === candidateSender;
   }
 
-  // ২. যেকোনো একটি মাস্কড হলে ঠিক লাস্ট ৩ ডিজিট মিলবে
+  // ২. মাস্কড নাম্বার হলে (যেমন ***650) ঠিক লাস্ট ৩ ডিজিট মিলবে
   const storedLast3 = getLastThreeDigits(storedSender);
   const candidateLast3 = getLastThreeDigits(candidateSender);
 
   return storedLast3.length === 3 && candidateLast3.length === 3 && storedLast3 === candidateLast3;
 }
 
-export async function handlePaymentWebhook(req, res, pool) {
+export async function handlePaymentWebhook(req, res, dbOrPool) {
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
@@ -90,9 +90,11 @@ export async function handlePaymentWebhook(req, res, pool) {
     });
   }
 
-  const client = await pool.connect();
+  const usePool = typeof dbOrPool?.connect === 'function';
+  const client = usePool ? await dbOrPool.connect() : dbOrPool;
+
   try {
-    await client.query('BEGIN');
+    if (usePool) await client.query('BEGIN');
 
     const lockRes = await client.query(
       `SELECT * FROM payment_verifications
@@ -101,7 +103,7 @@ export async function handlePaymentWebhook(req, res, pool) {
       [parsed.payment_method, parsed.trx_id]
     );
 
-    // নতুন রো তৈরি (প্রথম সাবমিশন)
+    // ১. আগে থেকে কোনো রো না থাকলে -> ১টি নতুন রো তৈরি হবে
     if (lockRes.rows.length === 0) {
       const isSender = parsed.role === 'sender';
       const initialStatus = isSender ? 'wait_for_admin_approval' : 'wait_for_user_message';
@@ -128,7 +130,7 @@ export async function handlePaymentWebhook(req, res, pool) {
         ]
       );
 
-      await client.query('COMMIT');
+      if (usePool) await client.query('COMMIT');
       return res.status(200).json({
         ok: true,
         trx_id: parsed.trx_id,
@@ -137,10 +139,11 @@ export async function handlePaymentWebhook(req, res, pool) {
       });
     }
 
+    // ২. রো আগে থেকেই থাকলে -> ওই একই রো চেক ও আপডেট হবে
     const row = lockRes.rows[0];
 
     if (row.status === 'verified') {
-      await client.query('COMMIT');
+      if (usePool) await client.query('COMMIT');
       return res.status(200).json({
         ok: true,
         trx_id: parsed.trx_id,
@@ -174,7 +177,7 @@ export async function handlePaymentWebhook(req, res, pool) {
         [reason, parsed.role, row.id]
       );
 
-      await client.query('COMMIT');
+      if (usePool) await client.query('COMMIT');
       return res.status(200).json({
         ok: true,
         trx_id: parsed.trx_id,
@@ -192,7 +195,7 @@ export async function handlePaymentWebhook(req, res, pool) {
         ? 'wait_for_admin_approval'
         : 'wait_for_user_message';
 
-    // আনমাস্ক নাম্বার থাকলে সেটিকে অগ্রাধিকার দেওয়া হবে
+    // আনমাস্ক নাম্বার পেলে সেটি রো-তে সংরক্ষণ করা হবে
     const resolvedSender =
       row.sender_account.includes('*') && !effectiveSender.includes('*')
         ? effectiveSender
@@ -226,7 +229,7 @@ export async function handlePaymentWebhook(req, res, pool) {
       ]
     );
 
-    await client.query('COMMIT');
+    if (usePool) await client.query('COMMIT');
     return res.status(200).json({
       ok: true,
       trx_id: parsed.trx_id,
@@ -239,10 +242,10 @@ export async function handlePaymentWebhook(req, res, pool) {
             : 'Wait for Your Transaction Message'
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (usePool) await client.query('ROLLBACK');
     console.error('Payment webhook transaction error:', err);
     return res.status(500).json({ ok: false, error: 'Database transaction failed' });
   } finally {
-    client.release();
+    if (usePool) client.release();
   }
 }
