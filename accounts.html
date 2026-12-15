@@ -39,6 +39,18 @@
         body.in-iframe {
             background-color: transparent !important;
         }
+        body.modal-open-lock {
+            overflow: hidden !important;
+        }
+        .fade-submit-btn {
+            opacity: 0;
+            transform: translateY(4px);
+            transition: opacity 0.9s ease, transform 0.9s ease;
+        }
+        .fade-submit-btn.is-visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
         ::-webkit-scrollbar { width: 5px; }
         ::-webkit-scrollbar-track { background: #0d1117; }
         ::-webkit-scrollbar-thumb { background: #1f293d; border-radius: 10px; }
@@ -260,8 +272,8 @@
         </div>
 
         <!-- Buy Validity Modal (Full-Screen on Expiry) -->
-        <div id="buyValidityModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
-            <div id="buyValidityPanelBox" class="bg-[#131822] border border-slate-700 w-full max-w-md rounded-3xl p-5 shadow-2xl relative space-y-3.5 text-xs transition-all max-h-[92vh] overflow-y-auto">
+        <div id="buyValidityModal" class="hidden fixed inset-0 z-50 bg-[#07090d] flex items-center justify-center p-3">
+            <div id="buyValidityPanelBox" class="bg-[#131822] border border-slate-700 w-full max-w-md rounded-3xl p-5 shadow-2xl relative space-y-3.5 text-xs transition-all max-h-[94vh] overflow-y-auto">
                 <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
                     <h3 class="text-base font-bold text-white">Extend Validity</h3>
                     <button type="button" id="closeBuyValidityBtn" onclick="closeBuyValidityModal()" class="text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
@@ -273,50 +285,52 @@
                 </div>
 
                 <div id="validityControlsContainer" class="space-y-3.5">
-                    <div class="flex gap-2">
-                        <select id="validityPlanDropdown" class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-white focus:outline-none focus:border-emerald-500"></select>
-                        <button type="button" onclick="addValidityToCart()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-xl transition cursor-pointer">+ Add</button>
-                    </div>
+                    <div data-role="step-initial-summary" class="space-y-3.5">
+                        <div class="flex gap-2">
+                            <select id="validityPlanDropdown" class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-white focus:outline-none focus:border-emerald-500"></select>
+                            <button type="button" onclick="addValidityToCart()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-xl transition cursor-pointer">+ Add</button>
+                        </div>
 
-                    <div id="validityCartItems" class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 space-y-1.5 max-h-36 overflow-y-auto"></div>
+                        <div id="validityCartItems" class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 space-y-1.5 max-h-36 overflow-y-auto"></div>
 
-                    <div class="bg-[#080a0f] border border-slate-800 rounded-xl p-3 space-y-1.5">
-                        <div class="flex justify-between">
-                            <span class="text-slate-400">Total Validity:</span>
-                            <span id="validityTotalDaysText" class="font-mono text-amber-400"></span>
+                        <div class="bg-[#080a0f] border border-slate-800 rounded-xl p-3 space-y-1.5">
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Total Validity:</span>
+                                <span id="validityTotalDaysText" class="font-mono text-amber-400"></span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Base Total:</span>
+                                <span id="validityBasePriceText" class="font-mono"></span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Discount:</span>
+                                <span id="validityDiscountText" class="font-mono text-emerald-400"></span>
+                            </div>
+                            <div class="flex justify-between border-t border-slate-800 pt-1.5 font-semibold">
+                                <span class="text-slate-300">Subtotal:</span>
+                                <span id="validitySubtotalText" class="font-mono text-white"></span>
+                            </div>
+                            <div class="flex justify-between text-amber-300">
+                                <span>Wallet Deduction:</span>
+                                <span id="validityWalletDeductText" class="font-mono"></span>
+                            </div>
+                            <div class="flex justify-between text-sky-300">
+                                <span>VAT:</span>
+                                <span id="validityVatText" class="font-mono"></span>
+                            </div>
+                            <div class="flex justify-between border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
+                                <span>Grand Total Payable:</span>
+                                <span id="validityPayableText" class="font-mono"></span>
+                            </div>
                         </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-400">Base Total:</span>
-                            <span id="validityBasePriceText" class="font-mono"></span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-400">Discount:</span>
-                            <span id="validityDiscountText" class="font-mono text-emerald-400"></span>
-                        </div>
-                        <div class="flex justify-between border-t border-slate-800 pt-1.5 font-semibold">
-                            <span class="text-slate-300">Subtotal:</span>
-                            <span id="validitySubtotalText" class="font-mono text-white"></span>
-                        </div>
-                        <div class="flex justify-between text-amber-300">
-                            <span>Wallet Deduction:</span>
-                            <span id="validityWalletDeductText" class="font-mono"></span>
-                        </div>
-                        <div class="flex justify-between text-sky-300">
-                            <span>VAT:</span>
-                            <span id="validityVatText" class="font-mono"></span>
-                        </div>
-                        <div class="flex justify-between border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
-                            <span>Grand Total Payable:</span>
-                            <span id="validityPayableText" class="font-mono"></span>
-                        </div>
-                    </div>
 
-                    <div class="flex items-center justify-between bg-[#080a0f] border border-slate-800 rounded-xl px-3 py-2">
-                        <label class="flex items-center space-x-2 text-slate-300 cursor-pointer">
-                            <input type="checkbox" id="useCouponWalletCheckbox" onchange="refreshValiditySummaryDisplay(validityCart)" class="rounded border-slate-600 bg-slate-800 text-emerald-500">
-                            <span>Use Wallet Balance</span>
-                        </label>
-                        <span class="text-emerald-400 font-mono font-bold">Balance: <span id="validityWalletBalanceText"></span></span>
+                        <div class="flex items-center justify-between bg-[#080a0f] border border-slate-800 rounded-xl px-3 py-2">
+                            <label class="flex items-center space-x-2 text-slate-300 cursor-pointer">
+                                <input type="checkbox" id="useCouponWalletCheckbox" onchange="refreshValiditySummaryDisplay(validityCart)" class="rounded border-slate-600 bg-slate-800 text-emerald-500">
+                                <span>Use Wallet Balance</span>
+                            </label>
+                            <span class="text-emerald-400 font-mono font-bold">Balance: <span id="validityWalletBalanceText"></span></span>
+                        </div>
                     </div>
 
                     <div data-payment-flow-slot="validity"></div>
@@ -325,55 +339,57 @@
         </div>
 
         <!-- Buy New Lot Modal -->
-        <div id="buyLotModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
-            <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 max-h-[92vh] overflow-y-auto">
+        <div id="buyLotModal" class="hidden fixed inset-0 z-50 bg-[#07090d] flex items-center justify-center p-3">
+            <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 max-h-[94vh] overflow-y-auto">
                 <button type="button" onclick="closeBuyLotModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
                 <h3 class="text-base font-bold text-white flex items-center space-x-2">
                     <i class="fa-solid fa-boxes-packing text-amber-400"></i>
                     <span>Buy New Lot</span>
                 </h3>
 
-                <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
-                    <div class="flex justify-between items-center border-b border-slate-800 pb-1.5">
-                        <span class="text-slate-400">Lot Number:</span>
-                        <span id="generatedLotNumber" class="text-amber-400 font-mono font-extrabold"></span>
+                <div data-role="step-initial-summary" class="space-y-3">
+                    <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
+                        <div class="flex justify-between items-center border-b border-slate-800 pb-1.5">
+                            <span class="text-slate-400">Lot Number:</span>
+                            <span id="generatedLotNumber" class="text-amber-400 font-mono font-extrabold"></span>
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <span class="text-slate-400">Select Quantity:</span>
+                            <select id="lotQuantitySelect" onchange="calculateLotPrice()" class="bg-[#131822] border border-slate-700 rounded-lg px-2 py-1 text-emerald-400 font-bold"></select>
+                        </div>
+                        <div class="flex justify-between items-center text-slate-300">
+                            <span>Sub Total:</span>
+                            <span id="lotSubTotalText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between items-center text-emerald-400">
+                            <span>Discount:</span>
+                            <span id="lotDiscountText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between items-center border-t border-slate-800 pt-1.5 font-semibold text-white">
+                            <span>Subtotal:</span>
+                            <span id="lotSubtotalAfterDiscText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between items-center text-amber-300">
+                            <span>Wallet Deduction:</span>
+                            <span id="lotWalletDeductText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between items-center text-sky-300">
+                            <span>VAT:</span>
+                            <span id="lotVatText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between items-center border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
+                            <span>Net Payable:</span>
+                            <span id="lotNetTotalText" class="font-mono"></span>
+                        </div>
                     </div>
-                    <div class="flex justify-between items-center">
-                        <span class="text-slate-400">Select Quantity:</span>
-                        <select id="lotQuantitySelect" onchange="calculateLotPrice()" class="bg-[#131822] border border-slate-700 rounded-lg px-2 py-1 text-emerald-400 font-bold"></select>
-                    </div>
-                    <div class="flex justify-between items-center text-slate-300">
-                        <span>Sub Total:</span>
-                        <span id="lotSubTotalText" class="font-mono"></span>
-                    </div>
-                    <div class="flex justify-between items-center text-emerald-400">
-                        <span>Discount:</span>
-                        <span id="lotDiscountText" class="font-mono"></span>
-                    </div>
-                    <div class="flex justify-between items-center border-t border-slate-800 pt-1.5 font-semibold text-white">
-                        <span>Subtotal:</span>
-                        <span id="lotSubtotalAfterDiscText" class="font-mono"></span>
-                    </div>
-                    <div class="flex justify-between items-center text-amber-300">
-                        <span>Wallet Deduction:</span>
-                        <span id="lotWalletDeductText" class="font-mono"></span>
-                    </div>
-                    <div class="flex justify-between items-center text-sky-300">
-                        <span>VAT:</span>
-                        <span id="lotVatText" class="font-mono"></span>
-                    </div>
-                    <div class="flex justify-between items-center border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
-                        <span>Net Payable:</span>
-                        <span id="lotNetTotalText" class="font-mono"></span>
-                    </div>
-                </div>
 
-                <div class="flex items-center justify-between bg-[#080a0f] border border-slate-800 rounded-xl px-3 py-2 text-xs">
-                    <label class="flex items-center space-x-2 text-slate-300 cursor-pointer">
-                        <input type="checkbox" id="useLotWalletCheckbox" onchange="calculateLotPrice()" class="rounded border-slate-600 bg-slate-800 text-emerald-500">
-                        <span>Use Wallet Balance</span>
-                    </label>
-                    <span class="text-emerald-400 font-mono font-bold">Balance: <span id="lotWalletBalanceText"></span></span>
+                    <div class="flex items-center justify-between bg-[#080a0f] border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                        <label class="flex items-center space-x-2 text-slate-300 cursor-pointer">
+                            <input type="checkbox" id="useLotWalletCheckbox" onchange="calculateLotPrice()" class="rounded border-slate-600 bg-slate-800 text-emerald-500">
+                            <span>Use Wallet Balance</span>
+                        </label>
+                        <span class="text-emerald-400 font-mono font-bold">Balance: <span id="lotWalletBalanceText"></span></span>
+                    </div>
                 </div>
 
                 <div data-payment-flow-slot="lot"></div>
@@ -381,7 +397,7 @@
         </div>
 
         <!-- Sell ID Modal -->
-        <div id="sellLicenseModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+        <div id="sellLicenseModal" class="hidden fixed inset-0 z-50 bg-[#07090d] flex items-center justify-center p-3">
             <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 text-xs">
                 <button type="button" onclick="closeSellLicenseModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
                 <h3 class="text-base font-bold text-white flex items-center space-x-2">
@@ -422,7 +438,7 @@
         </div>
 
         <!-- Balance Transfer Modal -->
-        <div id="balanceTransferModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+        <div id="balanceTransferModal" class="hidden fixed inset-0 z-50 bg-[#07090d] flex items-center justify-center p-3">
             <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-6 shadow-2xl relative space-y-4">
                 <button type="button" onclick="closeBalanceTransferModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
                 <h3 class="text-lg font-bold text-white">Balance Transfer</h3>
@@ -435,7 +451,7 @@
         </div>
 
         <!-- Add Device Modal -->
-        <div id="addDeviceModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+        <div id="addDeviceModal" class="hidden fixed inset-0 z-50 bg-[#07090d] flex items-center justify-center p-3">
             <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-6 shadow-2xl relative space-y-4">
                 <button type="button" onclick="closeAddDeviceModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
                 <h3 class="text-lg font-bold text-white">Add Device</h3>
@@ -447,7 +463,7 @@
         </div>
 
         <!-- User & Password Change Modal -->
-        <div id="userPassModal" class="modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.75); z-index: 9999; justify-content: center; align-items: center;">
+        <div id="userPassModal" class="modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #07090d; z-index: 9999; justify-content: center; align-items: center;">
             <div style="background: #1e293b; border: 1px solid #334155; border-radius: 12px; width: 90%; max-width: 420px; padding: 24px; color: #f8fafc; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; border-bottom: 1px solid #334155; padding-bottom: 10px;">
                     <h3 style="margin: 0; font-size: 18px; color: #38bdf8;">Account &amp; Password</h3>
@@ -503,6 +519,36 @@
                 document.body.classList.add('in-iframe');
             }
 
+            function setParentBottomChromeHidden(hidden) {
+                if (!isEmbedded) return;
+                try {
+                    window.parent.postMessage({
+                        channel: CHANNEL,
+                        type: 'MODAL_VISIBILITY',
+                        hidden: Boolean(hidden)
+                    }, TRUSTED_ORIGIN);
+                } catch (_) {}
+
+                try {
+                    if (window.top && window.top !== window && window.top.location.origin === TRUSTED_ORIGIN) {
+                        const topDoc = window.top.document;
+                        const candidates = topDoc.querySelectorAll(
+                            'footer, nav, [id*="bottom"], [class*="bottom-nav"], [class*="tab-bar"]'
+                        );
+                        candidates.forEach((el) => {
+                            if (el && el.textContent && (el.textContent.includes('Dashboard') || el.textContent.includes('My Chat'))) {
+                                el.style.display = hidden ? 'none' : '';
+                            }
+                        });
+                    }
+                } catch (_) {}
+            }
+
+            window.setModalIsolationState = function (isOpen) {
+                document.body.classList.toggle('modal-open-lock', Boolean(isOpen));
+                setParentBottomChromeHidden(Boolean(isOpen));
+            };
+
             function applyWalletBalanceUI(rawBal) {
                 if (rawBal === undefined || rawBal === null || rawBal === '') return;
                 const num = Number(rawBal);
@@ -535,6 +581,7 @@
 
             const baseLogOut = window.handleLogOut;
             window.handleLogOut = function () {
+                setParentBottomChromeHidden(false);
                 if (typeof baseLogOut === 'function') {
                     baseLogOut();
                 } else {
@@ -623,7 +670,7 @@
     </script>
 
     <script>
-        (function initUnifiedPaymentFlowAndTenSecCrossCheck() {
+        (function initStepByStepPaymentFlow() {
             let selectedSourceKey = null;
             let loadedAccountsByChannel = {
                 nagad: null,
@@ -636,78 +683,113 @@
             let gatewayOpenedOrCompleted = false;
             let activeContext = 'validity';
 
-            let tenSecBlueTimer = null;
-            let tenSecBlueInterval = null;
+            let fadeEraseTimer = null;
+            let submitRevealTimer = null;
             let crossCheckTimer = null;
             let crossCheckInterval = null;
 
             let extractedPayload = null;
             let isSubmittingSms = false;
 
+            const modalIds = [
+                'buyValidityModal',
+                'buyLotModal',
+                'sellLicenseModal',
+                'balanceTransferModal',
+                'addDeviceModal',
+                'emailChangeModal',
+                'waitForAdminApprovalScreen'
+            ];
+
+            function syncModalChromeIsolation() {
+                const anyModalVisible = modalIds.some((id) => {
+                    const el = document.getElementById(id);
+                    return el && !el.classList.contains('hidden');
+                });
+                const passModal = document.getElementById('userPassModal');
+                const passVisible = passModal && passModal.style.display && passModal.style.display !== 'none';
+                if (typeof window.setModalIsolationState === 'function') {
+                    window.setModalIsolationState(Boolean(anyModalVisible || passVisible));
+                }
+            }
+
+            if (typeof MutationObserver !== 'undefined') {
+                const obs = new MutationObserver(() => syncModalChromeIsolation());
+                modalIds.forEach((id) => {
+                    const el = document.getElementById(id);
+                    if (el) obs.observe(el, { attributes: true, attributeFilter: ['class'] });
+                });
+                const passModal = document.getElementById('userPassModal');
+                if (passModal) obs.observe(passModal, { attributes: true, attributeFilter: ['style'] });
+            }
+
             function buildPaymentFlowTemplate(ctx) {
                 return `
                     <div class="space-y-2.5 text-xs">
-                        <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
-                            <div class="flex items-center justify-between">
-                                <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
-                                <span data-role="source-loading" class="text-[10px] text-amber-300"></span>
+                        <!-- Step 1 & 2: Gateway & Source / TrxID Stage -->
+                        <div data-role="gateway-and-source-stage" class="space-y-2.5">
+                            <div data-role="gateway-actions-wrap" class="space-y-2">
+                                <button type="button" id="${ctx === 'lot' ? 'lotOnlinePayBtn' : 'validityOnlinePayBtn'}" onclick="triggerOnlineGatewayWithTenSecFallback('${ctx}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
+                                    <i class="fa-solid fa-credit-card"></i>
+                                    <span id="${ctx === 'lot' ? 'lotOnlinePayBtnText' : 'validityOnlinePayBtnText'}">Online Payment Gateway</span>
+                                </button>
+                                <p data-role="gateway-countdown" class="text-[11px] text-amber-300 text-center min-h-[16px]"></p>
                             </div>
 
-                            <div class="grid grid-cols-3 gap-2">
-                                <button type="button" data-channel="nagad" onclick="selectPaymentSource('nagad')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-amber-400 text-amber-300 font-bold text-xs cursor-pointer transition">
-                                    নগদ
-                                </button>
-                                <button type="button" data-channel="bkash" onclick="selectPaymentSource('bkash')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-pink-400 text-pink-300 font-bold text-xs cursor-pointer transition">
-                                    বিকাশ
-                                </button>
-                                <button type="button" data-channel="rocket" onclick="selectPaymentSource('rocket')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-purple-400 text-purple-300 font-bold text-xs cursor-pointer transition">
-                                    রকেট
-                                </button>
-                            </div>
+                            <div data-role="source-selector-card" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
+                                    <span data-role="source-loading" class="text-[10px] text-amber-300"></span>
+                                </div>
 
-                            <div data-role="source-card" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-2">
-                                <div class="flex items-center justify-between text-[11px]">
-                                    <span class="text-slate-400">অ্যাকাউন্ট নাম:</span>
-                                    <strong data-role="source-name" class="text-white">-</strong>
-                                </div>
-                                <div class="flex items-center justify-between text-[11px]">
-                                    <span class="text-slate-400">ধরন:</span>
-                                    <span data-role="source-type" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">-</span>
-                                </div>
-                                <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
-                                    <div>
-                                        <span class="text-[10px] text-slate-400 block">অ্যাকাউন্ট নাম্বার:</span>
-                                        <strong data-role="source-number" class="text-emerald-400 font-mono text-xs">-</strong>
-                                    </div>
-                                    <button type="button" onclick="copySelectedSourceAccountNumber()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-1.5 px-3 rounded-lg text-[11px] flex items-center space-x-1 cursor-pointer transition">
-                                        <i class="fa-regular fa-copy"></i>
-                                        <span data-role="copy-btn-text">Copy</span>
+                                <div class="grid grid-cols-3 gap-2">
+                                    <button type="button" data-channel="nagad" onclick="selectPaymentSource('nagad')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-amber-400 text-amber-300 font-bold text-xs cursor-pointer transition">
+                                        নগদ
+                                    </button>
+                                    <button type="button" data-channel="bkash" onclick="selectPaymentSource('bkash')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-pink-400 text-pink-300 font-bold text-xs cursor-pointer transition">
+                                        বিকাশ
+                                    </button>
+                                    <button type="button" data-channel="rocket" onclick="selectPaymentSource('rocket')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-purple-400 text-purple-300 font-bold text-xs cursor-pointer transition">
+                                        রকেট
                                     </button>
                                 </div>
+
+                                <div data-role="source-card" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-2">
+                                    <div class="flex items-center justify-between text-[11px]">
+                                        <span class="text-slate-400">অ্যাকাউন্ট নাম:</span>
+                                        <strong data-role="source-name" class="text-white">-</strong>
+                                    </div>
+                                    <div class="flex items-center justify-between text-[11px]">
+                                        <span class="text-slate-400">ধরন:</span>
+                                        <span data-role="source-type" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">-</span>
+                                    </div>
+                                    <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
+                                        <div>
+                                            <span class="text-[10px] text-slate-400 block">অ্যাকাউন্ট নাম্বার:</span>
+                                            <strong data-role="source-number" class="text-emerald-400 font-mono text-xs">-</strong>
+                                        </div>
+                                        <button type="button" onclick="copySelectedSourceAccountNumber()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-1.5 px-3 rounded-lg text-[11px] flex items-center space-x-1 cursor-pointer transition">
+                                            <i class="fa-regular fa-copy"></i>
+                                            <span data-role="copy-btn-text">Copy</span>
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
 
-                        <div class="pt-0.5 space-y-2">
-                            <button type="button" id="${ctx === 'lot' ? 'lotOnlinePayBtn' : 'validityOnlinePayBtn'}" onclick="triggerOnlineGatewayWithTenSecFallback('${ctx}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
-                                <i class="fa-solid fa-credit-card"></i>
-                                <span id="${ctx === 'lot' ? 'lotOnlinePayBtnText' : 'validityOnlinePayBtnText'}">Online Payment Gateway</span>
-                            </button>
-
-                            <button type="button" onclick="openSmsSubmitBoxAfterPayment('${ctx}')" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
+                            <button type="button" data-role="open-sms-step-btn" onclick="openSmsSubmitBoxAfterPayment('${ctx}')" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
                                 <i class="fa-solid fa-paper-plane"></i>
                                 <span>Submit Payment</span>
                             </button>
-
-                            <p data-role="gateway-countdown" class="text-[11px] text-amber-300 text-center min-h-[16px]"></p>
                         </div>
 
+                        <!-- Step 3+: SMS Box -> 4 Rows (incl. Time & Date separate) -> Auto-Erase -> Fade-In Submit -> 10s Cross-Check -->
                         <div data-role="sms-box-wrap" class="hidden bg-[#080a0f] border border-indigo-500/40 rounded-2xl p-3 space-y-2.5">
                             <div class="flex items-center justify-between">
                                 <span data-role="sms-header" class="text-indigo-300 font-bold text-[11px]">
-                                    পেমেন্ট SMS পেস্ট করুন — ১০ সেকেন্ডে বক্স নীল হবে
+                                    মেসেজ বক্সে পেমেন্ট SMS পেস্ট করুন
                                 </span>
                                 <button type="button" onclick="hidePaymentSmsFallbackBox()" class="text-slate-400 hover:text-white text-[11px] cursor-pointer">
-                                    বন্ধ করুন
+                                    রিসেট / বন্ধ
                                 </button>
                             </div>
 
@@ -715,12 +797,13 @@
                                 data-role="sms-textarea"
                                 rows="3"
                                 placeholder="এখানে আপনার বিকাশ / নগদ / রকেট মেসেজটি পেস্ট করুন..."
-                                class="w-full bg-[#131822] border-2 border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-colors duration-300"
+                                class="w-full bg-[#131822] border-2 border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all duration-700"
                             ></textarea>
 
                             <div data-role="extract-status" class="text-[11px] text-sky-300 font-medium min-h-[16px]"></div>
 
-                            <div data-role="three-rows" class="hidden bg-[#131822] border border-sky-500/30 rounded-xl overflow-hidden text-[11px]">
+                            <!-- 4 Rows including Time & Date separate -->
+                            <div data-role="four-rows" class="hidden bg-[#131822] border border-sky-500/30 rounded-xl overflow-hidden text-[11px]">
                                 <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
                                     <span class="text-slate-400">Row 1 — অ্যাকাউন্ট নাম্বার:</span>
                                     <strong data-role="row-receiver" class="text-emerald-400 font-mono">-</strong>
@@ -729,16 +812,23 @@
                                     <span class="text-slate-400">Row 2 — অ্যামাউন্ট:</span>
                                     <strong data-role="row-amount" class="text-amber-400 font-mono">-</strong>
                                 </div>
-                                <div class="flex items-center justify-between px-3 py-2">
+                                <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
                                     <span class="text-slate-400">Row 3 — ট্রানজেকশন আইডি:</span>
                                     <strong data-role="row-trx" class="text-sky-400 font-mono">-</strong>
+                                </div>
+                                <div class="flex items-center justify-between gap-2 px-3 py-2">
+                                    <span class="text-slate-400">Row 4 — টাইম ও ডেট:</span>
+                                    <div class="flex items-center gap-1.5">
+                                        <span data-role="row-time-btn" class="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-mono text-[10px] font-bold">-</span>
+                                        <span data-role="row-date-btn" class="px-2 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/40 text-teal-300 font-mono text-[10px] font-bold">-</span>
+                                    </div>
                                 </div>
                             </div>
 
                             <button
                                 data-role="submit-btn"
                                 type="button"
-                                class="hidden w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-lg cursor-pointer"
+                                class="hidden fade-submit-btn w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-lg cursor-pointer"
                             >
                                 Submit
                             </button>
@@ -900,11 +990,11 @@
                 gatewayCountdownInterval = null;
             }
 
-            function clearTenSecBlueTimers() {
-                clearTimeout(tenSecBlueTimer);
-                clearInterval(tenSecBlueInterval);
-                tenSecBlueTimer = null;
-                tenSecBlueInterval = null;
+            function clearSmsTransitionTimers() {
+                clearTimeout(fadeEraseTimer);
+                clearTimeout(submitRevealTimer);
+                fadeEraseTimer = null;
+                submitRevealTimer = null;
             }
 
             function clearCrossCheckTimers() {
@@ -916,6 +1006,7 @@
 
             function resetSmsBoxStyle(textareaEl) {
                 if (!textareaEl) return;
+                textareaEl.style.opacity = '1';
                 textareaEl.style.backgroundColor = '#131822';
                 textareaEl.style.borderColor = '#334155';
                 textareaEl.style.color = '#ffffff';
@@ -936,10 +1027,34 @@
                 });
             };
 
+            function enterTrxSourceOnlyStage() {
+                const container = getActiveContainer();
+                const initialSummary = container.querySelector('[data-role="step-initial-summary"]');
+                const gwActions = container.querySelector('[data-role="gateway-actions-wrap"]');
+                const sourceStage = container.querySelector('[data-role="gateway-and-source-stage"]');
+                const smsWrap = container.querySelector('[data-role="sms-box-wrap"]');
+
+                if (initialSummary) initialSummary.classList.add('hidden');
+                if (gwActions) gwActions.classList.add('hidden');
+                if (sourceStage) sourceStage.classList.remove('hidden');
+                if (smsWrap) smsWrap.classList.add('hidden');
+            }
+
             window.hidePaymentSmsFallbackBox = function () {
                 clearGatewayTimers();
-                clearTenSecBlueTimers();
+                clearSmsTransitionTimers();
                 clearCrossCheckTimers();
+
+                document.querySelectorAll('[data-role="step-initial-summary"]').forEach((el) => {
+                    el.classList.remove('hidden');
+                });
+                document.querySelectorAll('[data-role="gateway-actions-wrap"]').forEach((el) => {
+                    el.classList.remove('hidden');
+                });
+                document.querySelectorAll('[data-role="gateway-and-source-stage"]').forEach((el) => {
+                    el.classList.remove('hidden');
+                });
+
                 document.querySelectorAll('[data-role="sms-box-wrap"]').forEach((wrap) => {
                     wrap.classList.add('hidden');
                     const ta = wrap.querySelector('[data-role="sms-textarea"]');
@@ -948,8 +1063,11 @@
                         resetSmsBoxStyle(ta);
                     }
                     const sub = wrap.querySelector('[data-role="submit-btn"]');
-                    if (sub) sub.classList.add('hidden');
-                    const rows = wrap.querySelector('[data-role="three-rows"]');
+                    if (sub) {
+                        sub.classList.add('hidden');
+                        sub.classList.remove('is-visible');
+                    }
+                    const rows = wrap.querySelector('[data-role="four-rows"]');
                     if (rows) rows.classList.add('hidden');
                     const ccPanel = wrap.querySelector('[data-role="crosscheck-panel"]');
                     if (ccPanel) ccPanel.classList.add('hidden');
@@ -958,6 +1076,7 @@
                     const sr = wrap.querySelector('[data-role="server-response"]');
                     if (sr) sr.textContent = '';
                 });
+
                 qsaActive('[data-role="gateway-countdown"]').forEach((el) => {
                     el.textContent = '';
                 });
@@ -971,24 +1090,39 @@
             window.openSmsSubmitBoxAfterPayment = function (ctx) {
                 if (ctx) activeContext = ctx;
                 clearGatewayTimers();
+                clearSmsTransitionTimers();
 
-                const cdEl = qsActive('[data-role="gateway-countdown"]');
-                if (cdEl) cdEl.textContent = '';
+                const container = getActiveContainer();
+                const initialSummary = container.querySelector('[data-role="step-initial-summary"]');
+                const sourceStage = container.querySelector('[data-role="gateway-and-source-stage"]');
+                const wrap = container.querySelector('[data-role="sms-box-wrap"]');
 
-                const wrap = qsActive('[data-role="sms-box-wrap"]');
+                // Hide previous steps so only SMS box & results advance cleanly
+                if (initialSummary) initialSummary.classList.add('hidden');
+                if (sourceStage) sourceStage.classList.add('hidden');
                 if (wrap) wrap.classList.remove('hidden');
 
-                const headerEl = qsActive('[data-role="sms-header"]');
+                const headerEl = wrap?.querySelector('[data-role="sms-header"]');
                 if (headerEl) {
                     const label = selectedSourceKey ? selectedSourceKey.toUpperCase() : 'SMS';
-                    headerEl.textContent = `${label} পেমেন্ট SMS পেস্ট করুন — ১০ সেকেন্ডে বক্স নীল হবে`;
+                    headerEl.textContent = `${label} পেমেন্ট SMS পেস্ট করুন`;
                 }
 
-                const ta = qsActive('[data-role="sms-textarea"]');
+                const ta = wrap?.querySelector('[data-role="sms-textarea"]');
                 if (ta) {
+                    ta.value = '';
                     resetSmsBoxStyle(ta);
                     ta.focus();
                 }
+
+                const sub = wrap?.querySelector('[data-role="submit-btn"]');
+                if (sub) {
+                    sub.classList.add('hidden');
+                    sub.classList.remove('is-visible');
+                }
+
+                const rows = wrap?.querySelector('[data-role="four-rows"]');
+                if (rows) rows.classList.add('hidden');
 
                 if (typeof window.notifyParentFrameHeight === 'function') {
                     window.notifyParentFrameHeight();
@@ -998,11 +1132,13 @@
             function revealSecondStepFallback() {
                 if (gatewayOpenedOrCompleted) return;
                 clearGatewayTimers();
-                const cdEl = qsActive('[data-role="gateway-countdown"]');
-                if (cdEl) {
-                    cdEl.textContent = 'অনলাইন পেমেন্ট গেটওয়ে ১০ সেকেন্ডে খোলেনি — SMS পেমেন্ট বক্স চালু হয়েছে।';
+                enterTrxSourceOnlyStage();
+                if (!selectedSourceKey) {
+                    window.selectPaymentSource('nagad');
                 }
-                window.openSmsSubmitBoxAfterPayment(activeContext);
+                if (typeof window.notifyParentFrameHeight === 'function') {
+                    window.notifyParentFrameHeight();
+                }
             }
 
             window.triggerOnlineGatewayWithTenSecFallback = async function (contextType = 'validity') {
@@ -1052,7 +1188,7 @@
                 if (/\bbkash\b/i.test(text)) return 'bkash';
                 if (/\bnagad\b/i.test(text)) return 'nagad';
                 if (/\brocket\b|\bnexuspay\b|\b16216\b|\ba\/c:/i.test(text)) return 'rocket';
-                return 'bkash';
+                return 'nagad';
             }
 
             function extractTimeAndDate(text) {
@@ -1066,7 +1202,7 @@
                 };
             }
 
-            function extractThreeRowFields(text) {
+            function extractFourRowFields(text) {
                 const clean = String(text || '').replace(/\s+/g, ' ').trim();
                 if (!clean) return null;
 
@@ -1090,6 +1226,7 @@
 
                 if (!receiverAccount || !amount || !trxId) return null;
 
+                // Row 4: টাইম ও ডেট আলাদা
                 const dt = extractTimeAndDate(clean);
 
                 return {
@@ -1098,62 +1235,79 @@
                     receiver_account: receiverAccount,
                     amount,
                     trx_id: trxId,
-                    payment_time: dt.payment_time,
-                    payment_date: dt.payment_date,
+                    payment_time: dt.payment_time || 'N/A',
+                    payment_date: dt.payment_date || 'N/A',
                     raw_message: clean
                 };
             }
 
-            function startTenSecondBlueAndSubmitButton(data, wrapEl) {
-                clearTenSecBlueTimers();
+            function startGradualEraseAndFadeSubmit(data, wrapEl) {
+                clearSmsTransitionTimers();
+
                 const ta = wrapEl.querySelector('[data-role="sms-textarea"]');
                 const statusNode = wrapEl.querySelector('[data-role="extract-status"]');
-                const rowsNode = wrapEl.querySelector('[data-role="three-rows"]');
+                const rowsNode = wrapEl.querySelector('[data-role="four-rows"]');
                 const recNode = wrapEl.querySelector('[data-role="row-receiver"]');
                 const amtNode = wrapEl.querySelector('[data-role="row-amount"]');
                 const trxNode = wrapEl.querySelector('[data-role="row-trx"]');
+                const timeBtn = wrapEl.querySelector('[data-role="row-time-btn"]');
+                const dateBtn = wrapEl.querySelector('[data-role="row-date-btn"]');
                 const subBtn = wrapEl.querySelector('[data-role="submit-btn"]');
                 const respNode = wrapEl.querySelector('[data-role="server-response"]');
 
-                resetSmsBoxStyle(ta);
                 extractedPayload = data;
 
                 if (recNode) recNode.textContent = data.receiver_account;
                 if (amtNode) amtNode.textContent = `Tk ${data.amount}`;
                 if (trxNode) trxNode.textContent = data.trx_id;
+                if (timeBtn) timeBtn.textContent = `Time: ${data.payment_time}`;
+                if (dateBtn) dateBtn.textContent = `Date: ${data.payment_date}`;
 
                 if (rowsNode) rowsNode.classList.remove('hidden');
-                if (subBtn) {
-                    subBtn.classList.add('hidden');
-                    subBtn.disabled = false;
-                }
                 if (respNode) respNode.textContent = '';
 
-                let secondsLeft = 10;
-                if (statusNode) {
-                    statusNode.textContent = `৩টি রোতে ডাটা বসেছে। বক্স নীল হচ্ছে... ${secondsLeft} সেকেন্ড`;
+                if (subBtn) {
+                    subBtn.classList.add('hidden');
+                    subBtn.classList.remove('is-visible');
+                    subBtn.disabled = false;
                 }
 
-                tenSecBlueInterval = setInterval(() => {
-                    secondsLeft -= 1;
-                    if (secondsLeft > 0 && statusNode) {
-                        statusNode.textContent = `৩টি রোতে ডাটা বসেছে। বক্স নীল হচ্ছে... ${secondsLeft} সেকেন্ড`;
-                    }
-                }, 1000);
-
-                tenSecBlueTimer = setTimeout(() => {
-                    clearTenSecBlueTimers();
+                if (ta) {
                     applyBlueThemeToSmsBox(ta);
-                    if (statusNode) {
-                        statusNode.textContent = 'বক্স নীল হয়ে গেছে। এখন Submit বাটনে চাপ দিন।';
+                    ta.style.opacity = '0.35';
+                }
+                if (statusNode) {
+                    statusNode.textContent = '৪টি রোতে ডাটা বসেছে। মেসেজ বক্স ধীরে ধীরে মুছে যাচ্ছে...';
+                }
+
+                fadeEraseTimer = setTimeout(() => {
+                    if (ta) {
+                        ta.value = '';
+                        ta.style.opacity = '1';
+                        applyBlueThemeToSmsBox(ta);
                     }
+                    if (statusNode) {
+                        statusNode.textContent = 'মেসেজ মুছে গেছে, Submit বাটন আসছে...';
+                    }
+
                     if (subBtn) {
                         subBtn.classList.remove('hidden');
+                        requestAnimationFrame(() => {
+                            requestAnimationFrame(() => {
+                                subBtn.classList.add('is-visible');
+                            });
+                        });
                     }
-                    if (typeof window.notifyParentFrameHeight === 'function') {
-                        window.notifyParentFrameHeight();
-                    }
-                }, 10000);
+
+                    submitRevealTimer = setTimeout(() => {
+                        if (statusNode) {
+                            statusNode.textContent = 'Submit বাটনে ক্লিক করে ক্রস-চেক শুরু করুন।';
+                        }
+                        if (typeof window.notifyParentFrameHeight === 'function') {
+                            window.notifyParentFrameHeight();
+                        }
+                    }, 950);
+                }, 800);
             }
 
             async function postVerificationToBackend(payload) {
@@ -1207,7 +1361,7 @@
                         respNode.className = 'text-[11px] font-semibold text-emerald-400 min-h-[18px]';
                         respNode.textContent =
                             result.notice ||
-                            'ট্রানজ্যাকশন সফল হয়েছে! পরবর্তী ধাপে (Lot / Validity) আপডেট করা হচ্ছে...';
+                            'ট্রানজ্যাকশন সফল হয়েছে! পরবর্তী ধাপে আপডেট করা হচ্ছে...';
                     }
 
                     if (typeof window.onPaymentCrossCheckSuccess === 'function') {
@@ -1247,7 +1401,7 @@
                 }
                 if (ccListEl) {
                     ccListEl.textContent =
-                        `যাচাই হচ্ছে: TrxID (${payload.trx_id}), Amount (Tk ${payload.amount}), Time & Date (${payload.payment_time || 'N/A'} / ${payload.payment_date || 'N/A'})...`;
+                        `যাচাই হচ্ছে: TrxID (${payload.trx_id}), Amount (Tk ${payload.amount}), Time (${payload.payment_time}), Date (${payload.payment_date})...`;
                 }
 
                 const backendPromise = postVerificationToBackend(payload).catch((err) => ({
@@ -1286,13 +1440,16 @@
 
                 if (ta) {
                     ta.addEventListener('input', () => {
-                        const parsed = extractThreeRowFields(ta.value);
+                        const parsed = extractFourRowFields(ta.value);
                         if (parsed) {
-                            startTenSecondBlueAndSubmitButton(parsed, wrapEl);
-                        } else {
-                            clearTenSecBlueTimers();
+                            startGradualEraseAndFadeSubmit(parsed, wrapEl);
+                        } else if (!extractedPayload) {
+                            clearSmsTransitionTimers();
                             resetSmsBoxStyle(ta);
-                            if (subBtn) subBtn.classList.add('hidden');
+                            if (subBtn) {
+                                subBtn.classList.add('hidden');
+                                subBtn.classList.remove('is-visible');
+                            }
                             if (statusNode) statusNode.textContent = '';
                         }
                     });
@@ -1306,6 +1463,16 @@
                         subBtn.textContent = 'Cross-Checking...';
                         runTenSecondBackendCrossCheck(extractedPayload, wrapEl);
                     });
+                }
+            });
+
+            window.addEventListener('message', (event) => {
+                if (!event.origin || event.origin !== window.location.origin) return;
+                const d = event.data;
+                if (!d || typeof d !== 'object') return;
+                const rawMsg = String(d.message || d.toast || '').toLowerCase();
+                if (rawMsg.includes('টাইমআউট') || rawMsg.includes('timeout')) {
+                    revealSecondStepFallback();
                 }
             });
         })();
