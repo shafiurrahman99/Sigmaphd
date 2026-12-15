@@ -670,7 +670,7 @@
     </script>
 
     <script>
-        (function initStepByStepPaymentFlow() {
+        (function initGatewayBelowFlow() {
             let selectedSourceKey = null;
             let loadedAccountsByChannel = {
                 nagad: null,
@@ -723,19 +723,21 @@
                 if (passModal) obs.observe(passModal, { attributes: true, attributeFilter: ['style'] });
             }
 
+            // Initially only Online Payment Gateway button sits below the cart/bill/wallet section;
+            // everything under it stays hidden until timeout occurs.
             function buildPaymentFlowTemplate(ctx) {
                 return `
                     <div class="space-y-2.5 text-xs">
-                        <!-- Step 1 & 2: Gateway & Source / TrxID Stage -->
-                        <div data-role="gateway-and-source-stage" class="space-y-2.5">
-                            <div data-role="gateway-actions-wrap" class="space-y-2">
-                                <button type="button" id="${ctx === 'lot' ? 'lotOnlinePayBtn' : 'validityOnlinePayBtn'}" onclick="triggerOnlineGatewayWithTenSecFallback('${ctx}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
-                                    <i class="fa-solid fa-credit-card"></i>
-                                    <span id="${ctx === 'lot' ? 'lotOnlinePayBtnText' : 'validityOnlinePayBtnText'}">Online Payment Gateway</span>
-                                </button>
-                                <p data-role="gateway-countdown" class="text-[11px] text-amber-300 text-center min-h-[16px]"></p>
-                            </div>
+                        <div data-role="gateway-actions-wrap" class="space-y-2">
+                            <button type="button" id="${ctx === 'lot' ? 'lotOnlinePayBtn' : 'validityOnlinePayBtn'}" onclick="triggerOnlineGatewayWithTenSecFallback('${ctx}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
+                                <i class="fa-solid fa-credit-card"></i>
+                                <span id="${ctx === 'lot' ? 'lotOnlinePayBtnText' : 'validityOnlinePayBtnText'}">Online Payment Gateway</span>
+                            </button>
+                            <p data-role="gateway-countdown" class="text-[11px] text-amber-300 text-center min-h-[16px]"></p>
+                        </div>
 
+                        <!-- Shown ONLY under Online Payment Gateway after timeout -->
+                        <div data-role="post-timeout-stage" class="hidden space-y-2.5">
                             <div data-role="source-selector-card" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
                                 <div class="flex items-center justify-between">
                                     <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
@@ -780,65 +782,63 @@
                                 <i class="fa-solid fa-paper-plane"></i>
                                 <span>Submit Payment</span>
                             </button>
-                        </div>
 
-                        <!-- Step 3+: SMS Box -> 4 Rows (incl. Time & Date separate) -> Auto-Erase -> Fade-In Submit -> 10s Cross-Check -->
-                        <div data-role="sms-box-wrap" class="hidden bg-[#080a0f] border border-indigo-500/40 rounded-2xl p-3 space-y-2.5">
-                            <div class="flex items-center justify-between">
-                                <span data-role="sms-header" class="text-indigo-300 font-bold text-[11px]">
-                                    মেসেজ বক্সে পেমেন্ট SMS পেস্ট করুন
-                                </span>
-                                <button type="button" onclick="hidePaymentSmsFallbackBox()" class="text-slate-400 hover:text-white text-[11px] cursor-pointer">
-                                    রিসেট / বন্ধ
-                                </button>
-                            </div>
-
-                            <textarea
-                                data-role="sms-textarea"
-                                rows="3"
-                                placeholder="এখানে আপনার বিকাশ / নগদ / রকেট মেসেজটি পেস্ট করুন..."
-                                class="w-full bg-[#131822] border-2 border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all duration-700"
-                            ></textarea>
-
-                            <div data-role="extract-status" class="text-[11px] text-sky-300 font-medium min-h-[16px]"></div>
-
-                            <!-- 4 Rows including Time & Date separate -->
-                            <div data-role="four-rows" class="hidden bg-[#131822] border border-sky-500/30 rounded-xl overflow-hidden text-[11px]">
-                                <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                                    <span class="text-slate-400">Row 1 — অ্যাকাউন্ট নাম্বার:</span>
-                                    <strong data-role="row-receiver" class="text-emerald-400 font-mono">-</strong>
+                            <div data-role="sms-box-wrap" class="hidden bg-[#080a0f] border border-indigo-500/40 rounded-2xl p-3 space-y-2.5">
+                                <div class="flex items-center justify-between">
+                                    <span data-role="sms-header" class="text-indigo-300 font-bold text-[11px]">
+                                        মেসেজ বক্সে পেমেন্ট SMS পেস্ট করুন
+                                    </span>
+                                    <button type="button" onclick="hidePaymentSmsFallbackBox()" class="text-slate-400 hover:text-white text-[11px] cursor-pointer">
+                                        রিসেট / বন্ধ
+                                    </button>
                                 </div>
-                                <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                                    <span class="text-slate-400">Row 2 — অ্যামাউন্ট:</span>
-                                    <strong data-role="row-amount" class="text-amber-400 font-mono">-</strong>
-                                </div>
-                                <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                                    <span class="text-slate-400">Row 3 — ট্রানজেকশন আইডি:</span>
-                                    <strong data-role="row-trx" class="text-sky-400 font-mono">-</strong>
-                                </div>
-                                <div class="flex items-center justify-between gap-2 px-3 py-2">
-                                    <span class="text-slate-400">Row 4 — টাইম ও ডেট:</span>
-                                    <div class="flex items-center gap-1.5">
-                                        <span data-role="row-time-btn" class="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-mono text-[10px] font-bold">-</span>
-                                        <span data-role="row-date-btn" class="px-2 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/40 text-teal-300 font-mono text-[10px] font-bold">-</span>
+
+                                <textarea
+                                    data-role="sms-textarea"
+                                    rows="3"
+                                    placeholder="এখানে আপনার বিকাশ / নগদ / রকেট মেসেজটি পেস্ট করুন..."
+                                    class="w-full bg-[#131822] border-2 border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all duration-700"
+                                ></textarea>
+
+                                <div data-role="extract-status" class="text-[11px] text-sky-300 font-medium min-h-[16px]"></div>
+
+                                <div data-role="four-rows" class="hidden bg-[#131822] border border-sky-500/30 rounded-xl overflow-hidden text-[11px]">
+                                    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
+                                        <span class="text-slate-400">Row 1 — অ্যাকাউন্ট নাম্বার:</span>
+                                        <strong data-role="row-receiver" class="text-emerald-400 font-mono">-</strong>
+                                    </div>
+                                    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
+                                        <span class="text-slate-400">Row 2 — অ্যামাউন্ট:</span>
+                                        <strong data-role="row-amount" class="text-amber-400 font-mono">-</strong>
+                                    </div>
+                                    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
+                                        <span class="text-slate-400">Row 3 — ট্রানজেকশন আইডি:</span>
+                                        <strong data-role="row-trx" class="text-sky-400 font-mono">-</strong>
+                                    </div>
+                                    <div class="flex items-center justify-between gap-2 px-3 py-2">
+                                        <span class="text-slate-400">Row 4 — টাইম ও ডেট:</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <span data-role="row-time-btn" class="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-mono text-[10px] font-bold">-</span>
+                                            <span data-role="row-date-btn" class="px-2 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/40 text-teal-300 font-mono text-[10px] font-bold">-</span>
+                                        </div>
                                     </div>
                                 </div>
+
+                                <button
+                                    data-role="submit-btn"
+                                    type="button"
+                                    class="hidden fade-submit-btn w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-lg cursor-pointer"
+                                >
+                                    Submit
+                                </button>
+
+                                <div data-role="crosscheck-panel" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-1.5 text-[11px]">
+                                    <div data-role="crosscheck-timer" class="text-sky-300 font-bold"></div>
+                                    <div data-role="crosscheck-list" class="text-slate-300 leading-relaxed"></div>
+                                </div>
+
+                                <div data-role="server-response" class="text-[11px] font-semibold text-emerald-300 min-h-[18px]"></div>
                             </div>
-
-                            <button
-                                data-role="submit-btn"
-                                type="button"
-                                class="hidden fade-submit-btn w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-lg cursor-pointer"
-                            >
-                                Submit
-                            </button>
-
-                            <div data-role="crosscheck-panel" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-1.5 text-[11px]">
-                                <div data-role="crosscheck-timer" class="text-sky-300 font-bold"></div>
-                                <div data-role="crosscheck-list" class="text-slate-300 leading-relaxed"></div>
-                            </div>
-
-                            <div data-role="server-response" class="text-[11px] font-semibold text-emerald-300 min-h-[18px]"></div>
                         </div>
                     </div>
                 `;
@@ -1027,32 +1027,14 @@
                 });
             };
 
-            function enterTrxSourceOnlyStage() {
-                const container = getActiveContainer();
-                const initialSummary = container.querySelector('[data-role="step-initial-summary"]');
-                const gwActions = container.querySelector('[data-role="gateway-actions-wrap"]');
-                const sourceStage = container.querySelector('[data-role="gateway-and-source-stage"]');
-                const smsWrap = container.querySelector('[data-role="sms-box-wrap"]');
-
-                if (initialSummary) initialSummary.classList.add('hidden');
-                if (gwActions) gwActions.classList.add('hidden');
-                if (sourceStage) sourceStage.classList.remove('hidden');
-                if (smsWrap) smsWrap.classList.add('hidden');
-            }
-
+            // Resets post-timeout UI below Online Payment Gateway while keeping cart/bill/wallet intact
             window.hidePaymentSmsFallbackBox = function () {
                 clearGatewayTimers();
                 clearSmsTransitionTimers();
                 clearCrossCheckTimers();
 
-                document.querySelectorAll('[data-role="step-initial-summary"]').forEach((el) => {
-                    el.classList.remove('hidden');
-                });
-                document.querySelectorAll('[data-role="gateway-actions-wrap"]').forEach((el) => {
-                    el.classList.remove('hidden');
-                });
-                document.querySelectorAll('[data-role="gateway-and-source-stage"]').forEach((el) => {
-                    el.classList.remove('hidden');
+                document.querySelectorAll('[data-role="post-timeout-stage"]').forEach((stage) => {
+                    stage.classList.add('hidden');
                 });
 
                 document.querySelectorAll('[data-role="sms-box-wrap"]').forEach((wrap) => {
@@ -1093,12 +1075,15 @@
                 clearSmsTransitionTimers();
 
                 const container = getActiveContainer();
-                const initialSummary = container.querySelector('[data-role="step-initial-summary"]');
-                const sourceStage = container.querySelector('[data-role="gateway-and-source-stage"]');
+                const postStage = container.querySelector('[data-role="post-timeout-stage"]');
+                const sourceCard = container.querySelector('[data-role="source-selector-card"]');
+                const openSmsBtn = container.querySelector('[data-role="open-sms-step-btn"]');
                 const wrap = container.querySelector('[data-role="sms-box-wrap"]');
 
-                if (initialSummary) initialSummary.classList.add('hidden');
-                if (sourceStage) sourceStage.classList.add('hidden');
+                // Keep top cart/bill/wallet section untouched; hide source/submit step above SMS box
+                if (postStage) postStage.classList.remove('hidden');
+                if (sourceCard) sourceCard.classList.add('hidden');
+                if (openSmsBtn) openSmsBtn.classList.add('hidden');
                 if (wrap) wrap.classList.remove('hidden');
 
                 const headerEl = wrap?.querySelector('[data-role="sms-header"]');
@@ -1128,13 +1113,27 @@
                 }
             };
 
-            function revealSecondStepFallback() {
+            function revealAfterGatewayTimeout() {
                 if (gatewayOpenedOrCompleted) return;
                 clearGatewayTimers();
-                enterTrxSourceOnlyStage();
+
+                const container = getActiveContainer();
+                const postStage = container.querySelector('[data-role="post-timeout-stage"]');
+                const sourceCard = container.querySelector('[data-role="source-selector-card"]');
+                const openSmsBtn = container.querySelector('[data-role="open-sms-step-btn"]');
+                const smsWrap = container.querySelector('[data-role="sms-box-wrap"]');
+
+                // Cart/bill/wallet above Online Payment Gateway stays visible;
+                // post-timeout controls appear right beneath Online Payment Gateway.
+                if (postStage) postStage.classList.remove('hidden');
+                if (sourceCard) sourceCard.classList.remove('hidden');
+                if (openSmsBtn) openSmsBtn.classList.remove('hidden');
+                if (smsWrap) smsWrap.classList.add('hidden');
+
                 if (!selectedSourceKey) {
                     window.selectPaymentSource('nagad');
                 }
+
                 if (typeof window.notifyParentFrameHeight === 'function') {
                     window.notifyParentFrameHeight();
                 }
@@ -1163,7 +1162,7 @@
                 }, 1000);
 
                 gatewayWaitTimer = setTimeout(() => {
-                    revealSecondStepFallback();
+                    revealAfterGatewayTimeout();
                 }, 10000);
 
                 try {
@@ -1173,12 +1172,12 @@
                         const maybePromise = legacyFn();
                         if (maybePromise && typeof maybePromise.then === 'function') {
                             maybePromise.catch(() => {
-                                revealSecondStepFallback();
+                                revealAfterGatewayTimeout();
                             });
                         }
                     }
                 } catch (_) {
-                    revealSecondStepFallback();
+                    revealAfterGatewayTimeout();
                 }
             };
 
@@ -1209,17 +1208,14 @@
 
                 const paymentMethod = detectPaymentMethod(clean);
 
-                // Row 1: অ্যাকাউন্ট নাম্বার
                 const toMatch = clean.match(
                     /\bto\s+(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
                 );
                 const receiverAccount = toMatch ? toMatch[1].replace(/^\+?88/, '') : null;
 
-                // Row 2: অ্যামাউন্ট
                 const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
                 const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null;
 
-                // Row 3: ট্রানজেকশন আইডি
                 const trxMatch = clean.match(
                     /\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i
                 );
@@ -1227,7 +1223,6 @@
 
                 if (!receiverAccount || !amount || !trxId) return null;
 
-                // Row 4: টাইম ও ডেট আলাদা
                 const dt = extractTimeAndDate(clean);
 
                 return {
@@ -1473,7 +1468,7 @@
                 if (!d || typeof d !== 'object') return;
                 const rawMsg = String(d.message || d.toast || '').toLowerCase();
                 if (rawMsg.includes('টাইমআউট') || rawMsg.includes('timeout')) {
-                    revealSecondStepFallback();
+                    revealAfterGatewayTimeout();
                 }
             });
         })();
