@@ -40,6 +40,10 @@
             color: #e2e8f0;
             user-select: none;
         }
+        body.modal-isolated-mode {
+            overflow: hidden !important;
+            padding: 0 !important;
+        }
         .gradient-text {
             background: linear-gradient(135deg, #f59e0b 0%, #ef4444 100%);
             -webkit-background-clip: text;
@@ -52,6 +56,15 @@
         .buy-btn-gradient:hover {
             opacity: 0.95;
             transform: translateY(-1px);
+        }
+        .fade-submit-btn {
+            opacity: 0;
+            transform: translateY(4px);
+            transition: opacity 0.9s ease, transform 0.9s ease;
+        }
+        .fade-submit-btn.is-visible {
+            opacity: 1;
+            transform: translateY(0);
         }
         ::-webkit-scrollbar { width: 5px; }
         ::-webkit-scrollbar-track { background: #0d1117; }
@@ -279,52 +292,165 @@
 
     <!-- Buy License Landing Modal -->
     <div id="buyLicenseLandingModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-        <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 text-xs">
+        <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 text-xs max-h-[94vh] overflow-y-auto">
             <button type="button" onclick="closeBuyLicenseLandingModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
             <h3 class="text-base font-bold text-white">Buy New ID / License</h3>
 
-            <form onsubmit="handleLandingBuySubmit(event)" novalidate class="space-y-2.5" autocomplete="off">
-                <div>
-                    <label class="block text-slate-400 mb-1">Buyer Name</label>
-                    <input type="text" id="landingBuyerName" maxlength="100" autocomplete="off" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
-                </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Mobile Number</label>
-                    <input type="tel" id="landingBuyerMobile" maxlength="20" autocomplete="off" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
-                </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Email Address</label>
-                    <input type="email" id="landingBuyerEmail" maxlength="120" autocomplete="off" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+            <div data-role="landing-initial-summary" class="space-y-2.5">
+                <form onsubmit="handleLandingBuySubmit(event)" novalidate class="space-y-2.5" autocomplete="off">
+                    <div>
+                        <label class="block text-slate-400 mb-1">Buyer Name</label>
+                        <input type="text" id="landingBuyerName" maxlength="100" autocomplete="off" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Mobile Number</label>
+                        <input type="tel" id="landingBuyerMobile" maxlength="20" autocomplete="off" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Email Address</label>
+                        <input type="email" id="landingBuyerEmail" maxlength="120" autocomplete="off" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    </div>
+
+                    <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-1.5">
+                        <div class="flex justify-between text-slate-300">
+                            <span>Base Price:</span>
+                            <span id="singleBasePriceText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between text-emerald-400">
+                            <span>Discount:</span>
+                            <span id="singleDiscountText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between border-t border-slate-800 pt-1.5 font-semibold text-white">
+                            <span>Subtotal:</span>
+                            <span id="singleSubtotalText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between text-sky-300">
+                            <span>VAT:</span>
+                            <span id="singleVatText" class="font-mono"></span>
+                        </div>
+                        <div class="flex justify-between border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
+                            <span>Net Payable:</span>
+                            <span id="singlePayableText" class="font-mono"></span>
+                        </div>
+                    </div>
+
+                    <button type="submit" id="singleOnlinePayBtn" class="w-full buy-btn-gradient text-slate-950 font-black py-3 rounded-xl mt-2 cursor-pointer flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-credit-card"></i>
+                        <span id="singleOnlinePayBtnText">Online Payment Gateway</span>
+                    </button>
+                </form>
+                <p id="landingGatewayCountdown" class="text-[11px] text-amber-300 text-center min-h-[16px]"></p>
+            </div>
+
+            <!-- Shown ONLY under Online Payment Gateway after timeout -->
+            <div id="landingPostTimeoutStage" class="hidden space-y-2.5">
+                <div class="bg-[#080a0f] border border-emerald-500/40 rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
+                    <span class="text-slate-300 font-bold text-xs">নেট পেয়েবল</span>
+                    <strong id="landingTimeoutNetPayableValue" class="text-emerald-400 font-mono font-extrabold text-sm">-</strong>
                 </div>
 
-                <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-1.5">
-                    <div class="flex justify-between text-slate-300">
-                        <span>Base Price:</span>
-                        <span id="singleBasePriceText" class="font-mono"></span>
+                <div id="landingSourceSelectorCard" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
+                        <span id="landingSourceLoading" class="text-[10px] text-amber-300"></span>
                     </div>
-                    <div class="flex justify-between text-emerald-400">
-                        <span>Discount:</span>
-                        <span id="singleDiscountText" class="font-mono"></span>
+
+                    <div class="grid grid-cols-3 gap-2">
+                        <button type="button" data-landing-channel="nagad" onclick="selectLandingPaymentSource('nagad')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-amber-400 text-amber-300 font-bold text-xs cursor-pointer transition">
+                            নগদ
+                        </button>
+                        <button type="button" data-landing-channel="bkash" onclick="selectLandingPaymentSource('bkash')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-pink-400 text-pink-300 font-bold text-xs cursor-pointer transition">
+                            বিকাশ
+                        </button>
+                        <button type="button" data-landing-channel="rocket" onclick="selectLandingPaymentSource('rocket')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-purple-400 text-purple-300 font-bold text-xs cursor-pointer transition">
+                            রকেট
+                        </button>
                     </div>
-                    <div class="flex justify-between border-t border-slate-800 pt-1.5 font-semibold text-white">
-                        <span>Subtotal:</span>
-                        <span id="singleSubtotalText" class="font-mono"></span>
-                    </div>
-                    <div class="flex justify-between text-sky-300">
-                        <span>VAT:</span>
-                        <span id="singleVatText" class="font-mono"></span>
-                    </div>
-                    <div class="flex justify-between border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
-                        <span>Net Payable:</span>
-                        <span id="singlePayableText" class="font-mono"></span>
+
+                    <div id="landingSourceCard" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-2">
+                        <div class="flex items-center justify-between text-[11px]">
+                            <span class="text-slate-400">অ্যাকাউন্ট নাম:</span>
+                            <strong id="landingSourceName" class="text-white">-</strong>
+                        </div>
+                        <div class="flex items-center justify-between text-[11px]">
+                            <span class="text-slate-400">ধরন:</span>
+                            <span id="landingSourceType" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">-</span>
+                        </div>
+                        <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
+                            <div>
+                                <span class="text-[10px] text-slate-400 block">অ্যাকাউন্ট নাম্বার:</span>
+                                <strong id="landingSourceNumber" class="text-emerald-400 font-mono text-xs">-</strong>
+                            </div>
+                            <button type="button" onclick="copyLandingSourceAccountNumber()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-1.5 px-3 rounded-lg text-[11px] flex items-center space-x-1 cursor-pointer transition">
+                                <i class="fa-regular fa-copy"></i>
+                                <span id="landingCopyBtnText">Copy</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
-                <button type="submit" id="singleOnlinePayBtn" class="w-full buy-btn-gradient text-slate-950 font-black py-3 rounded-xl mt-2 cursor-pointer flex items-center justify-center space-x-1.5">
-                    <i class="fa-solid fa-credit-card"></i>
-                    <span id="singleOnlinePayBtnText">Online Payment Gateway</span>
+                <button type="button" id="landingOpenSmsStepBtn" onclick="openLandingSmsSubmitBox()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
+                    <i class="fa-solid fa-paper-plane"></i>
+                    <span>Submit Payment</span>
                 </button>
-            </form>
+
+                <div id="landingSmsBoxWrap" class="hidden bg-[#080a0f] border border-indigo-500/40 rounded-2xl p-3 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span id="landingSmsHeader" class="text-indigo-300 font-bold text-[11px]">
+                            মেসেজ বক্সে পেমেন্ট SMS পেস্ট করুন
+                        </span>
+                        <button type="button" onclick="resetLandingPaymentFlow()" class="text-slate-400 hover:text-white text-[11px] cursor-pointer">
+                            রিসেট / বন্ধ
+                        </button>
+                    </div>
+
+                    <textarea
+                        id="landingSmsTextarea"
+                        rows="3"
+                        placeholder="এখানে আপনার বিকাশ / নগদ / রকেট মেসেজটি পেস্ট করুন..."
+                        class="w-full bg-[#131822] border-2 border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all duration-700"
+                    ></textarea>
+
+                    <div id="landingExtractStatus" class="text-[11px] text-sky-300 font-medium min-h-[16px]"></div>
+
+                    <div id="landingFourRows" class="hidden bg-[#131822] border border-sky-500/30 rounded-xl overflow-hidden text-[11px]">
+                        <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
+                            <span class="text-slate-400">Row 1 — অ্যাকাউন্ট নাম্বার:</span>
+                            <strong id="landingRowReceiver" class="text-emerald-400 font-mono">-</strong>
+                        </div>
+                        <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
+                            <span class="text-slate-400">Row 2 — অ্যামাউন্ট:</span>
+                            <strong id="landingRowAmount" class="text-amber-400 font-mono">-</strong>
+                        </div>
+                        <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
+                            <span class="text-slate-400">Row 3 — ট্রানজেকশন আইডি:</span>
+                            <strong id="landingRowTrx" class="text-sky-400 font-mono">-</strong>
+                        </div>
+                        <div class="flex items-center justify-between gap-2 px-3 py-2">
+                            <span class="text-slate-400">Row 4 — টাইম ও ডেট:</span>
+                            <div class="flex items-center gap-1.5">
+                                <span id="landingRowTimeBtn" class="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-mono text-[10px] font-bold">-</span>
+                                <span id="landingRowDateBtn" class="px-2 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/40 text-teal-300 font-mono text-[10px] font-bold">-</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button
+                        id="landingSubmitSmsBtn"
+                        type="button"
+                        class="hidden fade-submit-btn w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-lg cursor-pointer"
+                    >
+                        Submit
+                    </button>
+
+                    <div id="landingCrosscheckPanel" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-1.5 text-[11px]">
+                        <div id="landingCrosscheckTimer" class="text-sky-300 font-bold"></div>
+                        <div id="landingCrosscheckList" class="text-slate-300 leading-relaxed"></div>
+                    </div>
+
+                    <div id="landingServerResponse" class="text-[11px] font-semibold text-emerald-300 min-h-[18px]"></div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -553,6 +679,650 @@
     <!-- Hidden A4 Print Area -->
     <div id="a4MemoPrintArea" class="hidden"></div>
 
+    <!-- Buy New ID Modal Payment Flow Controller (Same as accounts.html) -->
+    <script>
+        (function initLandingBuyPaymentFlow() {
+            let selectedSourceKey = null;
+            let loadedAccountsByChannel = {
+                nagad: null,
+                bkash: null,
+                rocket: null
+            };
+
+            let gatewayWaitTimer = null;
+            let gatewayCountdownInterval = null;
+            let gatewayOpenedOrCompleted = false;
+
+            let fadeEraseTimer = null;
+            let submitRevealTimer = null;
+            let crossCheckTimer = null;
+            let crossCheckInterval = null;
+
+            let extractedPayload = null;
+            let currentNetPayableAmount = null;
+            let currentNetPayableText = '';
+            let isSubmittingSms = false;
+
+            function parseNumericAmount(rawText) {
+                if (rawText === null || rawText === undefined) return NaN;
+                const cleaned = String(rawText).replace(/[^0-9.]/g, '');
+                if (!cleaned) return NaN;
+                const num = Number(cleaned);
+                return Number.isFinite(num) ? num : NaN;
+            }
+
+            function readLandingNetPayable() {
+                const el = document.getElementById('singlePayableText');
+                let raw = el ? el.textContent.trim() : '';
+
+                if (!raw && typeof window.lastLandingPayable !== 'undefined') {
+                    raw = String(window.lastLandingPayable);
+                }
+
+                const numeric = parseNumericAmount(raw);
+                const display = raw
+                    ? (raw.includes('৳') ? raw : `৳ ${raw}`)
+                    : (Number.isFinite(numeric) ? `৳ ${numeric.toFixed(2)}` : '-');
+
+                currentNetPayableAmount = numeric;
+                currentNetPayableText = display;
+
+                const bannerVal = document.getElementById('landingTimeoutNetPayableValue');
+                if (bannerVal) bannerVal.textContent = display;
+            }
+
+            function formatAccountTypeLabel(rawType) {
+                const t = String(rawType || '').trim().toLowerCase();
+                if (t === 'agent') return 'এজেন্ট (Agent)';
+                if (t === 'merchant') return 'মার্চেন্ট (Merchant)';
+                return 'পার্সোনাল (Personal)';
+            }
+
+            function highlightLandingSourceButton(channelKey) {
+                document.querySelectorAll('[data-landing-channel]').forEach((btn) => {
+                    if (btn.getAttribute('data-landing-channel') === channelKey) {
+                        btn.classList.add('ring-2', 'ring-emerald-400', 'bg-slate-800');
+                    } else {
+                        btn.classList.remove('ring-2', 'ring-emerald-400', 'bg-slate-800');
+                    }
+                });
+            }
+
+            async function fetchChannelAccountFromBackend(channelKey) {
+                if (loadedAccountsByChannel[channelKey]) {
+                    return loadedAccountsByChannel[channelKey];
+                }
+
+                const loadingEl = document.getElementById('landingSourceLoading');
+                if (loadingEl) loadingEl.textContent = 'ব্যাকএন্ড থেকে নাম্বার আনা হচ্ছে...';
+
+                try {
+                    const res = await fetch(`/api/payment-accounts?channel=${encodeURIComponent(channelKey)}`, {
+                        method: 'GET',
+                        headers: { 'Accept': 'application/json' }
+                    });
+
+                    if (res.ok) {
+                        const data = await res.json().catch(() => ({}));
+                        const list = Array.isArray(data.accounts) ? data.accounts : [];
+                        const activeRow =
+                            list.find((item) => item && item.is_active !== false) || list[0] || null;
+
+                        if (activeRow && activeRow.account_number) {
+                            const normalized = {
+                                channel_type: channelKey,
+                                account_number: String(activeRow.account_number).trim(),
+                                account_name: String(activeRow.account_name || 'Sigma PhD').trim(),
+                                account_type: String(activeRow.account_type || 'personal').trim()
+                            };
+                            loadedAccountsByChannel[channelKey] = normalized;
+                            return normalized;
+                        }
+                    }
+                } catch (_) {}
+
+                const fallbackRow = {
+                    channel_type: channelKey,
+                    account_number: '01818589423',
+                    account_name: 'Sigma PhD',
+                    account_type: 'personal'
+                };
+                loadedAccountsByChannel[channelKey] = fallbackRow;
+                return fallbackRow;
+            }
+
+            window.selectLandingPaymentSource = async function (channelKey) {
+                const cleanKey = String(channelKey || '').toLowerCase();
+                if (!['nagad', 'bkash', 'rocket'].includes(cleanKey)) return;
+
+                selectedSourceKey = cleanKey;
+                highlightLandingSourceButton(cleanKey);
+
+                const acc = await fetchChannelAccountFromBackend(cleanKey);
+                const loadingEl = document.getElementById('landingSourceLoading');
+                if (loadingEl) loadingEl.textContent = '';
+
+                const card = document.getElementById('landingSourceCard');
+                const nameEl = document.getElementById('landingSourceName');
+                const typeEl = document.getElementById('landingSourceType');
+                const numEl = document.getElementById('landingSourceNumber');
+                const copyTextEl = document.getElementById('landingCopyBtnText');
+
+                if (card) card.classList.remove('hidden');
+                if (nameEl) nameEl.textContent = acc.account_name;
+                if (typeEl) typeEl.textContent = formatAccountTypeLabel(acc.account_type);
+                if (numEl) numEl.textContent = acc.account_number;
+                if (copyTextEl) copyTextEl.textContent = 'Copy';
+            };
+
+            window.copyLandingSourceAccountNumber = async function () {
+                const numEl = document.getElementById('landingSourceNumber');
+                const copyTextEl = document.getElementById('landingCopyBtnText');
+                const num = numEl?.textContent?.trim() || '';
+                if (!num || num === '-') return;
+
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(num);
+                    } else {
+                        const tmp = document.createElement('textarea');
+                        tmp.value = num;
+                        document.body.appendChild(tmp);
+                        tmp.select();
+                        document.execCommand('copy');
+                        tmp.remove();
+                    }
+                    if (copyTextEl) {
+                        copyTextEl.textContent = 'Copied!';
+                        setTimeout(() => {
+                            if (copyTextEl) copyTextEl.textContent = 'Copy';
+                        }, 1500);
+                    }
+                } catch (_) {}
+            };
+
+            function clearGatewayTimers() {
+                clearTimeout(gatewayWaitTimer);
+                clearInterval(gatewayCountdownInterval);
+                gatewayWaitTimer = null;
+                gatewayCountdownInterval = null;
+            }
+
+            function clearSmsTransitionTimers() {
+                clearTimeout(fadeEraseTimer);
+                clearTimeout(submitRevealTimer);
+                fadeEraseTimer = null;
+                submitRevealTimer = null;
+            }
+
+            function clearCrossCheckTimers() {
+                clearTimeout(crossCheckTimer);
+                clearInterval(crossCheckInterval);
+                crossCheckTimer = null;
+                crossCheckInterval = null;
+            }
+
+            function resetSmsBoxStyle(textareaEl) {
+                if (!textareaEl) return;
+                textareaEl.style.opacity = '1';
+                textareaEl.style.backgroundColor = '#131822';
+                textareaEl.style.borderColor = '#334155';
+                textareaEl.style.color = '#ffffff';
+            }
+
+            function applyBlueThemeToSmsBox(textareaEl) {
+                if (!textareaEl) return;
+                textareaEl.style.backgroundColor = '#1d4ed8';
+                textareaEl.style.borderColor = '#60a5fa';
+                textareaEl.style.color = '#ffffff';
+            }
+
+            window.resetLandingPaymentFlow = function () {
+                clearGatewayTimers();
+                clearSmsTransitionTimers();
+                clearCrossCheckTimers();
+
+                const initWrap = document.querySelector('[data-role="landing-initial-summary"]');
+                const postStage = document.getElementById('landingPostTimeoutStage');
+                const smsWrap = document.getElementById('landingSmsBoxWrap');
+                const ta = document.getElementById('landingSmsTextarea');
+                const sub = document.getElementById('landingSubmitSmsBtn');
+                const rows = document.getElementById('landingFourRows');
+                const ccPanel = document.getElementById('landingCrosscheckPanel');
+                const st = document.getElementById('landingExtractStatus');
+                const sr = document.getElementById('landingServerResponse');
+                const cd = document.getElementById('landingGatewayCountdown');
+
+                if (initWrap) initWrap.classList.remove('hidden');
+                if (postStage) postStage.classList.add('hidden');
+                if (smsWrap) smsWrap.classList.add('hidden');
+                if (ta) {
+                    ta.value = '';
+                    resetSmsBoxStyle(ta);
+                }
+                if (sub) {
+                    sub.classList.add('hidden');
+                    sub.classList.remove('is-visible');
+                }
+                if (rows) rows.classList.add('hidden');
+                if (ccPanel) ccPanel.classList.add('hidden');
+                if (st) st.textContent = '';
+                if (sr) sr.textContent = '';
+                if (cd) cd.textContent = '';
+
+                extractedPayload = null;
+                isSubmittingSms = false;
+            };
+
+            function revealLandingAfterGatewayTimeout() {
+                if (gatewayOpenedOrCompleted) return;
+                clearGatewayTimers();
+                readLandingNetPayable();
+
+                const initWrap = document.querySelector('[data-role="landing-initial-summary"]');
+                const postStage = document.getElementById('landingPostTimeoutStage');
+                const sourceCard = document.getElementById('landingSourceSelectorCard');
+                const openSmsBtn = document.getElementById('landingOpenSmsStepBtn');
+                const smsWrap = document.getElementById('landingSmsBoxWrap');
+
+                if (initWrap) initWrap.classList.add('hidden');
+                if (postStage) postStage.classList.remove('hidden');
+                if (sourceCard) sourceCard.classList.remove('hidden');
+                if (openSmsBtn) openSmsBtn.classList.remove('hidden');
+                if (smsWrap) smsWrap.classList.add('hidden');
+
+                if (!selectedSourceKey) {
+                    window.selectLandingPaymentSource('nagad');
+                }
+            }
+
+            window.openLandingSmsSubmitBox = function () {
+                clearGatewayTimers();
+                clearSmsTransitionTimers();
+                readLandingNetPayable();
+
+                const postStage = document.getElementById('landingPostTimeoutStage');
+                const sourceCard = document.getElementById('landingSourceSelectorCard');
+                const openSmsBtn = document.getElementById('landingOpenSmsStepBtn');
+                const smsWrap = document.getElementById('landingSmsBoxWrap');
+                const headerEl = document.getElementById('landingSmsHeader');
+                const ta = document.getElementById('landingSmsTextarea');
+                const sub = document.getElementById('landingSubmitSmsBtn');
+                const rows = document.getElementById('landingFourRows');
+
+                if (postStage) postStage.classList.remove('hidden');
+                if (sourceCard) sourceCard.classList.add('hidden');
+                if (openSmsBtn) openSmsBtn.classList.add('hidden');
+                if (smsWrap) smsWrap.classList.remove('hidden');
+
+                if (headerEl) {
+                    const label = selectedSourceKey ? selectedSourceKey.toUpperCase() : 'SMS';
+                    headerEl.textContent = `${label} পেমেন্ট SMS পেস্ট করুন`;
+                }
+                if (ta) {
+                    ta.value = '';
+                    resetSmsBoxStyle(ta);
+                    ta.focus();
+                }
+                if (sub) {
+                    sub.classList.add('hidden');
+                    sub.classList.remove('is-visible');
+                }
+                if (rows) rows.classList.add('hidden');
+            };
+
+            function detectPaymentMethod(text) {
+                if (selectedSourceKey) return selectedSourceKey;
+                if (/\bbkash\b/i.test(text)) return 'bkash';
+                if (/\bnagad\b/i.test(text)) return 'nagad';
+                if (/\brocket\b|\bnexuspay\b|\b16216\b|\ba\/c:/i.test(text)) return 'rocket';
+                return 'nagad';
+            }
+
+            function extractTimeAndDate(text) {
+                const timeMatch = text.match(/(?:^|[^0-9:])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?(?=$|[^0-9:])/i);
+                const dateMatch = text.match(/(?:^|[^0-9\/-])(\d{1,2}[\/-]\d{1,2}[\/-]\d{4})(?=$|[^0-9\/-])/);
+                const namedDateMatch = !dateMatch
+                    ? text.match(/(?:^|[^A-Za-z0-9])(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*,?\s+\d{2,4})(?=$|[^A-Za-z0-9])/i)
+                    : null;
+
+                return {
+                    payment_time: timeMatch ? timeMatch[0].trim() : null,
+                    payment_date: dateMatch ? dateMatch[1].trim() : (namedDateMatch ? namedDateMatch[1].trim() : null)
+                };
+            }
+
+            function extractFourRowFields(text) {
+                const clean = String(text || '').replace(/\s+/g, ' ').trim();
+                if (!clean) return null;
+
+                const paymentMethod = detectPaymentMethod(clean);
+
+                const toMatch = clean.match(
+                    /\bto\s+(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
+                );
+                const receiverAccount = toMatch ? toMatch[1].replace(/^\+?88/, '') : null;
+
+                const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+                const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null;
+
+                const trxMatch = clean.match(
+                    /\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i
+                );
+                const trxId = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
+
+                if (!receiverAccount || !amount || !trxId) return null;
+
+                const dt = extractTimeAndDate(clean);
+
+                return {
+                    context: 'landing_buy_id',
+                    payment_method: paymentMethod,
+                    receiver_account: receiverAccount,
+                    amount,
+                    trx_id: trxId,
+                    payment_time: dt.payment_time || 'N/A',
+                    payment_date: dt.payment_date || 'N/A',
+                    raw_message: clean
+                };
+            }
+
+            function isSmsAmountEqualToNetPayable(smsAmount) {
+                readLandingNetPayable();
+                if (!Number.isFinite(currentNetPayableAmount)) return true;
+                return Math.abs(Number(smsAmount) - Number(currentNetPayableAmount)) < 0.01;
+            }
+
+            function startLandingGradualEraseAndFadeSubmit(data) {
+                clearSmsTransitionTimers();
+
+                const ta = document.getElementById('landingSmsTextarea');
+                const statusNode = document.getElementById('landingExtractStatus');
+                const rowsNode = document.getElementById('landingFourRows');
+                const recNode = document.getElementById('landingRowReceiver');
+                const amtNode = document.getElementById('landingRowAmount');
+                const trxNode = document.getElementById('landingRowTrx');
+                const timeBtn = document.getElementById('landingRowTimeBtn');
+                const dateBtn = document.getElementById('landingRowDateBtn');
+                const subBtn = document.getElementById('landingSubmitSmsBtn');
+                const respNode = document.getElementById('landingServerResponse');
+
+                if (recNode) recNode.textContent = data.receiver_account;
+                if (amtNode) amtNode.textContent = `Tk ${data.amount}`;
+                if (trxNode) trxNode.textContent = data.trx_id;
+                if (timeBtn) timeBtn.textContent = `Time: ${data.payment_time}`;
+                if (dateBtn) dateBtn.textContent = `Date: ${data.payment_date}`;
+
+                if (rowsNode) rowsNode.classList.remove('hidden');
+                if (respNode) respNode.textContent = '';
+
+                if (!isSmsAmountEqualToNetPayable(data.amount)) {
+                    extractedPayload = null;
+                    if (subBtn) {
+                        subBtn.classList.add('hidden');
+                        subBtn.classList.remove('is-visible');
+                    }
+                    if (statusNode) {
+                        statusNode.className = 'text-[11px] text-rose-400 font-bold min-h-[16px]';
+                        statusNode.textContent =
+                            `অ্যামাউন্ট মিলছে না! SMS অ্যামাউন্ট (Tk ${data.amount}) এবং নেট পেয়েবল (${currentNetPayableText}) সমান হতে হবে।`;
+                    }
+                    return;
+                }
+
+                extractedPayload = data;
+                if (statusNode) {
+                    statusNode.className = 'text-[11px] text-sky-300 font-medium min-h-[16px]';
+                    statusNode.textContent =
+                        `অ্যামাউন্ট মিলেছে (${currentNetPayableText})। মেসেজ বক্স ধীরে ধীরে মুছে যাচ্ছে...`;
+                }
+
+                if (subBtn) {
+                    subBtn.classList.add('hidden');
+                    subBtn.classList.remove('is-visible');
+                    subBtn.disabled = false;
+                }
+
+                if (ta) {
+                    applyBlueThemeToSmsBox(ta);
+                    ta.style.opacity = '0.35';
+                }
+
+                fadeEraseTimer = setTimeout(() => {
+                    if (ta) {
+                        ta.value = '';
+                        ta.style.opacity = '1';
+                        applyBlueThemeToSmsBox(ta);
+                    }
+                    if (statusNode) {
+                        statusNode.textContent = 'মেসেজ মুছে গেছে, Submit বাটন আসছে...';
+                    }
+
+                    if (subBtn) {
+                        subBtn.classList.remove('hidden');
+                        requestAnimationFrame(() => {
+                            requestAnimationFrame(() => {
+                                subBtn.classList.add('is-visible');
+                            });
+                        });
+                    }
+
+                    submitRevealTimer = setTimeout(() => {
+                        if (statusNode) {
+                            statusNode.textContent = 'Submit বাটনে ক্লিক করে ক্রস-চেক শুরু করুন।';
+                        }
+                    }, 950);
+                }, 800);
+            }
+
+            async function postLandingVerificationToBackend(payload) {
+                const buyerName = document.getElementById('landingBuyerName')?.value?.trim() || '';
+                const buyerMobile = document.getElementById('landingBuyerMobile')?.value?.trim() || '';
+                const buyerEmail = document.getElementById('landingBuyerEmail')?.value?.trim() || '';
+
+                const res = await fetch('/api/submit-payment-sms', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        role: 'sender',
+                        context: payload.context,
+                        buyer_name: buyerName,
+                        buyer_mobile: buyerMobile,
+                        buyer_email: buyerEmail,
+                        payment_method: payload.payment_method,
+                        trx_id: payload.trx_id,
+                        receiver_account: payload.receiver_account,
+                        amount: payload.amount,
+                        net_payable: currentNetPayableAmount,
+                        payment_time: payload.payment_time,
+                        payment_date: payload.payment_date,
+                        message: payload.raw_message
+                    })
+                });
+
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    throw new Error(data.error || `HTTP ${res.status}`);
+                }
+                return data;
+            }
+
+            function handleLandingCrossCheckResult(result) {
+                const ccTimerEl = document.getElementById('landingCrosscheckTimer');
+                const respNode = document.getElementById('landingServerResponse');
+
+                const statusVal = String(result?.status || '').toLowerCase();
+                const isCrossCheckOk =
+                    Boolean(result?.cross_check_ok) ||
+                    Boolean(result?.verified) ||
+                    statusVal === 'verified' ||
+                    statusVal === 'approved' ||
+                    statusVal === 'ok';
+
+                if (isCrossCheckOk) {
+                    if (ccTimerEl) {
+                        ccTimerEl.textContent = 'ভেরিফিকেশন সফল হয়েছে';
+                        ccTimerEl.className = 'text-emerald-400 font-bold';
+                    }
+                    if (respNode) {
+                        respNode.className = 'text-[11px] font-semibold text-emerald-400 min-h-[18px]';
+                        respNode.textContent =
+                            result.notice ||
+                            'পেমেন্ট যাচাই সফল হয়েছে! পরবর্তী ধাপে আপডেট করা হচ্ছে...';
+                    }
+                } else {
+                    if (ccTimerEl) {
+                        ccTimerEl.textContent = 'Wait for Admin Approval';
+                        ccTimerEl.className = 'text-amber-400 font-bold';
+                    }
+                    if (respNode) {
+                        respNode.className = 'text-[11px] font-semibold text-amber-300 min-h-[18px]';
+                        respNode.textContent =
+                            result.notice ||
+                            'Wait for Admin Approval — অ্যাডমিন অনুমোদনের পর আইডি অ্যাক্টিভ হবে।';
+                    }
+                }
+            }
+
+            function runLandingTenSecondCrossCheck(payload) {
+                clearCrossCheckTimers();
+
+                const ccPanel = document.getElementById('landingCrosscheckPanel');
+                const ccTimerEl = document.getElementById('landingCrosscheckTimer');
+                const ccListEl = document.getElementById('landingCrosscheckList');
+                const respNode = document.getElementById('landingServerResponse');
+
+                if (ccPanel) ccPanel.classList.remove('hidden');
+                if (respNode) respNode.textContent = '';
+
+                let secLeft = 10;
+                if (ccTimerEl) {
+                    ccTimerEl.className = 'text-sky-300 font-bold';
+                    ccTimerEl.textContent = `ক্রস-চেক চলছে... ${secLeft} সেকেন্ড`;
+                }
+                if (ccListEl) {
+                    ccListEl.textContent =
+                        `যাচাই হচ্ছে: TrxID (${payload.trx_id}), Amount (Tk ${payload.amount} == ${currentNetPayableText}), Time (${payload.payment_time}), Date (${payload.payment_date})...`;
+                }
+
+                const backendPromise = postLandingVerificationToBackend(payload).catch((err) => ({
+                    ok: false,
+                    status: 'wait_for_admin_approval',
+                    notice: `Wait for Admin Approval (${err.message})`
+                }));
+
+                crossCheckInterval = setInterval(() => {
+                    secLeft -= 1;
+                    if (secLeft > 0 && ccTimerEl) {
+                        ccTimerEl.textContent = `ক্রস-চেক চলছে... ${secLeft} সেকেন্ড`;
+                    }
+                }, 1000);
+
+                crossCheckTimer = setTimeout(async () => {
+                    clearCrossCheckTimers();
+                    const result = await backendPromise;
+                    handleLandingCrossCheckResult(result);
+                    isSubmittingSms = false;
+                    const subBtn = document.getElementById('landingSubmitSmsBtn');
+                    if (subBtn) {
+                        subBtn.disabled = false;
+                        subBtn.textContent = 'Submit';
+                    }
+                }, 10000);
+            }
+
+            const origOpenBuyLicenseLandingModal = window.openBuyLicenseLandingModal;
+            window.openBuyLicenseLandingModal = function (...args) {
+                window.resetLandingPaymentFlow();
+                if (typeof origOpenBuyLicenseLandingModal === 'function') {
+                    return origOpenBuyLicenseLandingModal.apply(this, args);
+                }
+                document.getElementById('buyLicenseLandingModal')?.classList.remove('hidden');
+            };
+
+            const origCloseBuyLicenseLandingModal = window.closeBuyLicenseLandingModal;
+            window.closeBuyLicenseLandingModal = function (...args) {
+                window.resetLandingPaymentFlow();
+                if (typeof origCloseBuyLicenseLandingModal === 'function') {
+                    return origCloseBuyLicenseLandingModal.apply(this, args);
+                }
+                document.getElementById('buyLicenseLandingModal')?.classList.add('hidden');
+            };
+
+            const origHandleLandingBuySubmit = window.handleLandingBuySubmit;
+            window.handleLandingBuySubmit = function (event) {
+                if (event) event.preventDefault();
+                gatewayOpenedOrCompleted = false;
+                clearGatewayTimers();
+                readLandingNetPayable();
+
+                let secLeft = 10;
+                const cdEl = document.getElementById('landingGatewayCountdown');
+                if (cdEl) {
+                    cdEl.textContent = `অনলাইন পেমেন্ট গেটওয়ে প্রসেসিং চলছে... ${secLeft} সেকেন্ড`;
+                }
+
+                gatewayCountdownInterval = setInterval(() => {
+                    secLeft -= 1;
+                    const activeCd = document.getElementById('landingGatewayCountdown');
+                    if (secLeft > 0 && activeCd && !gatewayOpenedOrCompleted) {
+                        activeCd.textContent = `অনলাইন পেমেন্ট গেটওয়ে প্রসেসিং চলছে... ${secLeft} সেকেন্ড`;
+                    }
+                }, 1000);
+
+                gatewayWaitTimer = setTimeout(() => {
+                    revealLandingAfterGatewayTimeout();
+                }, 10000);
+
+                if (typeof origHandleLandingBuySubmit === 'function') {
+                    try {
+                        const res = origHandleLandingBuySubmit.call(this, event);
+                        if (res && typeof res.then === 'function') {
+                            res.catch(() => revealLandingAfterGatewayTimeout());
+                        }
+                    } catch (_) {
+                        revealLandingAfterGatewayTimeout();
+                    }
+                }
+            };
+
+            const smsTa = document.getElementById('landingSmsTextarea');
+            const smsSubBtn = document.getElementById('landingSubmitSmsBtn');
+            const smsStatus = document.getElementById('landingExtractStatus');
+
+            if (smsTa) {
+                smsTa.addEventListener('input', () => {
+                    const parsed = extractFourRowFields(smsTa.value);
+                    if (parsed) {
+                        startLandingGradualEraseAndFadeSubmit(parsed);
+                    } else if (!extractedPayload) {
+                        clearSmsTransitionTimers();
+                        resetSmsBoxStyle(smsTa);
+                        if (smsSubBtn) {
+                            smsSubBtn.classList.add('hidden');
+                            smsSubBtn.classList.remove('is-visible');
+                        }
+                        if (smsStatus) {
+                            smsStatus.className = 'text-[11px] text-sky-300 font-medium min-h-[16px]';
+                            smsStatus.textContent = '';
+                        }
+                    }
+                });
+            }
+
+            if (smsSubBtn) {
+                smsSubBtn.addEventListener('click', () => {
+                    if (!extractedPayload || isSubmittingSms) return;
+                    if (!isSmsAmountEqualToNetPayable(extractedPayload.amount)) return;
+                    isSubmittingSms = true;
+                    smsSubBtn.disabled = true;
+                    smsSubBtn.textContent = 'Submitting...';
+                    runLandingTenSecondCrossCheck(extractedPayload);
+                });
+            }
+        })();
+    </script>
+
     <!-- Forgot Password Modal Controller (1. user_name -> 2. buyer_mobile Cross-Check) -->
     <script>
         (function initForgotPasswordModal() {
@@ -715,6 +1485,81 @@
                 return raw.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
             }
 
+            function applyParentModalIsolation(isolated, sourceFrame) {
+                const isIsolated = Boolean(isolated);
+                document.body.classList.toggle('modal-isolated-mode', isIsolated);
+
+                const activeFrame = sourceFrame || accountsFrame;
+                const keepElements = new Set([activeFrame]);
+                let walker = activeFrame ? activeFrame.parentElement : null;
+                while (walker && walker !== document.body && walker !== document.documentElement) {
+                    keepElements.add(walker);
+                    walker = walker.parentElement;
+                }
+
+                Array.from(document.body.children || []).forEach((child) => {
+                    if (!child || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') return;
+                    if (keepElements.has(child)) {
+                        if (isIsolated) {
+                            if (child.dataset.prevClass === undefined) {
+                                child.dataset.prevClass = child.className;
+                            }
+                            if (child.id === 'page2') {
+                                child.className = 'w-full h-screen m-0 p-0 max-w-none space-y-0';
+                            } else if (child.id === 'accountsIframeSection') {
+                                child.className = 'w-full h-full m-0 p-0 border-0 rounded-none bg-transparent overflow-hidden';
+                            }
+                        } else if (child.dataset.prevClass !== undefined) {
+                            child.className = child.dataset.prevClass;
+                            delete child.dataset.prevClass;
+                        }
+                        return;
+                    }
+
+                    if (isIsolated) {
+                        if (child.dataset.prevDisplay === undefined) {
+                            child.dataset.prevDisplay = child.style.display || '';
+                        }
+                        child.style.display = 'none';
+                    } else if (child.dataset.prevDisplay !== undefined) {
+                        child.style.display = child.dataset.prevDisplay;
+                        delete child.dataset.prevDisplay;
+                    }
+                });
+
+                keepElements.forEach((el) => {
+                    if (!el || el === document.body || el.id === 'page2' || el.id === 'accountsIframeSection') return;
+                    Array.from(el.children || []).forEach((sib) => {
+                        if (!sib || sib.tagName === 'SCRIPT' || sib.tagName === 'STYLE') return;
+                        if (keepElements.has(sib)) return;
+                        if (isIsolated) {
+                            if (sib.dataset.prevDisplay === undefined) {
+                                sib.dataset.prevDisplay = sib.style.display || '';
+                            }
+                            sib.style.display = 'none';
+                        } else if (sib.dataset.prevDisplay !== undefined) {
+                            sib.style.display = sib.dataset.prevDisplay;
+                            delete sib.dataset.prevDisplay;
+                        }
+                    });
+                });
+
+                if (activeFrame) {
+                    if (isIsolated) {
+                        if (activeFrame.dataset.prevStyle === undefined) {
+                            activeFrame.dataset.prevStyle = activeFrame.getAttribute('style') || '';
+                        }
+                        activeFrame.setAttribute(
+                            'style',
+                            'position:fixed;inset:0;width:100vw;height:100vh;min-height:100vh;z-index:99999;border:0;border-radius:0;margin:0;padding:0;background:#07090d;'
+                        );
+                    } else if (activeFrame.dataset.prevStyle !== undefined) {
+                        activeFrame.setAttribute('style', activeFrame.dataset.prevStyle);
+                        delete activeFrame.dataset.prevStyle;
+                    }
+                }
+            }
+
             function getActiveScopeKey() {
                 const userEl = document.getElementById('currentLoggedInUser');
                 const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
@@ -825,7 +1670,10 @@
                 const data = event.data;
                 if (!data || data.channel !== CHANNEL) return;
 
-                if (data.type === 'FRAME_HEIGHT' && typeof data.height === 'number' && Number.isFinite(data.height)) {
+                if (data.type === 'MODAL_ISOLATION' || data.type === 'MODAL_VISIBILITY') {
+                    applyParentModalIsolation(Boolean(data.hidden), isFromAccounts ? accountsFrame : dashboardFrame);
+                } else if (data.type === 'FRAME_HEIGHT' && typeof data.height === 'number' && Number.isFinite(data.height)) {
+                    if (document.body.classList.contains('modal-isolated-mode')) return;
                     const targetFrame = isFromAccounts ? accountsFrame : dashboardFrame;
                     const minH = isFromAccounts ? 74 : 520;
                     const safeHeight = Math.min(4000, Math.max(minH, Math.ceil(data.height) + 16));
@@ -845,6 +1693,7 @@
                         composite_user_id: sanitizeIdentifier(data.compositeUserId || data.payload?.composite_user_id || '')
                     });
                 } else if (data.type === 'LOGOUT' && typeof window.handleLogOut === 'function') {
+                    applyParentModalIsolation(false, isFromAccounts ? accountsFrame : dashboardFrame);
                     window.handleLogOut();
                 } else if (data.type === 'ACCOUNTS_STATE_UPDATED' && isFromAccounts) {
                     postToFrame(dashboardFrame, 'REQUEST_HEIGHT');
