@@ -1,38 +1,65 @@
-import pg from 'pg';
 import { parsePaymentSms, normalizeMobile } from './parser-sms.js';
 
-const { Pool } = pg;
-
-const connectionString =
-  process.env.DATABASE_URL ||
-  process.env.SUPABASE_DB_URL ||
-  process.env.SIGMAPHD_DATABASE_URL;
-
-const globalForPg = globalThis;
-
-if (!globalForPg.__pgManualSmsPool) {
-  globalForPg.__pgManualSmsPool = new Pool({
-    connectionString,
-    ssl: connectionString ? { rejectUnauthorized: false } : undefined,
-    max: 5,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 10000
-  });
+function getSupabaseHeaders(serviceKey) {
+  return {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=representation'
+  };
 }
 
-const pool = globalForPg.__pgManualSmsPool;
+async function sbSelect(baseUrl, serviceKey, queryString) {
+  const res = await fetch(`${baseUrl}/rest/v1/payment_verifications?${queryString}`, {
+    method: 'GET',
+    headers: getSupabaseHeaders(serviceKey)
+  });
+  const data = await res.json().catch(() => []);
+  if (!res.ok) {
+    throw new Error(data?.message || data?.error || `Supabase SELECT failed (${res.status})`);
+  }
+  return Array.isArray(data) ? data : [];
+}
+
+async function sbInsert(baseUrl, serviceKey, rowObj) {
+  const res = await fetch(`${baseUrl}/rest/v1/payment_verifications`, {
+    method: 'POST',
+    headers: getSupabaseHeaders(serviceKey),
+    body: JSON.stringify(rowObj)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.message || data?.error || `Supabase INSERT failed (${res.status})`);
+  }
+  return Array.isArray(data) ? data[0] : data;
+}
+
+async function sbUpdate(baseUrl, serviceKey, id, patchObj) {
+  const res = await fetch(`${baseUrl}/rest/v1/payment_verifications?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: getSupabaseHeaders(serviceKey),
+    body: JSON.stringify(patchObj)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.message || data?.error || `Supabase UPDATE failed (${res.status})`);
+  }
+  return Array.isArray(data) ? data[0] : data;
+}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
 
-  if (!connectionString) {
-    return res.status(500).json({ ok: false, error: 'Database not configured' });
-  }
+  const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
-  if (!process.env.SMS_WEBHOOK_SECRET) {
-    return res.status(500).json({ ok: false, error: 'Webhook secret not configured' });
+  if (!supabaseUrl || !serviceKey) {
+    return res.status(500).json({
+      ok: false,
+      error: 'SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not configured'
+    });
   }
 
   const body =
@@ -108,50 +135,35 @@ export default async function handler(req, res) {
 
   const time =
     body.time ||
-    (effectiveRoleTime(role, body, parsed)) ||
-    null;
+    (role === 'receiver' ? body.receiving_time : body.sending_time) ||
+    (parsed.matched ? parsed.time : null);
 
   const isSender = role === 'sender';
   const status = isSender ? 'wait_for_admin_approval' : 'wait_for_user_message';
 
-  const client = await pool.connect();
-
   try {
-    await client.query('BEGIN');
-
-    const existing = await client.query(
-      `SELECT id, sender_account, receiver_account, sending_date, sending_time,
-              receiving_date, receiving_time, sender_submitted, receiver_submitted, status
-       FROM payment_verifications
-       WHERE payment_method = $1 AND trx_id = $2
-       FOR UPDATE`,
-      [payment_method, trx_id]
+    const existingRows = await sbSelect(
+      supabaseUrl,
+      serviceKey,
+      `payment_method=eq.${encodeURIComponent(payment_method)}&trx_id=eq.${encodeURIComponent(trx_id)}&select=*&limit=1`
     );
 
-    if (existing.rows.length === 0) {
-      await client.query(
-        `INSERT INTO payment_verifications (
-          payment_method, trx_id, sender_account, receiver_account, amount,
-          sending_date, sending_time, receiving_date, receiving_time,
-          sender_submitted, receiver_submitted, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-        [
-          payment_method,
-          trx_id,
-          sender_account,
-          receiver_account,
-          amount,
-          isSender ? date : null,
-          isSender ? time : null,
-          isSender ? null : date,
-          isSender ? null : time,
-          isSender,
-          !isSender,
-          status
-        ]
-      );
+    if (existingRows.length === 0) {
+      await sbInsert(supabaseUrl, serviceKey, {
+        payment_method,
+        trx_id,
+        sender_account,
+        receiver_account,
+        amount,
+        sending_date: isSender ? date : null,
+        sending_time: isSender ? time : null,
+        receiving_date: isSender ? null : date,
+        receiving_time: isSender ? null : time,
+        sender_submitted: isSender,
+        receiver_submitted: !isSender,
+        status
+      });
 
-      await client.query('COMMIT');
       return res.status(200).json({
         ok: true,
         trx_id,
@@ -160,7 +172,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const row = existing.rows[0];
+    const row = existingRows[0];
     const nextSenderSubmitted = Boolean(row.sender_submitted) || isSender;
     const nextReceiverSubmitted = Boolean(row.receiver_submitted) || !isSender;
     const nextStatus =
@@ -170,33 +182,19 @@ export default async function handler(req, res) {
           ? 'verified'
           : status;
 
-    await client.query(
-      `UPDATE payment_verifications
-       SET sender_account = COALESCE($1, sender_account),
-           receiver_account = COALESCE($2, receiver_account),
-           sending_date = CASE WHEN $3 = 'sender' THEN COALESCE($4, sending_date) ELSE sending_date END,
-           sending_time = CASE WHEN $3 = 'sender' THEN COALESCE($5, sending_time) ELSE sending_time END,
-           receiving_date = CASE WHEN $3 = 'receiver' THEN COALESCE($4, receiving_date) ELSE receiving_date END,
-           receiving_time = CASE WHEN $3 = 'receiver' THEN COALESCE($5, receiving_time) ELSE receiving_time END,
-           sender_submitted = $6,
-           receiver_submitted = $7,
-           status = $8,
-           verified_at = CASE WHEN $8 = 'verified' THEN COALESCE(verified_at, NOW()) ELSE verified_at END
-       WHERE id = $9`,
-      [
-        sender_account,
-        receiver_account,
-        role,
-        date,
-        time,
-        nextSenderSubmitted,
-        nextReceiverSubmitted,
-        nextStatus,
-        row.id
-      ]
-    );
+    await sbUpdate(supabaseUrl, serviceKey, row.id, {
+      sender_account: sender_account ?? row.sender_account,
+      receiver_account: receiver_account ?? row.receiver_account,
+      sending_date: isSender ? (date ?? row.sending_date) : row.sending_date,
+      sending_time: isSender ? (time ?? row.sending_time) : row.sending_time,
+      receiving_date: !isSender ? (date ?? row.receiving_date) : row.receiving_date,
+      receiving_time: !isSender ? (time ?? row.receiving_time) : row.receiving_time,
+      sender_submitted: nextSenderSubmitted,
+      receiver_submitted: nextReceiverSubmitted,
+      status: nextStatus,
+      verified_at: nextStatus === 'verified' ? (row.verified_at || new Date().toISOString()) : row.verified_at
+    });
 
-    await client.query('COMMIT');
     return res.status(200).json({
       ok: true,
       trx_id,
@@ -209,21 +207,11 @@ export default async function handler(req, res) {
             : 'Wait for Your Transaction Message'
     });
   } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('API_SMS_ERROR:', err);
+    console.error('API_SMS_SUPABASE_ERROR:', err);
     return res.status(500).json({
       ok: false,
-      error: 'Database transaction failed',
+      error: 'Supabase operation failed',
       detail: err?.message || null
     });
-  } finally {
-    client.release();
   }
-}
-
-function effectiveRoleTime(role, body, parsed) {
-  return (
-    (role === 'receiver' ? body.receiving_time : body.sending_time) ||
-    (parsed.matched ? parsed.time : null)
-  );
 }
