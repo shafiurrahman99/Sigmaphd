@@ -1224,8 +1224,8 @@
                 throw lastError || new Error('All payment SMS routes failed');
             }
 
-            // Payment Gateway-এর মতো Buy User ID ফাংশনের মাধ্যমে Email Sender সক্রিয় করা
-            async function activateBuyUserIdEmailSender(verificationResult) {
+            // অনলাইন পেমেন্ট গেটওয়ে সাকসেস হলে যে ফ্লো accounts_master-এ আইডি তৈরি ও মেইল পাঠায়, সেটি এখানেও চালানো
+            async function activateGatewaySuccessFlow(verificationResult) {
                 const buyerName =
                     verificationResult?.buyer_name ||
                     document.getElementById('landingBuyerName')?.value?.trim() ||
@@ -1249,8 +1249,9 @@
                     currentNetPayableAmount ??
                     null;
 
-                const buyUserIdPayload = {
+                const gatewaySuccessPayload = {
                     source: 'submit-payment-sms',
+                    payment_status: 'success',
                     payment_verified: true,
                     status: 'verified',
                     trx_id: trxId,
@@ -1261,38 +1262,41 @@
                     payment_method: verificationResult?.payment_method || extractedPayload?.payment_method || ''
                 };
 
-                const fnCandidates = [
+                const gatewaySuccessHandlers = [
+                    window.onOnlinePaymentSuccess,
+                    window.handleGatewayPaymentSuccess,
+                    window.completeBuyNewIdOrder,
+                    window.processPaymentGatewaySuccess,
                     window.buyUserIdViaEmailSender,
-                    window.handleBuyUserIdSuccess,
-                    window.triggerBuyUserIdEmailSender,
-                    window.sendNewUserCredentialsEmail
+                    window.handleBuyUserIdSuccess
                 ];
 
-                for (const fn of fnCandidates) {
+                for (const fn of gatewaySuccessHandlers) {
                     if (typeof fn === 'function') {
                         try {
-                            const fnRes = await fn(buyUserIdPayload);
-                            if (fnRes && typeof fnRes === 'object') {
-                                return { ...verificationResult, ...fnRes };
+                            const out = await fn(gatewaySuccessPayload);
+                            if (out && typeof out === 'object') {
+                                return { ...verificationResult, ...out };
                             }
-                            return { ...verificationResult, email_sent: true };
+                            return { ...verificationResult, accounts_master_created: true, email_sent: true };
                         } catch (_) {}
                     }
                 }
 
-                if (!verificationResult?.email_sent) {
+                if (!verificationResult?.accounts_master_updated && !verificationResult?.email_sent) {
                     try {
                         const mailRes = await fetch(EMAIL_SENDER_ENDPOINT, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
-                                ...buyUserIdPayload,
-                                action: 'buy_user_id_verified'
+                                ...gatewaySuccessPayload,
+                                action: 'buy_new_id_payment_success',
+                                create_in_accounts_master: true
                             })
                         });
                         const mailData = await mailRes.json().catch(() => ({}));
                         if (mailRes.ok) {
-                            return { ...verificationResult, ...mailData, email_sent: mailData.email_sent !== false };
+                            return { ...verificationResult, ...mailData };
                         }
                     } catch (_) {}
                 }
@@ -1358,7 +1362,7 @@
                     statusVal === 'ok';
 
                 if (isCrossCheckOk) {
-                    const finalResult = await activateBuyUserIdEmailSender(result);
+                    const finalResult = await activateGatewaySuccessFlow(result);
 
                     if (ccTimerEl) {
                         ccTimerEl.textContent = 'পেমেন্ট সফল হয়েছে';
