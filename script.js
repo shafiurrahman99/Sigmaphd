@@ -101,7 +101,7 @@ function generateCalculatorMemoNumber(companyName = 'SIGMAPHD', memoDateStr = ''
 }
 
 /* =========================================================================
- * STRONG PASSWORD GENERATOR (8 CHARS: UPPER + LOWER + NUMBER + SYMBOL)
+ * STRONG PASSWORD & USER_NAME GENERATOR
  * ========================================================================= */
 function generateStrongPassword8(length = 8) {
     const targetLength = Math.max(8, Number(length) || 8);
@@ -146,7 +146,18 @@ function generateStrongPassword8(length = 8) {
     return chars.join('');
 }
 
+function generateUserNameFromBuyer(buyerName = '', buyerMobile = '') {
+    const cleanBase = String(buyerName || 'user')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+        .slice(0, 8) || 'user';
+    const tailDigits = String(buyerMobile || '').replace(/\D/g, '').slice(-4);
+    const randSuffix = Math.floor(100 + Math.random() * 900);
+    return `${cleanBase}_${tailDigits || randSuffix}`;
+}
+
 window.generateStrongPassword8 = generateStrongPassword8;
+window.generateUserNameFromBuyer = generateUserNameFromBuyer;
 
 /* =========================================================================
  * FORGOT PASSWORD RECOVERY (user_name + buyer_mobile -> Email)
@@ -790,7 +801,8 @@ async function callBackendApi(action, payload = {}) {
 }
 
 /* =========================================================================
- * ONLINE PAYMENT GATEWAY HOOK
+ * ONLINE PAYMENT GATEWAY & UNIFIED PAYMENT SUCCESS HANDLER
+ * (Creates accounts_master row + generates credentials + sends email)
  * ========================================================================= */
 async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0, meta = {}) {
     return {
@@ -802,6 +814,118 @@ async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0,
         meta
     };
 }
+
+async function onOnlinePaymentSuccess(paymentData = {}) {
+    const buyerName = sanitizeTextInput(
+        paymentData.buyer_name || paymentData.name || document.getElementById('landingBuyerName')?.value || '',
+        120
+    );
+    const buyerMobile = sanitizeTextInput(
+        paymentData.buyer_mobile || paymentData.mobile || document.getElementById('landingBuyerMobile')?.value || '',
+        25
+    );
+    const buyerEmail = sanitizeTextInput(
+        paymentData.buyer_email || paymentData.email || document.getElementById('landingBuyerEmail')?.value || '',
+        150
+    ).toLowerCase();
+
+    const generatedUserName = sanitizeSafeId(
+        paymentData.user_name || generateUserNameFromBuyer(buyerName, buyerMobile)
+    );
+    const generatedPassword = String(
+        paymentData.password || paymentData.initial_password || generateStrongPassword8(8)
+    ).trim();
+
+    const amount = Number(paymentData.amount ?? paymentData.net_payable ?? 0) || 0;
+    const trxId = sanitizeTextInput(paymentData.trx_id || paymentData.gateway_ref || `PAY-${Date.now()}`, 64);
+    const paymentMethod = sanitizeTextInput(
+        paymentData.payment_method || SIGMA_GATEWAY_CONFIG.gatewayLabel,
+        40
+    );
+
+    const preview = amount > 0 ? { payableAmount: amount } : await refreshSingleLicensePreview();
+    const gw = paymentData.gateway_ref
+        ? {
+            success: true,
+            gateway_ref: trxId,
+            payment_method: paymentMethod
+        }
+        : await triggerOnlinePaymentGateway('SINGLE_ID', preview.payableAmount || amount, {
+            buyer_mobile: buyerMobile,
+            trx_id: trxId
+        });
+
+    const res = await callBackendApi('register_new_license', {
+        name: buyerName || generatedUserName,
+        mobile: buyerMobile,
+        email: buyerEmail,
+        user_name: generatedUserName,
+        password: generatedPassword,
+        initial_password: generatedPassword,
+        trx_id: trxId,
+        amount: preview.payableAmount || amount,
+        payment_method: paymentMethod,
+        gateway_ref: gw?.gateway_ref || trxId,
+        send_credentials_email: true
+    });
+
+    const createdAcc = res?.processed_account || res?.data || res?.user || null;
+    const finalUserName = sanitizeTextInput(
+        createdAcc?.user_name || res?.user_name || generatedUserName,
+        64
+    );
+    const finalPassword = String(
+        createdAcc?.password || res?.password || generatedPassword
+    ).trim();
+
+    const emailEndpoint =
+        window.SIGMAPHD_PAYMENT_SMS_ROUTES?.emailSenderEndpoint || '/api/email-sender';
+
+    let emailSent = Boolean(res?.email_sent);
+    if (buyerEmail && !emailSent) {
+        try {
+            const mailRes = await fetch(emailEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'send_new_id_credentials',
+                    source: paymentData.source || 'payment_success',
+                    buyer_name: buyerName || finalUserName,
+                    buyer_mobile: buyerMobile,
+                    buyer_email: buyerEmail,
+                    user_name: finalUserName,
+                    password: finalPassword,
+                    trx_id: trxId,
+                    amount: preview.payableAmount || amount,
+                    payment_method: paymentMethod
+                })
+            });
+            const mailJson = await mailRes.json().catch(() => ({}));
+            if (mailRes.ok && mailJson.ok !== false) {
+                emailSent = true;
+            }
+        } catch (_) {}
+    }
+
+    return {
+        ...paymentData,
+        ...(res || {}),
+        success: Boolean(res?.success || paymentData.payment_verified || paymentData.verified),
+        verified: Boolean(res?.success || paymentData.payment_verified || paymentData.verified),
+        accounts_master_created: Boolean(res?.success),
+        user_name: finalUserName,
+        password: finalPassword,
+        buyer_name: buyerName,
+        buyer_mobile: buyerMobile,
+        buyer_email: buyerEmail,
+        trx_id: trxId,
+        email_sent: emailSent
+    };
+}
+
+window.onOnlinePaymentSuccess = onOnlinePaymentSuccess;
+window.handleGatewayPaymentSuccess = onOnlinePaymentSuccess;
+window.buyUserIdViaEmailSender = onOnlinePaymentSuccess;
 
 /* =========================================================================
  * TOAST & MODALS
@@ -2157,31 +2281,26 @@ async function handleLandingBuySubmit(e) {
         return;
     }
 
-    const strongNewIdPassword = generateStrongPassword8(8);
     const preview = await refreshSingleLicensePreview();
-    const gw = await triggerOnlinePaymentGateway('SINGLE_ID', preview.payableAmount, { buyer_mobile: mobile });
-    if (!gw?.success) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
-
-    const res = await callBackendApi('register_new_license', {
-        name,
-        mobile,
-        email,
-        password: strongNewIdPassword,
-        initial_password: strongNewIdPassword,
-        payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
-        gateway_ref: gw.gateway_ref
+    const result = await onOnlinePaymentSuccess({
+        source: 'online_payment_gateway',
+        buyer_name: name,
+        buyer_mobile: mobile,
+        buyer_email: email,
+        amount: preview.payableAmount
     });
-    if (res?.success) {
-        const createdAcc = res.processed_account || res.data || null;
-        const createdPw = createdAcc?.password || res.password || strongNewIdPassword;
+
+    if (result?.success) {
+        const createdUser = result.user_name || result.user_id || '';
+        const createdPw = result.password || '';
         await completeModalAndRefreshAll('buyLicenseLandingModal', {
             reloadData: false,
-            toastMessage: (createdAcc?.user_name || createdAcc?.user_id)
-                ? `নতুন সিঙ্গেল আইডি (${createdAcc.user_name || createdAcc.user_id}) যুক্ত হয়েছে! Password: ${createdPw}`
+            toastMessage: createdUser
+                ? `নতুন সিঙ্গেল আইডি (${createdUser}) যুক্ত হয়েছে! Password: ${createdPw}`
                 : `নতুন সিঙ্গেল আইডি সম্পন্ন হয়েছে! Password: ${createdPw}`
         });
     } else {
-        showToast(res?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
+        showToast(result?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
     }
 }
 
