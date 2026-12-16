@@ -1,6 +1,6 @@
 /* =========================================================
    Sigma PhD / Multi-Tenant Business System - Full script.js
-   Auto-bound Login + Core Workflows + SMS & Cumulative Payment
+   All Buttons Wired + SMS Verification + Cumulative Payment
    ========================================================= */
 
 const PROXY_ENDPOINT = '/api/root-proxy';
@@ -63,6 +63,18 @@ function todayIso() {
     return new Date().toISOString().slice(0, 10);
 }
 
+function showElement(el, displayVal = 'block') {
+    if (!el) return;
+    el.style.display = displayVal;
+    el.classList.remove('hidden', 'd-none', 'invisible');
+}
+
+function hideElement(el) {
+    if (!el) return;
+    el.style.display = 'none';
+    el.classList.add('hidden');
+}
+
 function setStatusBanner(message, isError = false) {
     const text = String(message || '').trim();
     if (!text) return;
@@ -75,7 +87,7 @@ function setStatusBanner(message, isError = false) {
 
     if (el) {
         el.textContent = text;
-        el.style.display = 'block';
+        showElement(el, 'block');
         el.classList.toggle('is-error', Boolean(isError));
         el.classList.toggle('is-success', !isError);
     }
@@ -198,7 +210,7 @@ async function callBackendApi(action, payload = {}, overrideCompanyId = null) {
                 payload
             })
         });
-    } catch (netErr) {
+    } catch (_) {
         return {
             success: false,
             message: 'সার্ভারের সাথে সংযোগ করা যাচ্ছে না। নেটওয়ার্ক বা রাউট চেক করুন।'
@@ -343,8 +355,7 @@ function openManualSmsFallbackBox({ expectedAmount = 0, onNextStep, errorMessage
         document.getElementById('manual-sms-fallback-box') ||
         document.querySelector('[data-manual-sms-box]');
     if (box) {
-        box.style.display = 'block';
-        box.classList.remove('hidden', 'd-none');
+        showElement(box, 'block');
     }
 
     const expectedEl = document.getElementById('sms-expected-amount');
@@ -418,7 +429,7 @@ async function runPaymentWithManualSmsFallback({
     };
 }
 
-/* ------------------------- Auth & Session UI ------------------------- */
+/* ------------------------- Auth & Password Recovery ------------------------- */
 
 function renderUserSessionInfo() {
     const userBadge = document.getElementById('current-user-badge');
@@ -448,6 +459,7 @@ function renderUserSessionInfo() {
     const loginWrapper =
         document.getElementById('login-section') ||
         document.getElementById('auth-section') ||
+        document.getElementById('login-card') ||
         document.querySelector('[data-auth-panel]');
     const dashWrapper =
         document.getElementById('dashboard-section') ||
@@ -456,8 +468,13 @@ function renderUserSessionInfo() {
 
     const isLoggedIn = Boolean(AppState.sessionToken || AppState.adminToken);
     if (loginWrapper && dashWrapper) {
-        loginWrapper.style.display = isLoggedIn ? 'none' : 'block';
-        dashWrapper.style.display = isLoggedIn ? 'block' : 'none';
+        if (isLoggedIn) {
+            hideElement(loginWrapper);
+            showElement(dashWrapper, 'block');
+        } else {
+            showElement(loginWrapper, 'block');
+            hideElement(dashWrapper);
+        }
     }
 }
 
@@ -551,7 +568,118 @@ async function handleRecoverPassword(userName, buyerMobile) {
         user_name: String(userName || '').trim(),
         buyer_mobile: String(buyerMobile || '').trim()
     });
-    setStatusBanner(res?.message || res?.error || '', !res?.success);
+    return res;
+}
+
+function renderRecoveryStatus(message, isError = false) {
+    const text = String(message || '').trim();
+    if (!text) return;
+
+    const modal = findPasswordRecoveryModal();
+    const statusBox =
+        (modal &&
+            modal.querySelector(
+                '#recovery-status, #password-recovery-status, [data-recovery-status], .recovery-status, .alert'
+            )) ||
+        document.getElementById('recovery-status') ||
+        document.getElementById('password-recovery-status') ||
+        document.querySelector('[data-recovery-status]');
+
+    if (statusBox) {
+        statusBox.textContent = text;
+        showElement(statusBox, 'block');
+        statusBox.classList.toggle('is-error', Boolean(isError));
+        statusBox.classList.toggle('is-success', !isError);
+    } else {
+        setStatusBanner(text, isError);
+    }
+}
+
+function findPasswordRecoveryModal() {
+    return (
+        document.getElementById('password-recovery-modal') ||
+        document.getElementById('forgot-password-modal') ||
+        document.getElementById('recovery-modal') ||
+        document.querySelector('[data-password-recovery-modal]') ||
+        Array.from(document.querySelectorAll('div, section, dialog')).find((el) =>
+            /password recovery/i.test(String(el.textContent || '').slice(0, 120))
+        ) ||
+        null
+    );
+}
+
+function openPasswordRecoveryModal() {
+    const modal = findPasswordRecoveryModal();
+    if (modal) {
+        showElement(modal, 'flex');
+        if (getComputedStyle(modal).display === 'none') {
+            showElement(modal, 'block');
+        }
+    }
+
+    const loginUserInput = findLoginInputs(document).identifier;
+    if (loginUserInput && modal) {
+        const recUser = modal.querySelector(
+            '#recovery-username, #recover-user-name, [name="user_name"], input[type="text"]'
+        );
+        if (recUser && !recUser.value) {
+            recUser.value = loginUserInput;
+        }
+    }
+}
+
+function closePasswordRecoveryModal() {
+    const modal = findPasswordRecoveryModal();
+    if (modal) {
+        hideElement(modal);
+    }
+}
+
+async function requestPasswordRecovery(userNameArg, buyerMobileArg) {
+    const modal = findPasswordRecoveryModal() || document;
+    const textInputs = Array.from(
+        modal.querySelectorAll('input[type="text"], input[type="tel"], input:not([type="password"]):not([type="hidden"])')
+    );
+
+    const userEl =
+        typeof userNameArg === 'string'
+            ? null
+            : (userNameArg ||
+              modal.querySelector('#recovery-username, #recover-user-name, [name="user_name"], [data-recovery-username]') ||
+              textInputs[0] ||
+              null);
+
+    const mobileEl =
+        typeof buyerMobileArg === 'string'
+            ? null
+            : (buyerMobileArg ||
+              modal.querySelector('#recovery-mobile, #recover-buyer-mobile, [name="buyer_mobile"], [name="mobile"], [data-recovery-mobile]') ||
+              textInputs[1] ||
+              null);
+
+    const userName =
+        typeof userNameArg === 'string'
+            ? userNameArg.trim()
+            : String(userEl?.value || '').trim();
+
+    const buyerMobile =
+        typeof buyerMobileArg === 'string'
+            ? buyerMobileArg.trim()
+            : String(mobileEl?.value || '').trim();
+
+    if (!userName || !buyerMobile) {
+        const msg = 'user_name এবং মোবাইল নাম্বার (buyer_mobile) দুটোই দিন।';
+        renderRecoveryStatus(msg, true);
+        return { success: false, message: msg };
+    }
+
+    renderRecoveryStatus('যাচাই করে ইমেইলে নতুন পাসওয়ার্ড পাঠানো হচ্ছে...', false);
+    const res = await handleRecoverPassword(userName, buyerMobile);
+    const msg =
+        res?.message ||
+        res?.error ||
+        (res?.success ? 'নতুন পাসওয়ার্ড ইমেইলে পাঠানো হয়েছে।' : 'রিকভারি ব্যর্থ হয়েছে।');
+    renderRecoveryStatus(msg, !res?.success);
     return res;
 }
 
@@ -713,6 +841,21 @@ async function settleLoanEntry(id, settledDate = todayIso(), extraAmount = 0) {
 
 /* ------------------------- Single License / Lot / Validity ------------------------- */
 
+function openBuyNewIdModalOrSection() {
+    const target =
+        document.getElementById('buy-new-id-modal') ||
+        document.getElementById('new-license-modal') ||
+        document.getElementById('buy-new-id-section') ||
+        document.getElementById('register-license-section') ||
+        document.querySelector('[data-buy-new-id]');
+
+    if (target) {
+        showElement(target, 'block');
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    previewSingleLicense();
+}
+
 async function previewSingleLicense() {
     const res = await callBackendApi('preview_single_license', {
         company_id: AppState.companyId
@@ -787,8 +930,7 @@ async function buyValidityWithPayment(items = AppState.validityCart, paymentInfo
 function handleValidityGateResponse(data) {
     const modal = document.getElementById('validity-extension-modal');
     if (modal) {
-        modal.style.display = 'block';
-        modal.classList.remove('hidden', 'd-none');
+        showElement(modal, 'block');
     }
     setStatusBanner(data?.message || 'ভ্যালিডিটি মেয়াদ শেষ হয়েছে বা অনুমোদনের অপেক্ষায় আছে।', true);
 }
@@ -902,7 +1044,7 @@ function renderAdminApprovals() {
     }
 }
 
-/* ------------------------- Auto Login & DOM Wiring ------------------------- */
+/* ------------------------- Auto Login, Recovery & DOM Wiring ------------------------- */
 
 function findLoginInputs(scope = document) {
     const userInput =
@@ -921,10 +1063,17 @@ function findLoginInputs(scope = document) {
     };
 }
 
-function bindLoginHandlers() {
+function bindLoginAndRecoveryHandlers() {
     document.addEventListener('submit', async (e) => {
         const form = e.target;
         if (!(form instanceof HTMLFormElement)) return;
+
+        const modal = findPasswordRecoveryModal();
+        if (modal && modal.contains(form)) {
+            e.preventDefault();
+            await requestPasswordRecovery();
+            return;
+        }
 
         const isLoginForm =
             form.matches('#login-form, #auth-form, #admin-login-form, [data-login-form]') ||
@@ -944,36 +1093,79 @@ function bindLoginHandlers() {
     });
 
     document.addEventListener('click', async (e) => {
-        const btn = e.target.closest(
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target) return;
+
+        // 1. Sign In button
+        const signInBtn = target.closest(
             '#login-btn, #user-login-btn, #admin-login-btn, button[data-action="login"], button[data-login]'
         );
-        if (!btn) return;
-
-        const form = btn.closest('form');
-        if (form) {
-            return; // Handled by submit listener
+        if (signInBtn) {
+            if (signInBtn.closest('form')) return;
+            e.preventDefault();
+            const container =
+                signInBtn.closest('#login-section, #auth-section, .login-box, .auth-box') || document;
+            const { identifier, password, companyId } = findLoginInputs(container);
+            const mode = signInBtn.id === 'admin-login-btn' || signInBtn.dataset.loginMode === 'admin'
+                ? 'admin'
+                : signInBtn.id === 'user-login-btn' || signInBtn.dataset.loginMode === 'user'
+                    ? 'user'
+                    : 'auto';
+            await handleSmartLogin(identifier, password, mode, companyId);
+            return;
         }
 
-        e.preventDefault();
-        const container =
-            btn.closest('#login-section, #auth-section, .login-box, .auth-box') || document;
-        const { identifier, password, companyId } = findLoginInputs(container);
+        // 2. Forgot Password button
+        const forgotBtn = target.closest(
+            '#forgot-password-btn, [data-action="forgot-password"], button, a'
+        );
+        if (forgotBtn && /forgot password/i.test(String(forgotBtn.textContent || '').trim())) {
+            e.preventDefault();
+            openPasswordRecoveryModal();
+            return;
+        }
 
-        const mode = btn.id === 'admin-login-btn' || btn.dataset.loginMode === 'admin'
-            ? 'admin'
-            : btn.id === 'user-login-btn' || btn.dataset.loginMode === 'user'
-                ? 'user'
-                : 'auto';
+        // 3. Recovery modal submit ("ক্রস-চেক করে ইমেইলে পাসওয়ার্ড পাঠান") or close (X)
+        const modal = findPasswordRecoveryModal();
+        if (modal && modal.contains(target)) {
+            const btnOrClose = target.closest('button, [role="button"], .close, [data-close-recovery]');
+            if (btnOrClose) {
+                const rawLabel = String(btnOrClose.textContent || '').trim();
+                if (
+                    btnOrClose.matches('.close, [data-close-recovery]') ||
+                    rawLabel === '×' ||
+                    rawLabel === 'X'
+                ) {
+                    e.preventDefault();
+                    closePasswordRecoveryModal();
+                    return;
+                }
+                if (
+                    /ইমেইলে পাসওয়ার্ড পাঠান|ক্রস-চেক|recover|send password/i.test(rawLabel) ||
+                    btnOrClose.id === 'send-recovery-email-btn'
+                ) {
+                    e.preventDefault();
+                    await requestPasswordRecovery();
+                    return;
+                }
+            }
+        }
 
-        await handleSmartLogin(identifier, password, mode, companyId);
-    });
+        // 4. Buy New ID button
+        const buyNewIdBtn = target.closest('#buy-new-id-btn, [data-action="buy-new-id"], button, a');
+        if (buyNewIdBtn && /buy new id/i.test(String(buyNewIdBtn.textContent || '').trim())) {
+            e.preventDefault();
+            openBuyNewIdModalOrSection();
+            return;
+        }
 
-    document.addEventListener('click', (e) => {
-        const logoutBtn = e.target.closest('#logout-btn, [data-action="logout"]');
-        if (!logoutBtn) return;
-        e.preventDefault();
-        clearSession();
-        setStatusBanner('লগআউট সম্পন্ন হয়েছে।', false);
+        // 5. Logout button
+        const logoutBtn = target.closest('#logout-btn, [data-action="logout"]');
+        if (logoutBtn) {
+            e.preventDefault();
+            clearSession();
+            setStatusBanner('লগআউট সম্পন্ন হয়েছে।', false);
+        }
     });
 }
 
@@ -1040,12 +1232,18 @@ function bindDelegatedActions() {
     });
 }
 
-/* Expose hooks so existing HTML / gateway triggers can connect seamlessly */
+/* Expose global functions & hooks */
+window.requestPasswordRecovery = requestPasswordRecovery;
+window.openPasswordRecoveryModal = openPasswordRecoveryModal;
+window.closePasswordRecoveryModal = closePasswordRecoveryModal;
+window.openBuyNewIdModalOrSection = openBuyNewIdModalOrSection;
+
 window.SigmaPaymentHooks = {
     callBackendApi,
     handleUserLogin,
     handleAdminLogin,
     handleSmartLogin,
+    requestPasswordRecovery,
     submitManualPaymentSms,
     runPaymentWithManualSmsFallback,
     updateCumulativePaymentDisplay,
@@ -1057,7 +1255,7 @@ window.SigmaPaymentHooks = {
 document.addEventListener('DOMContentLoaded', async () => {
     restoreSession();
     renderUserSessionInfo();
-    bindLoginHandlers();
+    bindLoginAndRecoveryHandlers();
     bindRadioNavigation();
     bindManualSmsForm();
     bindDelegatedActions();
