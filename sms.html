@@ -23,7 +23,7 @@
         <h1 class="text-base sm:text-lg font-extrabold text-white">Payment SMS Auto-Fill</h1>
         <p class="font-bengali text-[11px] text-slate-400 mt-0.5">Paste চাপুন বা মেসেজ বক্সে SMS পেস্ট করুন — অটো ফিলাপ হবে</p>
       </div>
-      <span class="text-[11px] text-emerald-400 font-mono bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-lg">/api/submit-payment-sms</span>
+      <span class="text-[11px] text-emerald-400 font-mono bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-lg">/api/sms</span>
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -271,7 +271,6 @@
         }
       } catch (_) {}
 
-      // ক্লিপবোর্ড পারমিশন ব্লক থাকলে বক্সে পেস্ট করলেই runAutoFill চলবে
       runAutoFill();
       if (out) {
         out.textContent = 'ব্রাউজার ক্লিপবোর্ড পারমিশন দেয়নি—বক্সে Long-Press / Ctrl+V দিয়ে পেস্ট করলে অটো-ফিলআপ হবে।';
@@ -310,7 +309,7 @@
       const timeVal = (document.getElementById('pickedTime')?.value || '').trim() || undefined;
 
       if (btn) btn.disabled = true;
-      if (out) out.textContent = 'ব্যাকএন্ডে পাঠানো হচ্ছে...';
+      if (out) out.textContent = 'ব্যাকএন্ডে (/api/sms) পাঠানো হচ্ছে...';
 
       try {
         const payload = {
@@ -327,7 +326,7 @@
           dbFields: parsed?.dbFields
         };
 
-        const res = await fetch('/api/submit-payment-sms', {
+        const res = await fetch('/api/sms', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
