@@ -1,58 +1,356 @@
-import pg from 'pg';
-import { handlePaymentWebhook } from './payment-webhook-handler.js';
+const DEFAULT_RECEIVERS = {
+  bkash: normalizeMobile(process.env.RECEIVER_BKASH || "01818589423"),
+  nagad: normalizeMobile(process.env.RECEIVER_NAGAD || "01818589423"),
+  rocket: normalizeMobile(process.env.RECEIVER_ROCKET || "01818589423")
+};
 
-const { Pool } = pg;
+function normalizeMobile(raw) {
+  if (!raw) return "";
+  let s = String(raw).trim();
 
-const connectionString =
-  process.env.DATABASE_URL ||
-  process.env.SUPABASE_DB_URL ||
-  process.env.SIGMAPHD_DATABASE_URL;
+  if (s.includes("*")) {
+    return s.replace(/\s+/g, "").toUpperCase();
+  }
 
-const globalForPg = globalThis;
-
-if (!globalForPg.__pgPaymentPool) {
-  globalForPg.__pgPaymentPool = new Pool({
-    connectionString,
-    ssl: connectionString ? { rejectUnauthorized: false } : undefined,
-    max: 5,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 10000
-  });
+  s = s.replace(/[^\d+]/g, "");
+  if (s.startsWith("+880")) s = "0" + s.slice(4);
+  else if (s.startsWith("880")) s = "0" + s.slice(3);
+  return s;
 }
 
-const pool = globalForPg.__pgPaymentPool;
+function detectChannel(senderId = "", text = "") {
+  const combined = `${senderId || ""} ${text || ""}`.toLowerCase();
+  if (combined.includes("nagad") || combined.includes("uddokta")) {
+    return "nagad";
+  }
+  if (
+    combined.includes("rocket") ||
+    combined.includes("nexuspay") ||
+    combined.includes("16216") ||
+    combined.includes("a/c:")
+  ) {
+    return "rocket";
+  }
+  if (combined.includes("bkash") || combined.includes("bka.sh")) {
+    return "bkash";
+  }
+  return "bkash";
+}
+
+function extractDateAndTime(text = "") {
+  const dateMatch = text.match(/\b(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})\b/);
+  const timeMatch = text.match(
+    /\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?\b/i
+  );
+
+  return {
+    date: dateMatch ? dateMatch[1].trim() : null,
+    time: timeMatch ? timeMatch[0].trim() : null
+  };
+}
+
+function toPgDate(rawDate) {
+  if (!rawDate) return null;
+  const s = String(rawDate).trim();
+  if (!s) return null;
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return s;
+  }
+
+  const dmyMatch = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})$/);
+  if (dmyMatch) {
+    const day = dmyMatch[1].padStart(2, "0");
+    const month = dmyMatch[2].padStart(2, "0");
+    let year = dmyMatch[3];
+    if (year.length === 2) {
+      year = Number(year) >= 70 ? `19${year}` : `20${year}`;
+    }
+    return `${year}-${month}-${day}`;
+  }
+
+  const ymdSlashMatch = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
+  if (ymdSlashMatch) {
+    const year = ymdSlashMatch[1];
+    const month = ymdSlashMatch[2].padStart(2, "0");
+    const day = ymdSlashMatch[3].padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+
+  return s;
+}
+
+function parseSenderSms(message = "", fallbackSender = "") {
+  const clean = String(message || "").replace(/\s+/g, " ").trim();
+  if (!clean) return {};
+
+  const amtMatch = clean.match(
+    /\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i
+  );
+  const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, "")) : null;
+
+  const trxMatch = clean.match(
+    /\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i
+  );
+  const trx_id = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
+
+  const fromMatch = clean.match(
+    /\b(?:from|uddokta|a\/c)\s*[:\-]?\s*(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
+  );
+
+  const sender_account =
+    normalizeMobile((fromMatch && fromMatch[1]) || fallbackSender || "") || null;
+
+  const { date, time } = extractDateAndTime(clean);
+
+  return {
+    trx_id,
+    amount: Number.isFinite(amount) ? amount : null,
+    sender_account,
+    date,
+    time
+  };
+}
+
+function getSupabaseHeaders(serviceKey) {
+  return {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    "Content-Type": "application/json",
+    Prefer: "return=representation"
+  };
+}
+
+function parseJsonBody(rawBody) {
+  if (!rawBody) return {};
+  if (typeof rawBody === "string") {
+    try {
+      return JSON.parse(rawBody);
+    } catch (_) {
+      return {};
+    }
+  }
+  if (typeof rawBody === "object") {
+    return rawBody;
+  }
+  return {};
+}
+
+async function sbSelectByTrxId(baseUrl, serviceKey, trxId) {
+  const url = `${baseUrl}/rest/v1/payment_verifications?trx_id=eq.${encodeURIComponent(
+    trxId
+  )}&order=id.desc&select=*&limit=1`;
+
+  const res = await fetch(url, {
+    method: "GET",
+    headers: getSupabaseHeaders(serviceKey)
+  });
+
+  const data = await res.json().catch(() => []);
+  if (!res.ok) {
+    throw new Error(
+      data?.message || data?.error || `Supabase SELECT failed (${res.status})`
+    );
+  }
+  return Array.isArray(data) ? data : [];
+}
+
+async function sbInsert(baseUrl, serviceKey, rowObj) {
+  const url = `${baseUrl}/rest/v1/payment_verifications`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: getSupabaseHeaders(serviceKey),
+    body: JSON.stringify(rowObj)
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      data?.message || data?.error || `Supabase INSERT failed (${res.status})`
+    );
+  }
+  return Array.isArray(data) ? data[0] : data;
+}
+
+async function sbUpdate(baseUrl, serviceKey, id, patchObj) {
+  const url = `${baseUrl}/rest/v1/payment_verifications?id=eq.${encodeURIComponent(
+    id
+  )}`;
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: getSupabaseHeaders(serviceKey),
+    body: JSON.stringify(patchObj)
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      data?.message || data?.error || `Supabase UPDATE failed (${res.status})`
+    );
+  }
+  return Array.isArray(data) ? data[0] : data;
+}
 
 export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+  if (req.method !== "POST") {
+    return res.status(405).json({ ok: false, error: "Method Not Allowed" });
   }
 
-  if (!connectionString) {
-    return res.status(500).json({ ok: false, error: 'Database not configured' });
-  }
+  const supabaseUrl = String(process.env.SUPABASE_URL || "").replace(/\/+$/, "");
+  const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 
-  if (!process.env.SMS_WEBHOOK_SECRET) {
-    return res.status(500).json({ ok: false, error: 'Webhook secret not configured' });
-  }
-
-  const body = req.body || {};
-  const senderAccount = String(body.sender_account || body.senderAccount || '').trim();
-
-  if (!senderAccount) {
-    return res.status(400).json({
+  if (!supabaseUrl || !serviceKey) {
+    return res.status(500).json({
       ok: false,
-      error: 'Sender account is required for verification'
+      error: "SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not configured"
     });
   }
 
-  // অভ্যন্তরীণভাবে সার্ভার-টু-সার্ভার হেডার যুক্ত করা হচ্ছে
-  req.headers['x-webhook-secret'] = process.env.SMS_WEBHOOK_SECRET;
-  req.body = {
-    ...body,
-    role: 'sender',
-    sender_account: senderAccount,
-    senderAccount
-  };
+  try {
+    const body = parseJsonBody(req.body);
+    const rawMessage = body.message || body.sms || body.text || "";
+    const fallbackSender =
+      body.sender_account || body.senderAccount || body.dbFields?.sender_account || "";
 
-  return handlePaymentWebhook(req, res, pool);
+    const parsed = parseSenderSms(rawMessage, fallbackSender);
+
+    const trx_id = String(
+      body.trx_id || body.trxId || body.dbFields?.trx_id || parsed.trx_id || ""
+    )
+      .trim()
+      .toUpperCase();
+
+    if (!trx_id) {
+      return res.status(400).json({
+        ok: false,
+        error: "Transaction ID (trx_id) is required"
+      });
+    }
+
+    const payment_method = String(
+      body.payment_method ||
+        body.sender ||
+        detectChannel(body.sender || body.payment_method || "", rawMessage) ||
+        "bkash"
+    )
+      .trim()
+      .toLowerCase();
+
+    const sender_account =
+      normalizeMobile(fallbackSender || parsed.sender_account || "") || null;
+
+    const receiver_account =
+      normalizeMobile(
+        body.receiver_account ||
+          body.receiverAccount ||
+          body.dbFields?.receiver_account ||
+          ""
+      ) ||
+      DEFAULT_RECEIVERS[payment_method] ||
+      "01818589423";
+
+    const rawAmount =
+      body.amount !== undefined && body.amount !== null && body.amount !== ""
+        ? body.amount
+        : parsed.amount;
+
+    const amount =
+      rawAmount !== null && rawAmount !== undefined && String(rawAmount).trim() !== ""
+        ? Number(String(rawAmount).replace(/,/g, ""))
+        : null;
+
+    const sending_date = toPgDate(
+      body.sending_date || body.date || parsed.date || null
+    );
+
+    const sending_time =
+      body.sending_time || body.time || parsed.time || null;
+
+    const newRowPayload = {
+      payment_method,
+      trx_id,
+      sender_account,
+      receiver_account,
+      amount: Number.isFinite(amount) ? amount : null,
+      sending_date,
+      sending_time,
+      sender_submitted: true,
+      receiver_submitted: false,
+      status: "wait_for_admin_approval"
+    };
+
+    const existingRows = await sbSelectByTrxId(supabaseUrl, serviceKey, trx_id);
+
+    // ডাটাবেজে trx_id না থাকলে নতুন রো-তে ইনসার্ট হবে
+    if (existingRows.length === 0) {
+      const inserted = await sbInsert(supabaseUrl, serviceKey, newRowPayload);
+
+      return res.status(200).json({
+        ok: true,
+        matched: false,
+        insertedNewRow: true,
+        trx_id,
+        status: "wait_for_admin_approval",
+        notice: "Wait for Admin Approval",
+        id: inserted?.id ?? null
+      });
+    }
+
+    const row = existingRows[0];
+    const receiverAlreadySubmitted = Boolean(row.receiver_submitted);
+
+    const amountMatches =
+      row.amount === null ||
+      row.amount === undefined ||
+      amount === null ||
+      Number(row.amount) === Number(amount);
+
+    const channelMatches =
+      !row.payment_method ||
+      !payment_method ||
+      String(row.payment_method).toLowerCase() === payment_method;
+
+    // trx_id থাকলেও রিসিভার/অ্যামাউন্ট/চ্যানেল না মিললে নতুন রো-তে ইনসার্ট হবে
+    if (!receiverAlreadySubmitted || !amountMatches || !channelMatches) {
+      const inserted = await sbInsert(supabaseUrl, serviceKey, newRowPayload);
+
+      return res.status(200).json({
+        ok: true,
+        matched: false,
+        insertedNewRow: true,
+        trx_id,
+        status: "wait_for_admin_approval",
+        notice: "Wait for Admin Approval",
+        id: inserted?.id ?? null
+      });
+    }
+
+    // সব ম্যাচ করলে বিদ্যমান রো আপডেট করে verified করা হবে
+    const updated = await sbUpdate(supabaseUrl, serviceKey, row.id, {
+      sender_account: sender_account ?? row.sender_account,
+      receiver_account: row.receiver_account || receiver_account,
+      sending_date: sending_date ?? row.sending_date,
+      sending_time: sending_time ?? row.sending_time,
+      sender_submitted: true,
+      status: "verified",
+      verified_at: row.verified_at || new Date().toISOString()
+    });
+
+    return res.status(200).json({
+      ok: true,
+      matched: true,
+      insertedNewRow: false,
+      trx_id,
+      status: "verified",
+      notice: "Verified — পেমেন্ট সফলভাবে যাচাই হয়েছে।",
+      id: updated?.id ?? row.id
+    });
+  } catch (err) {
+    console.error("SUBMIT_PAYMENT_SMS_ERROR:", err);
+    return res.status(500).json({
+      ok: false,
+      error: "Database operation failed",
+      detail: err?.message || null
+    });
+  }
 }
