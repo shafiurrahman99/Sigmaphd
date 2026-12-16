@@ -801,8 +801,7 @@ async function callBackendApi(action, payload = {}) {
 }
 
 /* =========================================================================
- * ONLINE PAYMENT GATEWAY & UNIFIED PAYMENT SUCCESS HANDLER
- * (Creates accounts_master row + generates credentials + sends email)
+ * CENTRAL PAYMENT SUCCESS FLOW (Online Gateway & SMS Both Redirect Here)
  * ========================================================================= */
 async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0, meta = {}) {
     return {
@@ -845,11 +844,7 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
 
     const preview = amount > 0 ? { payableAmount: amount } : await refreshSingleLicensePreview();
     const gw = paymentData.gateway_ref
-        ? {
-            success: true,
-            gateway_ref: trxId,
-            payment_method: paymentMethod
-        }
+        ? { success: true, gateway_ref: trxId, payment_method: paymentMethod }
         : await triggerOnlinePaymentGateway('SINGLE_ID', preview.payableAmount || amount, {
             buyer_mobile: buyerMobile,
             trx_id: trxId
@@ -2282,7 +2277,7 @@ async function handleLandingBuySubmit(e) {
     }
 
     const preview = await refreshSingleLicensePreview();
-    const result = await onOnlinePaymentSuccess({
+    const result = await window.onOnlinePaymentSuccess({
         source: 'online_payment_gateway',
         buyer_name: name,
         buyer_mobile: mobile,
