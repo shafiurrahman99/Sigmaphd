@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { parsePaymentSms, normalizeMobile } from '../lib/payment-sms-parser.js';
+import { parsePaymentSms, normalizeMobile } from './parser-sms.js';
 
 const DEFINED_RECEIVERS = {
   bkash: normalizeMobile(process.env.RECEIVER_BKASH || '01818589423'),
@@ -27,19 +27,17 @@ function isStrictSenderMatch(storedSender, candidateSender) {
   const storedMasked = storedSender.includes('*');
   const candidateMasked = candidateSender.includes('*');
 
-  // ১. উভয় নাম্বারই আনমাস্ক হলে পুরো নাম্বার হুবহু মিলতে হবে
   if (!storedMasked && !candidateMasked) {
     return storedSender === candidateSender;
   }
 
-  // ২. মাস্কড নাম্বার হলে (যেমন ***650) ঠিক লাস্ট ৩ ডিজিট মিলবে
   const storedLast3 = getLastThreeDigits(storedSender);
   const candidateLast3 = getLastThreeDigits(candidateSender);
 
   return storedLast3.length === 3 && candidateLast3.length === 3 && storedLast3 === candidateLast3;
 }
 
-export async function handlePaymentWebhook(req, res, dbOrPool) {
+export async function handleManualSmsWebhook(req, res, dbOrPool) {
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
@@ -50,31 +48,84 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
     return res.status(401).json({ ok: false, error: 'Unauthorized' });
   }
 
-  const body = req.body || {};
+  const body =
+    typeof req.body === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(req.body);
+          } catch (_) {
+            return {};
+          }
+        })()
+      : req.body || {};
+
   const parsed = parsePaymentSms({
-    senderId: body.sender || body.senderId || body.from || '',
+    senderId: body.sender || body.senderId || body.payment_method || body.from || '',
     message: body.message || body.sms || body.text || '',
-    fallbackReceiver: body.receiverAccount || ''
+    role: body.role || '',
+    fallbackReceiver: body.receiverAccount || body.receiver_account || '',
+    fallbackSender: body.senderAccount || body.sender_account || ''
   });
 
-  if (!parsed.matched) {
-    return res.status(200).json({ ok: false, ignored: true, reason: parsed.reason });
+  const effectiveRole =
+    body.role === 'receiver' || body.role === 'sender'
+      ? body.role
+      : parsed.matched
+        ? parsed.role
+        : 'sender';
+
+  const paymentMethod =
+    body.payment_method || body.sender || (parsed.matched ? parsed.payment_method : 'bkash');
+
+  const trxId = String(
+    body.trx_id || body.trxId || body.dbFields?.trx_id || (parsed.matched ? parsed.trx_id : '')
+  )
+    .trim()
+    .toUpperCase();
+
+  const rawAmount =
+    body.amount !== undefined && body.amount !== null && body.amount !== ''
+      ? body.amount
+      : parsed.matched
+        ? parsed.amount
+        : null;
+  const amount = rawAmount !== null ? Number(String(rawAmount).replace(/,/g, '')) : NaN;
+
+  if (!trxId || !Number.isFinite(amount)) {
+    return res.status(400).json({
+      ok: false,
+      error: parsed.reason || 'Valid trx_id and amount are required'
+    });
   }
 
   const effectiveSender =
-    normalizeMobile(body.senderAccount || body.sender_account) || parsed.sender_account;
-  const expectedReceiver = DEFINED_RECEIVERS[parsed.payment_method];
-  const effectiveReceiver =
-    normalizeMobile(body.receiverAccount || body.receiver_account) ||
-    parsed.receiver_account ||
-    expectedReceiver;
+    normalizeMobile(
+      body.senderAccount ||
+        body.sender_account ||
+        body.dbFields?.sender_account ||
+        (parsed.matched ? parsed.sender_account : '')
+    ) || null;
 
-  if (!effectiveSender) {
-    return res.status(400).json({
-      ok: false,
-      error: 'Missing sender_account'
-    });
-  }
+  const expectedReceiver = DEFINED_RECEIVERS[paymentMethod];
+  const effectiveReceiver =
+    normalizeMobile(
+      body.receiverAccount ||
+        body.receiver_account ||
+        body.dbFields?.receiver_account ||
+        (parsed.matched ? parsed.receiver_account : '')
+    ) ||
+    expectedReceiver ||
+    null;
+
+  const date =
+    body.date ||
+    (effectiveRole === 'receiver' ? body.receiving_date : body.sending_date) ||
+    (parsed.matched ? parsed.date : null);
+
+  const time =
+    body.time ||
+    (effectiveRole === 'receiver' ? body.receiving_time : body.sending_time) ||
+    (parsed.matched ? parsed.time : null);
 
   if (
     expectedReceiver &&
@@ -84,7 +135,7 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
   ) {
     return res.status(200).json({
       ok: true,
-      trx_id: parsed.trx_id,
+      trx_id: trxId,
       status: 'not_matched',
       notice: 'Not Matched — রিসিভার অ্যাকাউন্ট নির্ধারিত নাম্বারের সাথে মিলেনি।'
     });
@@ -100,12 +151,11 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
       `SELECT * FROM payment_verifications
        WHERE payment_method = $1 AND trx_id = $2
        FOR UPDATE`,
-      [parsed.payment_method, parsed.trx_id]
+      [paymentMethod, trxId]
     );
 
-    // ১. আগে থেকে কোনো রো না থাকলে -> ১টি নতুন রো তৈরি হবে
     if (lockRes.rows.length === 0) {
-      const isSender = parsed.role === 'sender';
+      const isSender = effectiveRole === 'sender';
       const initialStatus = isSender ? 'wait_for_admin_approval' : 'wait_for_user_message';
 
       await client.query(
@@ -115,15 +165,15 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
           sender_submitted, receiver_submitted, status
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
         [
-          parsed.payment_method,
-          parsed.trx_id,
+          paymentMethod,
+          trxId,
           effectiveSender,
           effectiveReceiver,
-          parsed.amount,
-          isSender ? parsed.date : null,
-          isSender ? parsed.time : null,
-          isSender ? null : parsed.date,
-          isSender ? null : parsed.time,
+          amount,
+          isSender ? date : null,
+          isSender ? time : null,
+          isSender ? null : date,
+          isSender ? null : time,
           isSender,
           !isSender,
           initialStatus
@@ -133,30 +183,33 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
       if (usePool) await client.query('COMMIT');
       return res.status(200).json({
         ok: true,
-        trx_id: parsed.trx_id,
+        trx_id: trxId,
         status: initialStatus,
         notice: isSender ? 'Wait for Admin Approval' : 'Wait for Your Transaction Message'
       });
     }
 
-    // ২. রো আগে থেকেই থাকলে -> ওই একই রো চেক ও আপডেট হবে
     const row = lockRes.rows[0];
 
     if (row.status === 'verified') {
       if (usePool) await client.query('COMMIT');
       return res.status(200).json({
         ok: true,
-        trx_id: parsed.trx_id,
+        trx_id: trxId,
         status: 'duplicate',
         notice: 'Duplicate — এই TrxID ইতিমধ্যে ভেরিফাই করা হয়েছে।'
       });
     }
 
-    const amountMatches = Number(row.amount) === Number(parsed.amount);
-    const senderMatches = isStrictSenderMatch(row.sender_account, effectiveSender);
+    const amountMatches = Number(row.amount) === Number(amount);
+    const senderMatches =
+      !effectiveSender || !row.sender_account
+        ? true
+        : isStrictSenderMatch(row.sender_account, effectiveSender);
     const receiverMatches =
       !effectiveReceiver ||
       effectiveReceiver.includes('*') ||
+      !row.receiver_account ||
       row.receiver_account === effectiveReceiver;
 
     if (!amountMatches || !senderMatches || !receiverMatches) {
@@ -169,35 +222,32 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
       await client.query(
         `UPDATE payment_verifications
          SET status = 'not_matched',
-             mismatch_reason = $1,
-             sender_submitted = CASE WHEN $2 = 'sender' THEN TRUE ELSE sender_submitted END,
-             receiver_submitted = CASE WHEN $2 = 'receiver' THEN TRUE ELSE receiver_submitted END,
-             updated_at = NOW()
-         WHERE id = $3`,
-        [reason, parsed.role, row.id]
+             sender_submitted = CASE WHEN $1 = 'sender' THEN TRUE ELSE sender_submitted END,
+             receiver_submitted = CASE WHEN $1 = 'receiver' THEN TRUE ELSE receiver_submitted END
+         WHERE id = $2`,
+        [effectiveRole, row.id]
       );
 
       if (usePool) await client.query('COMMIT');
       return res.status(200).json({
         ok: true,
-        trx_id: parsed.trx_id,
+        trx_id: trxId,
         status: 'not_matched',
         notice: `Not Matched — ${reason}`
       });
     }
 
-    const nextSenderSubmitted = row.sender_submitted || parsed.role === 'sender';
-    const nextReceiverSubmitted = row.receiver_submitted || parsed.role === 'receiver';
+    const nextSenderSubmitted = Boolean(row.sender_submitted) || effectiveRole === 'sender';
+    const nextReceiverSubmitted = Boolean(row.receiver_submitted) || effectiveRole === 'receiver';
     const canVerify = nextSenderSubmitted && nextReceiverSubmitted;
     const nextStatus = canVerify
       ? 'verified'
-      : parsed.role === 'sender'
+      : effectiveRole === 'sender'
         ? 'wait_for_admin_approval'
         : 'wait_for_user_message';
 
-    // আনমাস্ক নাম্বার পেলে সেটি রো-তে সংরক্ষণ করা হবে
     const resolvedSender =
-      row.sender_account.includes('*') && !effectiveSender.includes('*')
+      effectiveSender && (!row.sender_account || (row.sender_account.includes('*') && !effectiveSender.includes('*')))
         ? effectiveSender
         : row.sender_account;
 
@@ -205,23 +255,21 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
       `UPDATE payment_verifications
        SET sender_account = $1,
            receiver_account = COALESCE($2, receiver_account),
-           sending_date = CASE WHEN $3 = 'sender' THEN $4 ELSE sending_date END,
-           sending_time = CASE WHEN $3 = 'sender' THEN $5 ELSE sending_time END,
-           receiving_date = CASE WHEN $3 = 'receiver' THEN $4 ELSE receiving_date END,
-           receiving_time = CASE WHEN $3 = 'receiver' THEN $5 ELSE receiving_time END,
+           sending_date = CASE WHEN $3 = 'sender' THEN COALESCE($4, sending_date) ELSE sending_date END,
+           sending_time = CASE WHEN $3 = 'sender' THEN COALESCE($5, sending_time) ELSE sending_time END,
+           receiving_date = CASE WHEN $3 = 'receiver' THEN COALESCE($4, receiving_date) ELSE receiving_date END,
+           receiving_time = CASE WHEN $3 = 'receiver' THEN COALESCE($5, receiving_time) ELSE receiving_time END,
            sender_submitted = $6,
            receiver_submitted = $7,
            status = $8,
-           mismatch_reason = NULL,
-           updated_at = NOW(),
            verified_at = CASE WHEN $8 = 'verified' THEN NOW() ELSE verified_at END
        WHERE id = $9`,
       [
         resolvedSender,
         effectiveReceiver,
-        parsed.role,
-        parsed.date,
-        parsed.time,
+        effectiveRole,
+        date,
+        time,
         nextSenderSubmitted,
         nextReceiverSubmitted,
         nextStatus,
@@ -232,7 +280,7 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
     if (usePool) await client.query('COMMIT');
     return res.status(200).json({
       ok: true,
-      trx_id: parsed.trx_id,
+      trx_id: trxId,
       status: nextStatus,
       notice:
         nextStatus === 'verified'
@@ -243,8 +291,12 @@ export async function handlePaymentWebhook(req, res, dbOrPool) {
     });
   } catch (err) {
     if (usePool) await client.query('ROLLBACK');
-    console.error('Payment webhook transaction error:', err);
-    return res.status(500).json({ ok: false, error: 'Database transaction failed' });
+    console.error('Manual SMS webhook error:', err);
+    return res.status(500).json({
+      ok: false,
+      error: 'Database transaction failed',
+      detail: err?.message || null
+    });
   } finally {
     if (usePool) client.release();
   }
