@@ -131,4 +131,228 @@
     }
 
     function detectRole(text) {
-      const lower = String(text || '').to
+      const lower = String(text || '').toLowerCase();
+      const isReceiver =
+        /\breceived\b/.test(lower) ||
+        /\bcash\s*in\s*received\b/.test(lower) ||
+        (/\bcash\s*in\b/.test(lower) && /\bsuccessful\b/.test(lower));
+      return isReceiver ? 'receiver' : 'sender';
+    }
+
+    function parseSms(rawMessage) {
+      const clean = String(rawMessage || '').replace(/\s+/g, ' ').trim();
+      if (!clean) return { matched: false, reason: 'Empty SMS' };
+
+      const payment_method = detectChannel(clean);
+      const role = detectRole(clean);
+
+      const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+      const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null;
+
+      const trxMatch = clean.match(/\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
+      const trx_id = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
+
+      const fromMatch = clean.match(/\b(?:from|uddokta)\s*[:\-]?\s*(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i);
+      const toMatch = clean.match(/\bto\s+(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i);
+
+      const sender_account = normalizeMobile((fromMatch && fromMatch[1]) || '') || null;
+      const receiver_account = normalizeMobile((toMatch && toMatch[1]) || '') || null;
+
+      const dateMatch = clean.match(/\b(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})\b/);
+      const timeMatch = clean.match(/\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?\b/i);
+
+      const date = dateMatch ? dateMatch[1].trim() : null;
+      const time = timeMatch ? timeMatch[0].trim() : null;
+
+      const account =
+        role === 'receiver'
+          ? (sender_account || receiver_account || '')
+          : (receiver_account || sender_account || '');
+
+      const matched = Boolean(trx_id && Number.isFinite(amount) && amount !== null);
+
+      return {
+        matched,
+        reason: matched ? 'OK' : 'Could not extract TrxID or Amount',
+        payment_method,
+        role,
+        amount,
+        trx_id,
+        sender_account,
+        receiver_account,
+        account,
+        date,
+        time,
+        dbFields: {
+          payment_method,
+          trx_id,
+          sender_account,
+          receiver_account,
+          amount,
+          sending_date: role === 'sender' ? date : null,
+          sending_time: role === 'sender' ? time : null,
+          receiving_date: role === 'receiver' ? date : null,
+          receiving_time: role === 'receiver' ? time : null,
+          sender_submitted: role === 'sender',
+          receiver_submitted: role === 'receiver',
+          status: role === 'sender' ? 'wait_for_admin_approval' : 'wait_for_user_message'
+        }
+      };
+    }
+
+    function clearPickedFields() {
+      const ids = ['pickedAmount', 'pickedTrxId', 'pickedAccount', 'pickedDate', 'pickedTime'];
+      ids.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      const badge = document.getElementById('smsExtractBadge');
+      if (badge) {
+        badge.className = 'text-[10px] font-mono text-slate-400';
+        badge.textContent = 'Waiting for SMS';
+      }
+    }
+
+    function runAutoFill() {
+      const box = document.getElementById('smsInputBox');
+      const badge = document.getElementById('smsExtractBadge');
+      const text = (box?.value || '').trim();
+
+      if (!text) {
+        clearPickedFields();
+        return null;
+      }
+
+      const parsed = parseSms(text);
+      const chEl = document.getElementById('smsChannelSelect');
+      const roleEl = document.getElementById('smsRoleSelect');
+      const amtEl = document.getElementById('pickedAmount');
+      const trxEl = document.getElementById('pickedTrxId');
+      const accEl = document.getElementById('pickedAccount');
+      const dateEl = document.getElementById('pickedDate');
+      const timeEl = document.getElementById('pickedTime');
+
+      if (chEl && parsed.payment_method) chEl.value = parsed.payment_method;
+      if (roleEl && parsed.role) roleEl.value = parsed.role;
+      if (amtEl) amtEl.value = parsed.amount ?? '';
+      if (trxEl) trxEl.value = parsed.trx_id || '';
+      if (accEl) accEl.value = parsed.account || '';
+      if (dateEl) dateEl.value = parsed.date || '';
+      if (timeEl) timeEl.value = parsed.time || '';
+
+      if (badge) {
+        if (parsed.matched) {
+          badge.className = 'text-[10px] font-mono text-emerald-400';
+          badge.textContent = `Auto-Filled (${parsed.role})`;
+        } else {
+          badge.className = 'text-[10px] font-mono text-amber-400';
+          badge.textContent = parsed.reason;
+        }
+      }
+
+      return parsed;
+    }
+
+    async function handlePasteClick() {
+      const box = document.getElementById('smsInputBox');
+      const out = document.getElementById('smsBackendResult');
+      if (!box) return;
+      box.focus();
+
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+          const clipText = await navigator.clipboard.readText();
+          if (clipText && clipText.trim()) {
+            box.value = clipText.trim();
+            runAutoFill();
+            if (out) out.textContent = 'ক্লিপবোর্ড থেকে SMS পেস্ট ও অটো-ফিলআপ হয়েছে।';
+            return;
+          }
+        }
+      } catch (_) {}
+
+      // ক্লিপবোর্ড পারমিশন ব্লক থাকলে বক্সে পেস্ট করলেই runAutoFill চলবে
+      runAutoFill();
+      if (out) {
+        out.textContent = 'ব্রাউজার ক্লিপবোর্ড পারমিশন দেয়নি—বক্সে Long-Press / Ctrl+V দিয়ে পেস্ট করলে অটো-ফিলআপ হবে।';
+      }
+    }
+
+    function handleClearClick() {
+      const box = document.getElementById('smsInputBox');
+      const out = document.getElementById('smsBackendResult');
+      if (box) {
+        box.value = '';
+        box.focus();
+      }
+      clearPickedFields();
+      if (out) out.textContent = 'SMS বক্স ও ফিল্ড ক্লিয়ার করা হয়েছে।';
+    }
+
+    async function handleSubmitSms() {
+      const box = document.getElementById('smsInputBox');
+      const btn = document.getElementById('sendSmsBtn');
+      const out = document.getElementById('smsBackendResult');
+      const rawMessage = (box?.value || '').trim();
+
+      if (!rawMessage) {
+        if (out) out.textContent = 'Error: আগে SMS বক্সে মেসেজ দিন।';
+        return;
+      }
+
+      const parsed = runAutoFill();
+      const role = document.getElementById('smsRoleSelect')?.value || parsed?.role || 'sender';
+      const payment_method = document.getElementById('smsChannelSelect')?.value || parsed?.payment_method || 'bkash';
+      const accountVal = (document.getElementById('pickedAccount')?.value || '').trim() || undefined;
+      const amountVal = (document.getElementById('pickedAmount')?.value || '').trim();
+      const trxVal = (document.getElementById('pickedTrxId')?.value || '').trim() || undefined;
+      const dateVal = (document.getElementById('pickedDate')?.value || '').trim() || undefined;
+      const timeVal = (document.getElementById('pickedTime')?.value || '').trim() || undefined;
+
+      if (btn) btn.disabled = true;
+      if (out) out.textContent = 'ব্যাকএন্ডে পাঠানো হচ্ছে...';
+
+      try {
+        const payload = {
+          role,
+          sender: payment_method,
+          payment_method,
+          sender_account: role === 'sender' ? accountVal : parsed?.sender_account || undefined,
+          receiver_account: role === 'receiver' ? parsed?.receiver_account || undefined : accountVal,
+          amount: amountVal ? Number(amountVal) : parsed?.amount,
+          trx_id: trxVal || parsed?.trx_id,
+          date: dateVal || parsed?.date,
+          time: timeVal || parsed?.time,
+          message: rawMessage,
+          dbFields: parsed?.dbFields
+        };
+
+        const res = await fetch('/api/submit-payment-sms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (out) {
+          out.textContent = JSON.stringify({ httpStatus: res.status, ...data }, null, 2);
+        }
+      } catch (err) {
+        if (out) {
+          out.textContent = JSON.stringify({ error: err.message || 'Request failed' }, null, 2);
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const box = document.getElementById('smsInputBox');
+      box?.addEventListener('input', runAutoFill);
+      box?.addEventListener('change', runAutoFill);
+      box?.addEventListener('paste', () => setTimeout(runAutoFill, 0));
+      runAutoFill();
+    });
+  </script>
+</body>
+</html>
