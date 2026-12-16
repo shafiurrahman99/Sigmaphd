@@ -2,7 +2,6 @@ export function normalizeMobile(raw) {
   if (!raw) return '';
   let s = String(raw).trim();
 
-  // মাস্কড নাম্বার যেমন ***650 বা ***1234 থাকলে ঠিক রাখবে
   if (s.includes('*')) {
     return s.replace(/\s+/g, '').toUpperCase();
   }
@@ -13,7 +12,7 @@ export function normalizeMobile(raw) {
   return s;
 }
 
-function detectChannel(senderId = '', text = '') {
+export function detectChannel(senderId = '', text = '') {
   const combined = `${senderId || ''} ${text || ''}`.toLowerCase();
   if (combined.includes('nagad') || combined.includes('uddokta')) return 'nagad';
   if (
@@ -28,19 +27,7 @@ function detectChannel(senderId = '', text = '') {
   return 'bkash';
 }
 
-function extractDateAndTime(text = '') {
-  const dateMatch = text.match(/\b(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})\b/);
-  const timeMatch = text.match(
-    /\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?\b/i
-  );
-
-  return {
-    date: dateMatch ? dateMatch[1].trim() : null,
-    time: timeMatch ? timeMatch[0].trim() : null
-  };
-}
-
-function detectRole(text = '', explicitRole = '') {
+export function detectRole(text = '', explicitRole = '') {
   const cleanRole = String(explicitRole || '').trim().toLowerCase();
   if (cleanRole === 'receiver' || cleanRole === 'sender') {
     return cleanRole;
@@ -55,15 +42,18 @@ function detectRole(text = '', explicitRole = '') {
   return isReceiver ? 'receiver' : 'sender';
 }
 
-/**
- * SMS থেকে মূল তথ্য বের করে
- * @param {Object} input
- * @param {string} [input.senderId]
- * @param {string} input.message
- * @param {string} [input.role]
- * @param {string} [input.fallbackReceiver]
- * @param {string} [input.fallbackSender]
- */
+export function extractDateAndTime(text = '') {
+  const dateMatch = text.match(/\b(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})\b/);
+  const timeMatch = text.match(
+    /\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?\b/i
+  );
+
+  return {
+    date: dateMatch ? dateMatch[1].trim() : null,
+    time: timeMatch ? timeMatch[0].trim() : null
+  };
+}
+
 export function parsePaymentSms({
   senderId = '',
   message = '',
@@ -79,15 +69,12 @@ export function parsePaymentSms({
   const payment_method = detectChannel(senderId, clean);
   const role = detectRole(clean, explicitRole);
 
-  // ১. Amount (যেমন Tk 110.00 বা Tk 5,100.00 বা BDT 500)
   const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
   const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null;
 
-  // ২. TrxID / TxnID
   const trxMatch = clean.match(/\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
   const trx_id = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
 
-  // ৩. From / Uddokta ও To নাম্বার
   const fromMatch = clean.match(
     /\b(?:from|uddokta)\s*[:\-]?\s*(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
   );
@@ -101,7 +88,6 @@ export function parsePaymentSms({
   const receiver_account =
     normalizeMobile((toMatch && toMatch[1]) || fallbackReceiver || '') || null;
 
-  // ৪. Date ও Time
   const { date, time } = extractDateAndTime(clean);
 
   if (!trx_id || !Number.isFinite(amount) || amount === null) {
@@ -111,7 +97,6 @@ export function parsePaymentSms({
     };
   }
 
-  // ১৫ কলামের payment_verifications টেবিল অনুযায়ী ম্যাপ করা ফিল্ড
   const dbFields = {
     payment_method,
     trx_id,
@@ -141,44 +126,7 @@ export function parsePaymentSms({
   };
 }
 
-/**
- * ব্রাউজার ফর্ম/ইনপুট এলিমেন্টগুলোতে পার্স করা ডেটা অটো-ফিলাপ করার হেল্পার
- * @param {string} rawMessage
- * @param {Object} elements - ব্রাউজারের DOM ইনপুট/স্প্যান রেফারেন্স
- */
-export function fillFormFromSms(rawMessage, elements = {}) {
-  const parsed = parsePaymentSms({ message: rawMessage });
-
-  if (!parsed.matched) {
-    return parsed;
-  }
-
-  const setVal = (el, val) => {
-    if (!el) return;
-    if ('value' in el) el.value = val ?? '';
-    else el.textContent = val ?? '';
-  };
-
-  setVal(elements.channelEl, parsed.payment_method);
-  setVal(elements.roleEl, parsed.role);
-  setVal(elements.amountEl, parsed.amount);
-  setVal(elements.trxIdEl, parsed.trx_id);
-  setVal(
-    elements.accountEl,
-    parsed.role === 'receiver'
-      ? parsed.sender_account || parsed.receiver_account || ''
-      : parsed.receiver_account || parsed.sender_account || ''
-  );
-  setVal(elements.dateEl, parsed.date || '');
-  setVal(elements.timeEl, parsed.time || '');
-
-  return parsed;
-}
-
-/**
- * ব্রাউজার থেকে সরাসরি /api/submit-payment-sms ব্যাকএন্ডে পাঠানোর হেল্পার
- */
-export async function submitParsedSmsToDatabase(rawMessage, extraPayload = {}, endpoint = '/api/submit-payment-sms') {
+export async function sendSmsToBackend(rawMessage, extraPayload = {}, endpoint = '/api/submit-payment-sms') {
   const parsed = parsePaymentSms({
     message: rawMessage,
     role: extraPayload.role,
@@ -186,32 +134,24 @@ export async function submitParsedSmsToDatabase(rawMessage, extraPayload = {}, e
     fallbackSender: extraPayload.sender_account
   });
 
-  if (!parsed.matched) {
-    return {
-      ok: false,
-      error: parsed.reason || 'SMS parse failed',
-      parsed
-    };
-  }
-
-  const body = {
-    role: extraPayload.role || parsed.role,
-    sender: extraPayload.payment_method || parsed.payment_method,
-    payment_method: extraPayload.payment_method || parsed.payment_method,
-    trx_id: extraPayload.trx_id || parsed.trx_id,
-    sender_account: extraPayload.sender_account ?? parsed.sender_account,
-    receiver_account: extraPayload.receiver_account ?? parsed.receiver_account,
-    amount: extraPayload.amount ?? parsed.amount,
-    date: extraPayload.date ?? parsed.date,
-    time: extraPayload.time ?? parsed.time,
+  const payload = {
+    role: extraPayload.role || parsed.role || 'sender',
+    sender: extraPayload.payment_method || parsed.payment_method || 'bkash',
+    payment_method: extraPayload.payment_method || parsed.payment_method || 'bkash',
+    trx_id: extraPayload.trx_id || parsed.trx_id || undefined,
+    sender_account: extraPayload.sender_account ?? parsed.sender_account ?? undefined,
+    receiver_account: extraPayload.receiver_account ?? parsed.receiver_account ?? undefined,
+    amount: extraPayload.amount ?? parsed.amount ?? undefined,
+    date: extraPayload.date ?? parsed.date ?? undefined,
+    time: extraPayload.time ?? parsed.time ?? undefined,
     message: rawMessage,
-    dbFields: parsed.dbFields
+    dbFields: parsed.matched ? parsed.dbFields : undefined
   };
 
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
+    body: JSON.stringify(payload)
   });
 
   const data = await res.json().catch(() => ({}));
