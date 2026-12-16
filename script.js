@@ -1,6 +1,6 @@
 /* =========================================================
    Sigma PhD / Multi-Tenant Business System - Full script.js
-   Sustained core workflows + SMS Verification + Cumulative Payment
+   Auto-bound Login + Core Workflows + SMS & Cumulative Payment
    ========================================================= */
 
 const PROXY_ENDPOINT = '/api/root-proxy';
@@ -34,7 +34,9 @@ const AppState = {
     pendingValidity: [],
     validityCart: [],
     useCouponWallet: false,
-    lastVerifiedPayment: null
+    lastVerifiedPayment: null,
+    _pendingSmsNextStep: null,
+    _pendingSmsExpectedAmount: 0
 };
 
 /* ------------------------- Utility Helpers ------------------------- */
@@ -62,14 +64,25 @@ function todayIso() {
 }
 
 function setStatusBanner(message, isError = false) {
+    const text = String(message || '').trim();
+    if (!text) return;
+
     const el =
         document.getElementById('status-banner') ||
         document.getElementById('system-status') ||
+        document.getElementById('login-status') ||
         document.querySelector('[data-status-banner]');
-    if (!el) return;
-    el.textContent = String(message || '');
-    el.classList.toggle('is-error', Boolean(isError));
-    el.classList.toggle('is-success', !isError && Boolean(message));
+
+    if (el) {
+        el.textContent = text;
+        el.style.display = 'block';
+        el.classList.toggle('is-error', Boolean(isError));
+        el.classList.toggle('is-success', !isError);
+    }
+
+    if (isError) {
+        console.warn('[SigmaPhD Notice]:', text);
+    }
 }
 
 function getAuthToken() {
@@ -174,21 +187,32 @@ async function callBackendApi(action, payload = {}, overrideCompanyId = null) {
         headers.Authorization = `Bearer ${token}`;
     }
 
-    const res = await fetch(PROXY_ENDPOINT, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-            action,
-            company_id: cid,
-            payload
-        })
-    });
+    let res;
+    try {
+        res = await fetch(PROXY_ENDPOINT, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                action,
+                company_id: cid,
+                payload
+            })
+        });
+    } catch (netErr) {
+        return {
+            success: false,
+            message: 'সার্ভারের সাথে সংযোগ করা যাচ্ছে না। নেটওয়ার্ক বা রাউট চেক করুন।'
+        };
+    }
 
     let data = null;
     try {
         data = await res.json();
     } catch (_) {
-        data = { success: false, message: 'সার্ভার থেকে অপ্রত্যাশিত রেসপন্স এসেছে।' };
+        data = {
+            success: false,
+            message: `সার্ভার থেকে অপ্রত্যাশিত রেসপন্স এসেছে (HTTP ${res.status})।`
+        };
     }
 
     if (data && typeof data.cumulative_paid_amount === 'number') {
@@ -207,7 +231,7 @@ async function callBackendApi(action, payload = {}, overrideCompanyId = null) {
     }
 
     if (!res.ok && !data.message) {
-        data.message = `Request failed with status ${res.status}`;
+        data.message = data.error || `Request failed with status ${res.status}`;
     }
 
     return data;
@@ -362,7 +386,7 @@ async function runPaymentWithManualSmsFallback({
             return { success: true, mode: 'ONLINE_GATEWAY', payment: paymentPayload, data: gwRes };
         }
     } catch (_) {
-        // Gateway failed or cancelled; fall back to manual bKash / Nagad / Rocket SMS
+        // Fallback to manual SMS verification
     }
 
     if (typeof onManualFallbackRequired === 'function') {
@@ -420,17 +444,45 @@ function renderUserSessionInfo() {
             ? new Date(AppState.user.validity_expires_at).toLocaleDateString('bn-BD')
             : '-';
     }
+
+    const loginWrapper =
+        document.getElementById('login-section') ||
+        document.getElementById('auth-section') ||
+        document.querySelector('[data-auth-panel]');
+    const dashWrapper =
+        document.getElementById('dashboard-section') ||
+        document.getElementById('app-dashboard') ||
+        document.querySelector('[data-dashboard-panel]');
+
+    const isLoggedIn = Boolean(AppState.sessionToken || AppState.adminToken);
+    if (loginWrapper && dashWrapper) {
+        loginWrapper.style.display = isLoggedIn ? 'none' : 'block';
+        dashWrapper.style.display = isLoggedIn ? 'block' : 'none';
+    }
 }
 
-async function handleUserLogin(userName, password) {
-    const res = await callBackendApi('authenticate_user', {
-        user_name: String(userName || '').trim(),
-        password: String(password || '').trim()
-    });
+async function handleUserLogin(userName, password, companyId = null) {
+    const cleanUser = String(userName || '').trim();
+    const cleanPass = String(password || '').trim();
+    if (!cleanUser || !cleanPass) {
+        setStatusBanner('ইউজারনেম এবং পাসওয়ার্ড দিন।', true);
+        return { success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড দিন।' };
+    }
+
+    const res = await callBackendApi(
+        'authenticate_user',
+        {
+            user_name: cleanUser,
+            password: cleanPass
+        },
+        companyId
+    );
+
     if (!res?.success) {
-        setStatusBanner(res?.message || 'লগইন ব্যর্থ হয়েছে।', true);
+        setStatusBanner(res?.message || 'ভুল ইউজারনেম অথবা পাসওয়ার্ড!', true);
         return res;
     }
+
     saveSession(res.session_token, res.user, false);
     setStatusBanner('সফলভাবে লগইন হয়েছে।', false);
 
@@ -442,15 +494,28 @@ async function handleUserLogin(userName, password) {
     return res;
 }
 
-async function handleAdminLogin(username, password) {
-    const res = await callBackendApi('auth_login', {
-        username: String(username || '').trim(),
-        password: String(password || '').trim()
-    });
+async function handleAdminLogin(username, password, companyId = null) {
+    const cleanAdmin = String(username || '').trim();
+    const cleanPass = String(password || '').trim();
+    if (!cleanAdmin || !cleanPass) {
+        setStatusBanner('অ্যাডমিন আইডি এবং পাসওয়ার্ড দিন।', true);
+        return { success: false, message: 'অ্যাডমিন আইডি এবং পাসওয়ার্ড দিন।' };
+    }
+
+    const res = await callBackendApi(
+        'auth_login',
+        {
+            username: cleanAdmin,
+            password: cleanPass
+        },
+        companyId
+    );
+
     if (!res?.success) {
-        setStatusBanner(res?.message || 'অ্যাডমিন লগইন ব্যর্থ হয়েছে।', true);
+        setStatusBanner(res?.message || 'ভুল অ্যাডমিন আইডি বা পাসওয়ার্ড!', true);
         return res;
     }
+
     AppState.adminRole = res.role || 'SuperAdmin';
     sessionStorage.setItem(STORAGE_KEYS.ADMIN_ROLE, AppState.adminRole);
     localStorage.setItem(STORAGE_KEYS.ADMIN_ROLE, AppState.adminRole);
@@ -458,6 +523,27 @@ async function handleAdminLogin(username, password) {
     setStatusBanner('অ্যাডমিন সেশন সক্রিয় হয়েছে।', false);
     await fetchAdminQueues();
     return res;
+}
+
+async function handleSmartLogin(identifier, password, mode = 'auto', companyId = null) {
+    const cleanId = String(identifier || '').trim();
+    const cleanPass = String(password || '').trim();
+
+    if (mode === 'admin') {
+        return handleAdminLogin(cleanId, cleanPass, companyId);
+    }
+    if (mode === 'user') {
+        return handleUserLogin(cleanId, cleanPass, companyId);
+    }
+
+    const userRes = await handleUserLogin(cleanId, cleanPass, companyId);
+    if (userRes?.success) return userRes;
+
+    const adminRes = await handleAdminLogin(cleanId, cleanPass, companyId);
+    if (adminRes?.success) return adminRes;
+
+    setStatusBanner(userRes?.message || adminRes?.message || 'আইডি বা পাসওয়ার্ড সঠিক নয়।', true);
+    return userRes;
 }
 
 async function handleRecoverPassword(userName, buyerMobile) {
@@ -816,7 +902,80 @@ function renderAdminApprovals() {
     }
 }
 
-/* ------------------------- Radio Navigation & DOM Wiring ------------------------- */
+/* ------------------------- Auto Login & DOM Wiring ------------------------- */
+
+function findLoginInputs(scope = document) {
+    const userInput =
+        scope.querySelector('#login-username, #user_name, #username, [name="user_name"], [name="username"]') ||
+        scope.querySelector('input[type="text"]');
+    const passInput =
+        scope.querySelector('#login-password, #password, [name="password"]') ||
+        scope.querySelector('input[type="password"]');
+    const companyInput =
+        scope.querySelector('#login-company-id, #company_id, [name="company_id"]');
+
+    return {
+        identifier: userInput ? String(userInput.value || '').trim() : '',
+        password: passInput ? String(passInput.value || '').trim() : '',
+        companyId: companyInput ? String(companyInput.value || '').trim() : null
+    };
+}
+
+function bindLoginHandlers() {
+    document.addEventListener('submit', async (e) => {
+        const form = e.target;
+        if (!(form instanceof HTMLFormElement)) return;
+
+        const isLoginForm =
+            form.matches('#login-form, #auth-form, #admin-login-form, [data-login-form]') ||
+            Boolean(form.querySelector('input[type="password"]'));
+
+        if (!isLoginForm) return;
+        e.preventDefault();
+
+        const { identifier, password, companyId } = findLoginInputs(form);
+        const mode = form.matches('#admin-login-form') || form.dataset.loginMode === 'admin'
+            ? 'admin'
+            : form.dataset.loginMode === 'user'
+                ? 'user'
+                : 'auto';
+
+        await handleSmartLogin(identifier, password, mode, companyId);
+    });
+
+    document.addEventListener('click', async (e) => {
+        const btn = e.target.closest(
+            '#login-btn, #user-login-btn, #admin-login-btn, button[data-action="login"], button[data-login]'
+        );
+        if (!btn) return;
+
+        const form = btn.closest('form');
+        if (form) {
+            return; // Handled by submit listener
+        }
+
+        e.preventDefault();
+        const container =
+            btn.closest('#login-section, #auth-section, .login-box, .auth-box') || document;
+        const { identifier, password, companyId } = findLoginInputs(container);
+
+        const mode = btn.id === 'admin-login-btn' || btn.dataset.loginMode === 'admin'
+            ? 'admin'
+            : btn.id === 'user-login-btn' || btn.dataset.loginMode === 'user'
+                ? 'user'
+                : 'auto';
+
+        await handleSmartLogin(identifier, password, mode, companyId);
+    });
+
+    document.addEventListener('click', (e) => {
+        const logoutBtn = e.target.closest('#logout-btn, [data-action="logout"]');
+        if (!logoutBtn) return;
+        e.preventDefault();
+        clearSession();
+        setStatusBanner('লগআউট সম্পন্ন হয়েছে।', false);
+    });
+}
 
 function bindRadioNavigation() {
     const radios = document.querySelectorAll('input[type="radio"][name="nav_section"], input[type="radio"][data-nav-target]');
@@ -884,6 +1043,9 @@ function bindDelegatedActions() {
 /* Expose hooks so existing HTML / gateway triggers can connect seamlessly */
 window.SigmaPaymentHooks = {
     callBackendApi,
+    handleUserLogin,
+    handleAdminLogin,
+    handleSmartLogin,
     submitManualPaymentSms,
     runPaymentWithManualSmsFallback,
     updateCumulativePaymentDisplay,
@@ -895,6 +1057,7 @@ window.SigmaPaymentHooks = {
 document.addEventListener('DOMContentLoaded', async () => {
     restoreSession();
     renderUserSessionInfo();
+    bindLoginHandlers();
     bindRadioNavigation();
     bindManualSmsForm();
     bindDelegatedActions();
