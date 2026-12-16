@@ -44,16 +44,16 @@
       </div>
     </div>
 
-    <!-- SMS Text Box + Paste Button -->
+    <!-- SMS Text Box + Paste & Clear Buttons -->
     <div class="space-y-1.5">
       <div class="flex items-center justify-between">
         <label for="smsInputBox" class="text-slate-400 font-bengali">SMS মেসেজ বক্স *</label>
         <div class="flex items-center gap-1.5">
-          <button type="button" id="pasteSmsBtn"
+          <button type="button" id="pasteSmsBtn" onclick="handlePasteClick()"
             class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-2.5 rounded-lg text-[11px] cursor-pointer transition active:scale-95">
             Paste
           </button>
-          <button type="button" id="clearSmsBtn"
+          <button type="button" id="clearSmsBtn" onclick="handleClearClick()"
             class="bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold py-1 px-2 rounded-lg text-[11px] cursor-pointer transition">
             Clear
           </button>
@@ -63,7 +63,7 @@
         class="w-full bg-[#080a0f] border border-slate-700 focus:border-emerald-500 rounded-xl p-3 text-slate-100 text-xs outline-none transition"></textarea>
     </div>
 
-    <!-- Auto-Filled Fields (According to payment-sms-parser.js) -->
+    <!-- Auto-Filled Fields -->
     <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
       <div class="flex items-center justify-between border-b border-slate-800/80 pb-1.5">
         <span class="font-bold text-sky-400 text-[11px] font-bengali">অটো-ফিলআপ ফিল্ডসমূহ</span>
@@ -103,7 +103,7 @@
       </div>
     </div>
 
-    <button type="button" id="sendSmsBtn"
+    <button type="button" id="sendSmsBtn" onclick="handleSubmitSms()"
       class="w-full bg-[#0fa968] hover:bg-[#0c8e57] text-slate-950 font-extrabold py-3 px-4 rounded-xl text-xs sm:text-sm cursor-pointer transition active:scale-[0.99]">
       Submit to Backend
     </button>
@@ -111,135 +111,24 @@
     <pre id="smsBackendResult" class="bg-[#080a0f] border border-slate-800 rounded-xl p-3 text-[11px] text-sky-300 font-mono whitespace-pre-wrap min-h-[42px]">SMS পেস্ট করে Submit to Backend চাপুন।</pre>
   </div>
 
-  <script type="module">
-    import { fillFormFromSms, submitParsedSmsToDatabase } from './lib/payment-sms-parser.js';
-
-    const smsInputBox = document.getElementById('smsInputBox');
-    const pasteSmsBtn = document.getElementById('pasteSmsBtn');
-    const clearSmsBtn = document.getElementById('clearSmsBtn');
-    const sendSmsBtn = document.getElementById('sendSmsBtn');
-    const badgeEl = document.getElementById('smsExtractBadge');
-    const outEl = document.getElementById('smsBackendResult');
-
-    const formElements = {
-      channelEl: document.getElementById('smsChannelSelect'),
-      roleEl: document.getElementById('smsRoleSelect'),
-      amountEl: document.getElementById('pickedAmount'),
-      trxIdEl: document.getElementById('pickedTrxId'),
-      accountEl: document.getElementById('pickedAccount'),
-      dateEl: document.getElementById('pickedDate'),
-      timeEl: document.getElementById('pickedTime')
-    };
-
-    function clearPickedFields() {
-      if (formElements.amountEl) formElements.amountEl.value = '';
-      if (formElements.trxIdEl) formElements.trxIdEl.value = '';
-      if (formElements.accountEl) formElements.accountEl.value = '';
-      if (formElements.dateEl) formElements.dateEl.value = '';
-      if (formElements.timeEl) formElements.timeEl.value = '';
-      if (badgeEl) {
-        badgeEl.className = 'text-[10px] font-mono text-slate-400';
-        badgeEl.textContent = 'Waiting for SMS';
-      }
+  <script>
+    function normalizeMobile(raw) {
+      if (!raw) return '';
+      let s = String(raw).trim();
+      if (s.includes('*')) return s.replace(/\s+/g, '').toUpperCase();
+      s = s.replace(/[^\d+]/g, '');
+      if (s.startsWith('+880')) s = '0' + s.slice(4);
+      else if (s.startsWith('880')) s = '0' + s.slice(3);
+      return s;
     }
 
-    function runAutoFill() {
-      const text = (smsInputBox?.value || '').trim();
-      if (!text) {
-        clearPickedFields();
-        return null;
-      }
-
-      const parsed = fillFormFromSms(text, formElements);
-      if (parsed && parsed.matched) {
-        if (badgeEl) {
-          badgeEl.className = 'text-[10px] font-mono text-emerald-400';
-          badgeEl.textContent = `Auto-Filled (${parsed.role})`;
-        }
-      } else {
-        if (badgeEl) {
-          badgeEl.className = 'text-[10px] font-mono text-amber-400';
-          badgeEl.textContent = parsed?.reason || 'Partial / Checking';
-        }
-      }
-      return parsed;
+    function detectChannel(text) {
+      const lower = String(text || '').toLowerCase();
+      if (lower.includes('nagad') || lower.includes('uddokta')) return 'nagad';
+      if (lower.includes('rocket') || lower.includes('nexuspay') || lower.includes('16216') || lower.includes('a/c:')) return 'rocket';
+      if (lower.includes('bkash') || lower.includes('bka.sh')) return 'bkash';
+      return document.getElementById('smsChannelSelect')?.value || 'bkash';
     }
 
-    // Paste বাটনে ক্লিক করলে ক্লিপবোর্ড থেকে মেসেজ এনে বসাবে এবং অটো-ফিলআপ করবে
-    pasteSmsBtn?.addEventListener('click', async () => {
-      if (!smsInputBox) return;
-      smsInputBox.focus();
-
-      try {
-        if (navigator.clipboard && navigator.clipboard.readText) {
-          const clipText = await navigator.clipboard.readText();
-          if (clipText) {
-            smsInputBox.value = clipText.trim();
-            runAutoFill();
-            if (outEl) outEl.textContent = 'ক্লিপবোর্ড থেকে SMS পেস্ট ও অটো-ফিলআপ হয়েছে।';
-            return;
-          }
-        }
-      } catch (_) {
-        // ব্রাউজার ক্লিপবোর্ড পারমিশন না দিলে ইউজার সরাসরি Ctrl+V / Long-Press Paste করতে পারবেন
-      }
-
-      if (outEl) {
-        outEl.textContent = 'মেসেজ বক্স ফোকাস করা হয়েছে — পেস্ট (Ctrl+V / Paste) করুন, অটো-ফিলআপ হয়ে যাবে।';
-      }
-    });
-
-    clearSmsBtn?.addEventListener('click', () => {
-      if (smsInputBox) smsInputBox.value = '';
-      clearPickedFields();
-      if (outEl) outEl.textContent = 'SMS পেস্ট করে Submit to Backend চাপুন।';
-    });
-
-    smsInputBox?.addEventListener('input', runAutoFill);
-    smsInputBox?.addEventListener('paste', () => {
-      setTimeout(runAutoFill, 0);
-    });
-
-    sendSmsBtn?.addEventListener('click', async () => {
-      const rawMessage = (smsInputBox?.value || '').trim();
-      if (!rawMessage) {
-        if (outEl) outEl.textContent = 'Error: আগে SMS বক্সে মেসেজ পেস্ট করুন।';
-        return;
-      }
-
-      runAutoFill();
-      sendSmsBtn.disabled = true;
-      if (outEl) outEl.textContent = 'ব্যাকএন্ডে পাঠানো হচ্ছে...';
-
-      try {
-        const role = formElements.roleEl?.value || undefined;
-        const payment_method = formElements.channelEl?.value || undefined;
-        const accountVal = (formElements.accountEl?.value || '').trim() || undefined;
-
-        const result = await submitParsedSmsToDatabase(rawMessage, {
-          role,
-          payment_method,
-          sender_account: role === 'sender' ? accountVal : undefined,
-          receiver_account: role === 'receiver' ? undefined : accountVal,
-          amount: formElements.amountEl?.value ? Number(formElements.amountEl.value) : undefined,
-          trx_id: (formElements.trxIdEl?.value || '').trim() || undefined,
-          date: (formElements.dateEl?.value || '').trim() || undefined,
-          time: (formElements.timeEl?.value || '').trim() || undefined
-        });
-
-        if (outEl) {
-          outEl.textContent = JSON.stringify(result, null, 2);
-        }
-      } catch (err) {
-        if (outEl) {
-          outEl.textContent = JSON.stringify({ error: err.message || 'Request failed' }, null, 2);
-        }
-      } finally {
-        sendSmsBtn.disabled = false;
-      }
-    });
-
-    runAutoFill();
-  </script>
-</body>
-</html>
+    function detectRole(text) {
+      const lower = String(text || '').to
