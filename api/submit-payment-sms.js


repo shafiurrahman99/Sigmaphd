@@ -52,7 +52,7 @@ function extractDateAndTime(text = "") {
 function toPgDate(rawDate) {
   if (!rawDate) return null;
   const s = String(rawDate).trim();
-  if (!s) return null;
+  if (!s || s.toUpperCase() === "N/A") return null;
 
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
     return s;
@@ -77,6 +77,13 @@ function toPgDate(rawDate) {
     return `${year}-${month}-${day}`;
   }
 
+  return s;
+}
+
+function cleanTimeValue(rawTime) {
+  if (!rawTime) return null;
+  const s = String(rawTime).trim();
+  if (!s || s.toUpperCase() === "N/A") return null;
   return s;
 }
 
@@ -210,7 +217,10 @@ export default async function handler(req, res) {
     const body = parseJsonBody(req.body);
     const rawMessage = body.message || body.sms || body.text || "";
     const fallbackSender =
-      body.sender_account || body.senderAccount || body.dbFields?.sender_account || "";
+      body.sender_account ||
+      body.senderAccount ||
+      body.dbFields?.sender_account ||
+      "";
 
     const parsed = parseSenderSms(rawMessage, fallbackSender);
 
@@ -260,11 +270,20 @@ export default async function handler(req, res) {
         : null;
 
     const sending_date = toPgDate(
-      body.sending_date || body.date || parsed.date || null
+      body.sending_date ||
+        body.payment_date ||
+        body.date ||
+        parsed.date ||
+        null
     );
 
-    const sending_time =
-      body.sending_time || body.time || parsed.time || null;
+    const sending_time = cleanTimeValue(
+      body.sending_time ||
+        body.payment_time ||
+        body.time ||
+        parsed.time ||
+        null
+    );
 
     const newRowPayload = {
       payment_method,
@@ -281,7 +300,6 @@ export default async function handler(req, res) {
 
     const existingRows = await sbSelectByTrxId(supabaseUrl, serviceKey, trx_id);
 
-    // ডাটাবেজে trx_id না থাকলে নতুন রো-তে ইনসার্ট হবে
     if (existingRows.length === 0) {
       const inserted = await sbInsert(supabaseUrl, serviceKey, newRowPayload);
 
@@ -310,7 +328,6 @@ export default async function handler(req, res) {
       !payment_method ||
       String(row.payment_method).toLowerCase() === payment_method;
 
-    // trx_id থাকলেও রিসিভার/অ্যামাউন্ট/চ্যানেল না মিললে নতুন রো-তে ইনসার্ট হবে
     if (!receiverAlreadySubmitted || !amountMatches || !channelMatches) {
       const inserted = await sbInsert(supabaseUrl, serviceKey, newRowPayload);
 
@@ -325,7 +342,6 @@ export default async function handler(req, res) {
       });
     }
 
-    // সব ম্যাচ করলে বিদ্যমান রো আপডেট করে verified করা হবে
     const updated = await sbUpdate(supabaseUrl, serviceKey, row.id, {
       sender_account: sender_account ?? row.sender_account,
       receiver_account: row.receiver_account || receiver_account,
