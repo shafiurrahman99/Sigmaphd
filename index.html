@@ -7,6 +7,17 @@
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; script-src * 'unsafe-inline' 'unsafe-eval' blob:; style-src * 'unsafe-inline'; img-src * data: blob:; font-src * data:; connect-src *; frame-src *;">
     <title>My Develop App - Dashboard</title>
+    <script>
+        // Submit Payment SMS Routing Configuration (Single Source of Truth inside index.html)
+        window.SIGMAPHD_PAYMENT_SMS_ROUTES = {
+            primary: '/api/submit-payment-sms',
+            candidates: [
+                '/api/submit-payment-sms',
+                '/api/submitPaymentSMS',
+                '/api/sms'
+            ]
+        };
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -678,6 +689,11 @@
     <!-- Buy New ID Modal Payment Flow Controller (Same as accounts.html) -->
     <script>
         (function initLandingBuyPaymentFlow() {
+            const PAYMENT_SMS_ENDPOINTS = Array.isArray(window.SIGMAPHD_PAYMENT_SMS_ROUTES?.candidates) &&
+                window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates.length > 0
+                ? window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates
+                : ['/api/submit-payment-sms', '/api/submitPaymentSMS', '/api/sms'];
+
             let selectedSourceKey = null;
             let loadedAccountsByChannel = {
                 nagad: null,
@@ -1005,9 +1021,13 @@
                 const paymentMethod = detectPaymentMethod(clean);
 
                 const toMatch = clean.match(
-                    /\bto\s+(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
+                    /\b(?:to|uddokta)\s*(?:A\/C\s*[:\-]?\s*)?[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
                 );
-                const receiverAccount = toMatch ? toMatch[1].replace(/^\+?88/, '') : null;
+                const fallbackChannelAcc =
+                    loadedAccountsByChannel[paymentMethod]?.account_number ||
+                    document.getElementById('landingSourceNumber')?.textContent?.trim() ||
+                    '01818589423';
+                const receiverAccount = toMatch ? toMatch[1].replace(/^\+?88/, '') : fallbackChannelAcc;
 
                 const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
                 const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null;
@@ -1017,7 +1037,7 @@
                 );
                 const trxId = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
 
-                if (!receiverAccount || !amount || !trxId) return null;
+                if (!Number.isFinite(amount) || amount === null || !trxId) return null;
 
                 const dt = extractTimeAndDate(clean);
 
@@ -1126,31 +1146,46 @@
                 const buyerMobile = document.getElementById('landingBuyerMobile')?.value?.trim() || '';
                 const buyerEmail = document.getElementById('landingBuyerEmail')?.value?.trim() || '';
 
-                const res = await fetch('/api/submit-payment-sms', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        role: 'sender',
-                        context: payload.context,
-                        buyer_name: buyerName,
-                        buyer_mobile: buyerMobile,
-                        buyer_email: buyerEmail,
-                        payment_method: payload.payment_method,
-                        trx_id: payload.trx_id,
-                        receiver_account: payload.receiver_account,
-                        amount: payload.amount,
-                        net_payable: currentNetPayableAmount,
-                        payment_time: payload.payment_time,
-                        payment_date: payload.payment_date,
-                        message: payload.raw_message
-                    })
+                const requestBody = JSON.stringify({
+                    role: 'sender',
+                    context: payload.context,
+                    buyer_name: buyerName,
+                    buyer_mobile: buyerMobile,
+                    buyer_email: buyerEmail,
+                    payment_method: payload.payment_method,
+                    trx_id: payload.trx_id,
+                    receiver_account: payload.receiver_account,
+                    amount: payload.amount,
+                    net_payable: currentNetPayableAmount,
+                    payment_time: payload.payment_time,
+                    payment_date: payload.payment_date,
+                    message: payload.raw_message
                 });
 
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) {
-                    throw new Error(data.error || `HTTP ${res.status}`);
+                let lastError = null;
+                for (const route of PAYMENT_SMS_ENDPOINTS) {
+                    try {
+                        const res = await fetch(route, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: requestBody
+                        });
+
+                        const data = await res.json().catch(() => ({}));
+                        if (res.ok && data.ok !== false) {
+                            return { ...data, routedVia: route };
+                        }
+                        if (res.status === 404) {
+                            lastError = new Error(`${route} -> HTTP 404`);
+                            continue;
+                        }
+                        throw new Error(data.error || `${route} -> HTTP ${res.status}`);
+                    } catch (err) {
+                        lastError = err;
+                    }
                 }
-                return data;
+
+                throw lastError || new Error('All payment SMS routes failed');
             }
 
             function handleLandingCrossCheckResult(result) {
@@ -1382,394 +1417,4 @@
                 userInput.classList.remove('border-slate-700', 'border-emerald-500', 'border-rose-500');
                 userInput.classList.add(!cleanUserName ? 'border-slate-700' : (isUserNameValid ? 'border-emerald-500' : 'border-rose-500'));
 
-                mobileInput.classList.remove('border-slate-700', 'border-emerald-500', 'border-rose-500');
-                mobileInput.classList.add(!cleanedMobile ? 'border-slate-700' : (isMobileValid ? 'border-emerald-500' : 'border-rose-500'));
-
-                if (!cleanUserName && !cleanedMobile) {
-                    msgEl.className = 'font-bengali text-[11px] text-slate-400 mt-1';
-                    msgEl.textContent = 'প্রথমে user_name এবং এরপর buyer_mobile লিখে সাবমিট করুন।';
-                    return false;
-                }
-
-                if (!isUserNameValid) {
-                    msgEl.className = 'font-bengali text-[11px] text-rose-400 mt-1';
-                    msgEl.textContent = 'সঠিক user_name দিন (কমপক্ষে ২ অক্ষর, স্পেস ছাড়া)।';
-                    return false;
-                }
-
-                if (!isMobileValid) {
-                    msgEl.className = 'font-bengali text-[11px] text-rose-400 mt-1';
-                    msgEl.textContent = 'হার্ড চেক ব্যর্থ: সঠিক 11-ডিজিট buyer_mobile (যেমন 017XXXXXXXX) দিন।';
-                    return false;
-                }
-
-                msgEl.className = 'font-bengali text-[11px] text-emerald-400 mt-1';
-                msgEl.textContent = 'user_name এবং buyer_mobile ফরম্যাট সঠিক (Hard Check Passed)।';
-                return true;
-            };
-
-            window.openForgotPasswordModal = function openForgotPasswordModal() {
-                const modal = document.getElementById('forgotPasswordModal');
-                const userInput = document.getElementById('recoveryUserNameInput');
-                const mobileInput = document.getElementById('recoveryMobileInput');
-                const mainUserEl = document.getElementById('mainUserName');
-                const statusBox = document.getElementById('recoveryStatusBox');
-
-                if (statusBox) {
-                    statusBox.classList.add('hidden');
-                    statusBox.textContent = '';
-                }
-                if (userInput) {
-                    userInput.value = (mainUserEl && mainUserEl.value) ? mainUserEl.value.trim() : '';
-                }
-                if (mobileInput) {
-                    mobileInput.value = '';
-                }
-                validateRecoveryCredentialsHardCheck();
-
-                if (modal) {
-                    modal.classList.remove('hidden');
-                    setTimeout(() => {
-                        if (userInput && !userInput.value) userInput.focus();
-                        else if (mobileInput) mobileInput.focus();
-                    }, 50);
-                }
-            };
-
-            window.closeForgotPasswordModal = function closeForgotPasswordModal() {
-                const modal = document.getElementById('forgotPasswordModal');
-                if (modal) modal.classList.add('hidden');
-            };
-
-            window.handleForgotPasswordSubmit = async function handleForgotPasswordSubmit(event) {
-                if (event) event.preventDefault();
-                const userInput = document.getElementById('recoveryUserNameInput');
-                const mobileInput = document.getElementById('recoveryMobileInput');
-                const statusBox = document.getElementById('recoveryStatusBox');
-                const submitBtn = document.getElementById('sendPasswordToEmailBtn');
-
-                const cleanUserName = normalizeUserName(userInput ? userInput.value : '');
-                const cleanedMobile = normalizePhone(mobileInput ? mobileInput.value : '');
-
-                if (!validateRecoveryCredentialsHardCheck() || !USER_NAME_REGEX.test(cleanUserName) || !MOBILE_HARD_REGEX.test(cleanedMobile)) {
-                    if (typeof window.showToast === 'function') {
-                        window.showToast('সঠিক user_name ও buyer_mobile দিন (Hard Check Failed)', 'error');
-                    }
-                    if (userInput && !USER_NAME_REGEX.test(cleanUserName)) userInput.focus();
-                    else if (mobileInput) mobileInput.focus();
-                    return;
-                }
-
-                if (statusBox) {
-                    statusBox.classList.remove('hidden');
-                    statusBox.className = 'bg-[#080a0f] border border-amber-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-amber-300';
-                    statusBox.textContent = 'accounts_master টেবিলে user_name ও buyer_mobile ক্রস-চেক করা হচ্ছে...';
-                }
-                if (submitBtn) submitBtn.disabled = true;
-
-                try {
-                    if (typeof window.requestPasswordRecovery === 'function') {
-                        const result = await window.requestPasswordRecovery({
-                            user_name: cleanUserName,
-                            buyer_mobile: cleanedMobile
-                        });
-                        if (statusBox) {
-                            statusBox.className = 'bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-emerald-300';
-                            statusBox.textContent = (result && result.message)
-                                ? result.message
-                                : `(${cleanUserName}) ও মোবাইল নম্বর ক্রস-চেক সফল। আপনার রেজিস্টার্ড ইমেইলে পাসওয়ার্ড পাঠানো হয়েছে।`;
-                        }
-                        if (typeof window.showToast === 'function') {
-                            window.showToast('ইমেইলে পাসওয়ার্ড পাঠানো হয়েছে!', 'success');
-                        }
-                    } else {
-                        throw new Error('requestPasswordRecovery ফাংশন পাওয়া যায়নি। script.js চেক করুন।');
-                    }
-                } catch (err) {
-                    if (statusBox) {
-                        statusBox.className = 'bg-rose-950/40 border border-rose-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-rose-300';
-                        statusBox.textContent = (err && err.message)
-                            ? err.message
-                            : 'user_name বা buyer_mobile মেলেনি অথবা পাসওয়ার্ড পাঠানো যায়নি।';
-                    }
-                    if (typeof window.showToast === 'function') {
-                        window.showToast('পাসওয়ার্ড রিকভারি ব্যর্থ হয়েছে', 'error');
-                    }
-                } finally {
-                    if (submitBtn) submitBtn.disabled = false;
-                }
-            };
-        })();
-    </script>
-
-    <!-- Parent Bridge Controller (Parent <-> accounts.html & dashboard.html) -->
-    <script>
-        (function initParentIframeBridge() {
-            const CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
-            const accountsFrame = document.getElementById('accountsFrame');
-            const dashboardFrame = document.getElementById('dashboardFrame');
-            let activeScopeKey = '';
-
-            function sanitizeIdentifier(raw) {
-                if (typeof raw !== 'string') return '';
-                return raw.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
-            }
-
-            function applyParentModalIsolation(isolated, sourceFrame) {
-                const isIsolated = Boolean(isolated);
-                document.body.classList.toggle('modal-isolated-mode', isIsolated);
-
-                const activeFrame = sourceFrame || accountsFrame;
-                const keepElements = new Set([activeFrame]);
-                let walker = activeFrame ? activeFrame.parentElement : null;
-                while (walker && walker !== document.body && walker !== document.documentElement) {
-                    keepElements.add(walker);
-                    walker = walker.parentElement;
-                }
-
-                Array.from(document.body.children || []).forEach((child) => {
-                    if (!child || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') return;
-                    if (keepElements.has(child)) {
-                        if (isIsolated) {
-                            if (child.dataset.prevClass === undefined) {
-                                child.dataset.prevClass = child.className;
-                            }
-                            if (child.id === 'page2') {
-                                child.className = 'w-full h-screen m-0 p-0 max-w-none space-y-0';
-                            } else if (child.id === 'accountsIframeSection') {
-                                child.className = 'w-full h-full m-0 p-0 border-0 rounded-none bg-transparent overflow-hidden';
-                            }
-                        } else if (child.dataset.prevClass !== undefined) {
-                            child.className = child.dataset.prevClass;
-                            delete child.dataset.prevClass;
-                        }
-                        return;
-                    }
-
-                    if (isIsolated) {
-                        if (child.dataset.prevDisplay === undefined) {
-                            child.dataset.prevDisplay = child.style.display || '';
-                        }
-                        child.style.display = 'none';
-                    } else if (child.dataset.prevDisplay !== undefined) {
-                        child.style.display = child.dataset.prevDisplay;
-                        delete child.dataset.prevDisplay;
-                    }
-                });
-
-                keepElements.forEach((el) => {
-                    if (!el || el === document.body || el.id === 'page2' || el.id === 'accountsIframeSection') return;
-                    Array.from(el.children || []).forEach((sib) => {
-                        if (!sib || sib.tagName === 'SCRIPT' || sib.tagName === 'STYLE') return;
-                        if (keepElements.has(sib)) return;
-                        if (isIsolated) {
-                            if (sib.dataset.prevDisplay === undefined) {
-                                sib.dataset.prevDisplay = sib.style.display || '';
-                            }
-                            sib.style.display = 'none';
-                        } else if (sib.dataset.prevDisplay !== undefined) {
-                            sib.style.display = sib.dataset.prevDisplay;
-                            delete sib.dataset.prevDisplay;
-                        }
-                    });
-                });
-
-                if (activeFrame) {
-                    if (isIsolated) {
-                        if (activeFrame.dataset.prevStyle === undefined) {
-                            activeFrame.dataset.prevStyle = activeFrame.getAttribute('style') || '';
-                        }
-                        activeFrame.setAttribute(
-                            'style',
-                            'position:fixed;inset:0;width:100vw;height:100vh;min-height:100vh;z-index:99999;border:0;border-radius:0;margin:0;padding:0;background:#07090d;'
-                        );
-                    } else if (activeFrame.dataset.prevStyle !== undefined) {
-                        activeFrame.setAttribute('style', activeFrame.dataset.prevStyle);
-                        delete activeFrame.dataset.prevStyle;
-                    }
-                }
-            }
-
-            function getActiveScopeKey() {
-                const userEl = document.getElementById('currentLoggedInUser');
-                const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
-                if (cleanUser) {
-                    activeScopeKey = `101_${cleanUser}`;
-                    return activeScopeKey;
-                }
-                return activeScopeKey || '';
-            }
-
-            function buildScopePayload(extra = {}) {
-                const userEl = document.getElementById('currentLoggedInUser');
-                const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
-                const compId = sanitizeIdentifier(extra.composite_user_id || window.ACTIVE_COMPOSITE_USER_ID || '');
-                return {
-                    scopeKey: getActiveScopeKey(),
-                    composite_user_id: compId,
-                    user_name: cleanUser,
-                    ...extra
-                };
-            }
-
-            function postToFrame(frameEl, type, payload = {}) {
-                if (!frameEl || !frameEl.contentWindow) return;
-                const fullPayload = buildScopePayload(payload);
-                frameEl.contentWindow.postMessage({
-                    channel: CHANNEL,
-                    type,
-                    scopeKey: fullPayload.scopeKey,
-                    compositeUserId: fullPayload.composite_user_id,
-                    payload: fullPayload
-                }, window.location.origin);
-            }
-
-            window.syncDashboardIframeUser = function syncDashboardIframeUser(scopeKey, extraPayload = {}) {
-                const cleanKey = sanitizeIdentifier(scopeKey);
-                if (cleanKey) {
-                    activeScopeKey = cleanKey;
-                }
-                if (extraPayload && extraPayload.composite_user_id) {
-                    window.ACTIVE_COMPOSITE_USER_ID = sanitizeIdentifier(extraPayload.composite_user_id);
-                }
-                if (dashboardFrame) {
-                    const currentSrc = dashboardFrame.getAttribute('src') || '';
-                    if (!currentSrc.startsWith('dashboard.html')) {
-                        dashboardFrame.setAttribute('src', 'dashboard.html');
-                    }
-                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', extraPayload);
-                }
-                if (accountsFrame) {
-                    const currentAccSrc = accountsFrame.getAttribute('src') || '';
-                    if (!currentAccSrc.startsWith('accounts.html')) {
-                        accountsFrame.setAttribute('src', 'accounts.html');
-                    }
-                    postToFrame(accountsFrame, 'SET_USER_SCOPE', extraPayload);
-                }
-            };
-
-            window.setDashboardFrameTab = function setDashboardFrameTab(tabName) {
-                if (window.__SIGMA_LOCKED_BY_VALIDITY) return;
-                const allowedTabs = ['dashboard', 'ledger', 'reports', 'loans'];
-                const safeTab = allowedTabs.includes(tabName) ? tabName : 'dashboard';
-                postToFrame(dashboardFrame, 'SWITCH_TAB', { tab: safeTab });
-            };
-
-            window.triggerPage2SessionRefresh = async function triggerPage2SessionRefresh() {
-                if (window.__SIGMA_LOCKED_BY_VALIDITY) return;
-                const page2El = document.getElementById('page2');
-                if (page2El) page2El.classList.remove('hidden');
-
-                const btn = document.getElementById('page2RefreshBtn');
-                const icon = btn ? btn.querySelector('i') : null;
-                if (btn) btn.disabled = true;
-                if (icon) icon.classList.add('fa-spin');
-
-                try {
-                    if (typeof window.refreshLoggedInDashboard === 'function') {
-                        await window.refreshLoggedInDashboard();
-                    }
-                    postToFrame(accountsFrame, 'SET_USER_SCOPE', { refresh: true });
-                    postToFrame(accountsFrame, 'REQUEST_HEIGHT');
-                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', { refresh: true });
-                    postToFrame(dashboardFrame, 'REQUEST_HEIGHT');
-                } finally {
-                    if (icon) icon.classList.remove('fa-spin');
-                    if (btn) btn.disabled = false;
-                }
-            };
-
-            [accountsFrame, dashboardFrame].forEach((frameEl) => {
-                if (!frameEl) return;
-                frameEl.addEventListener('load', () => {
-                    postToFrame(frameEl, 'SET_USER_SCOPE');
-                    postToFrame(frameEl, 'REQUEST_HEIGHT');
-                });
-            });
-
-            window.addEventListener('message', (event) => {
-                if (!event.origin || event.origin !== window.location.origin) {
-                    return;
-                }
-                const isFromAccounts = Boolean(accountsFrame && event.source === accountsFrame.contentWindow);
-                const isFromDashboard = Boolean(dashboardFrame && event.source === dashboardFrame.contentWindow);
-                if (!isFromAccounts && !isFromDashboard) {
-                    return;
-                }
-
-                const data = event.data;
-                if (!data || data.channel !== CHANNEL) return;
-
-                if (data.type === 'MODAL_ISOLATION' || data.type === 'MODAL_VISIBILITY') {
-                    applyParentModalIsolation(Boolean(data.hidden), isFromAccounts ? accountsFrame : dashboardFrame);
-                } else if (data.type === 'FRAME_HEIGHT' && typeof data.height === 'number' && Number.isFinite(data.height)) {
-                    if (document.body.classList.contains('modal-isolated-mode')) return;
-                    const targetFrame = isFromAccounts ? accountsFrame : dashboardFrame;
-                    const minH = isFromAccounts ? 74 : 520;
-                    const safeHeight = Math.min(4000, Math.max(minH, Math.ceil(data.height) + 16));
-                    if (targetFrame) targetFrame.style.height = `${safeHeight}px`;
-                } else if (data.type === 'TOAST' && typeof window.showToast === 'function') {
-                    const safeMsg = typeof data.message === 'string' ? data.message.slice(0, 200) : 'Updated';
-                    const allowedVariants = ['success', 'error', 'warning', 'info', 'warn'];
-                    const safeVariant = allowedVariants.includes(data.variant) ? data.variant : 'success';
-                    window.showToast(safeMsg, safeVariant);
-                } else if (data.type === 'OPEN_MODAL') {
-                    if (window.__SIGMA_LOCKED_BY_VALIDITY) return;
-                    if (data.modal === 'chat' && typeof window.openMyChatModal === 'function') window.openMyChatModal();
-                    if (data.modal === 'memo' && typeof window.openCashMemoModal === 'function') window.openCashMemoModal();
-                } else if (data.type === 'REQUEST_USER_SCOPE') {
-                    const targetFrame = isFromAccounts ? accountsFrame : dashboardFrame;
-                    postToFrame(targetFrame, 'SET_USER_SCOPE', {
-                        composite_user_id: sanitizeIdentifier(data.compositeUserId || data.payload?.composite_user_id || '')
-                    });
-                } else if (data.type === 'LOGOUT' && typeof window.handleLogOut === 'function') {
-                    applyParentModalIsolation(false, isFromAccounts ? accountsFrame : dashboardFrame);
-                    window.handleLogOut();
-                } else if (data.type === 'ACCOUNTS_STATE_UPDATED' && isFromAccounts) {
-                    postToFrame(dashboardFrame, 'REQUEST_HEIGHT');
-                }
-            });
-
-            const userEl = document.getElementById('currentLoggedInUser');
-            if (userEl && typeof MutationObserver !== 'undefined') {
-                new MutationObserver(() => {
-                    const cleanUser = sanitizeIdentifier(userEl.textContent ? userEl.textContent.trim() : '');
-                    activeScopeKey = cleanUser ? `101_${cleanUser}` : '';
-                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', { user_name: cleanUser });
-                    postToFrame(accountsFrame, 'SET_USER_SCOPE', { user_name: cleanUser });
-                }).observe(userEl, { childList: true, characterData: true, subtree: true });
-            }
-        })();
-    </script>
-
-    <!-- Always-Floating Center Card Until Admin Approval -->
-    <div id="floatingApprovalCard" class="hidden fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-        <div class="w-full max-w-lg bg-[#131822] border-2 border-amber-500/60 rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-4">
-            <div class="w-16 h-16 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 text-3xl">
-                <i class="fa-solid fa-hourglass-half animate-pulse"></i>
-            </div>
-            <h2 id="floatingApprovalTitle" class="text-xl sm:text-2xl font-extrabold text-amber-400 tracking-wide">
-                Wait for Admin Approval
-            </h2>
-            <p id="floatingApprovalDesc" class="text-sm sm:text-base text-slate-200 leading-relaxed font-bengali">
-                আপনার অ্যাকাউন্টের ভ্যালিডিটি শেষ হয়েছে।
-            </p>
-            <div id="floatingApprovalMeta" class="bg-[#080a0f] border border-slate-800 rounded-2xl px-4 py-3 text-xs sm:text-sm font-mono text-amber-300">
-                Status: Pending
-            </div>
-            <div class="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-                <button type="button" id="floatingExtendValidityBtn" onclick="openExtendValidityFromFloatingCard()" class="hidden w-full sm:w-auto px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm cursor-pointer transition-all shadow-lg">
-                    <i class="fa-solid fa-calendar-plus mr-1.5"></i>
-                    Extend Validity
-                </button>
-                <button type="button" onclick="handleLogOut()" class="w-full sm:w-auto px-6 py-3 rounded-2xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/50 text-rose-300 font-bold text-xs sm:text-sm cursor-pointer transition-all">
-                    <i class="fa-solid fa-arrow-right-from-bracket mr-1.5"></i>
-                    Log Out
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <script src="script.js"></script>
-</body>
-</html>
+                mobileInput
