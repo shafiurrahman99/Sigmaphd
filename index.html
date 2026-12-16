@@ -15,7 +15,8 @@
                 '/api/submit-payment-sms',
                 '/api/submitPaymentSMS',
                 '/api/sms'
-            ]
+            ],
+            emailSenderEndpoint: '/api/email-sender'
         };
     </script>
     <script src="https://cdn.tailwindcss.com"></script>
@@ -686,6 +687,38 @@
     <!-- Hidden A4 Print Area -->
     <div id="a4MemoPrintArea" class="hidden"></div>
 
+    <!-- Full-Screen Payment Success Overlay (Buy New ID) -->
+    <div id="landingFullSuccessScreen" class="hidden fixed inset-0 z-[140] bg-[#07090d]/95 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+        <div class="w-full max-w-lg bg-[#131822] border-2 border-emerald-500/50 rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-5 my-auto">
+            <div class="w-20 h-20 mx-auto rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-400 text-4xl shadow-lg shadow-emerald-950/50">
+                <i class="fa-solid fa-circle-check"></i>
+            </div>
+
+            <div class="space-y-2">
+                <span class="inline-block px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold uppercase tracking-wider">
+                    Buy New ID — Payment Verified
+                </span>
+                <h2 class="text-2xl sm:text-3xl font-extrabold text-emerald-400 font-bengali">
+                    পেমেন্ট সফল হয়েছে
+                </h2>
+            </div>
+
+            <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-2.5 text-left font-bengali">
+                <p class="text-sm sm:text-base font-bold text-white leading-relaxed">
+                    আপনার আইডি পাসওয়ার্ড মেইলে পাঠায় দেওয়া হলো। ইউজার আইডি পাসওয়ার্ড মেইলে পাঠায় দেওয়া হলো। মেইল চেক করেন।
+                </p>
+                <div id="landingSuccessEmailLine" class="text-xs text-emerald-300 font-mono pt-1 border-t border-slate-800/80 break-all"></div>
+                <div id="landingSuccessTrxLine" class="text-xs text-slate-400 font-mono"></div>
+            </div>
+
+            <div class="pt-1">
+                <button type="button" onclick="closeLandingFullSuccessScreen()" class="w-full buy-btn-gradient text-slate-950 font-extrabold py-3.5 px-5 rounded-2xl text-sm sm:text-base cursor-pointer shadow-lg transition-all active:scale-95">
+                    ঠিক আছে — লগইন পেজে যান
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Load main application script first so all global handlers exist -->
     <script src="script.js"></script>
 
@@ -696,6 +729,9 @@
                 window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates.length > 0
                 ? window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates
                 : ['/api/submit-payment-sms', '/api/submitPaymentSMS', '/api/sms'];
+
+            const EMAIL_SENDER_ENDPOINT =
+                window.SIGMAPHD_PAYMENT_SMS_ROUTES?.emailSenderEndpoint || '/api/email-sender';
 
             let selectedSourceKey = null;
             let loadedAccountsByChannel = {
@@ -1188,7 +1224,128 @@
                 throw lastError || new Error('All payment SMS routes failed');
             }
 
-            function handleLandingCrossCheckResult(result) {
+            // Payment Gateway-এর মতো Buy User ID ফাংশনের মাধ্যমে Email Sender সক্রিয় করা
+            async function activateBuyUserIdEmailSender(verificationResult) {
+                const buyerName =
+                    verificationResult?.buyer_name ||
+                    document.getElementById('landingBuyerName')?.value?.trim() ||
+                    '';
+                const buyerMobile =
+                    verificationResult?.buyer_mobile ||
+                    document.getElementById('landingBuyerMobile')?.value?.trim() ||
+                    '';
+                const buyerEmail =
+                    verificationResult?.buyer_email ||
+                    verificationResult?.email ||
+                    document.getElementById('landingBuyerEmail')?.value?.trim() ||
+                    '';
+                const trxId =
+                    verificationResult?.trx_id ||
+                    extractedPayload?.trx_id ||
+                    '';
+                const amount =
+                    verificationResult?.amount ??
+                    extractedPayload?.amount ??
+                    currentNetPayableAmount ??
+                    null;
+
+                const buyUserIdPayload = {
+                    source: 'submit-payment-sms',
+                    payment_verified: true,
+                    status: 'verified',
+                    trx_id: trxId,
+                    amount,
+                    buyer_name: buyerName,
+                    buyer_mobile: buyerMobile,
+                    buyer_email: buyerEmail,
+                    payment_method: verificationResult?.payment_method || extractedPayload?.payment_method || ''
+                };
+
+                const fnCandidates = [
+                    window.buyUserIdViaEmailSender,
+                    window.handleBuyUserIdSuccess,
+                    window.triggerBuyUserIdEmailSender,
+                    window.sendNewUserCredentialsEmail
+                ];
+
+                for (const fn of fnCandidates) {
+                    if (typeof fn === 'function') {
+                        try {
+                            const fnRes = await fn(buyUserIdPayload);
+                            if (fnRes && typeof fnRes === 'object') {
+                                return { ...verificationResult, ...fnRes };
+                            }
+                            return { ...verificationResult, email_sent: true };
+                        } catch (_) {}
+                    }
+                }
+
+                if (!verificationResult?.email_sent) {
+                    try {
+                        const mailRes = await fetch(EMAIL_SENDER_ENDPOINT, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                ...buyUserIdPayload,
+                                action: 'buy_user_id_verified'
+                            })
+                        });
+                        const mailData = await mailRes.json().catch(() => ({}));
+                        if (mailRes.ok) {
+                            return { ...verificationResult, ...mailData, email_sent: mailData.email_sent !== false };
+                        }
+                    } catch (_) {}
+                }
+
+                return verificationResult;
+            }
+
+            function showLandingFullSuccessScreen(result) {
+                const successScreen = document.getElementById('landingFullSuccessScreen');
+                const emailLine = document.getElementById('landingSuccessEmailLine');
+                const trxLine = document.getElementById('landingSuccessTrxLine');
+
+                const buyerEmail =
+                    result?.buyer_email ||
+                    result?.email ||
+                    document.getElementById('landingBuyerEmail')?.value?.trim() ||
+                    '';
+                const trxId =
+                    result?.trx_id ||
+                    extractedPayload?.trx_id ||
+                    '';
+
+                if (emailLine) {
+                    emailLine.textContent = buyerEmail
+                        ? `Sent To Email: ${buyerEmail}`
+                        : 'Sent To: Registered Email Address';
+                }
+                if (trxLine) {
+                    trxLine.textContent = trxId
+                        ? `TrxID: ${trxId} | Amount: ${currentNetPayableText || ''}`
+                        : '';
+                }
+
+                if (successScreen) {
+                    successScreen.classList.remove('hidden');
+                }
+            }
+
+            window.closeLandingFullSuccessScreen = function () {
+                const successScreen = document.getElementById('landingFullSuccessScreen');
+                if (successScreen) {
+                    successScreen.classList.add('hidden');
+                }
+                if (typeof window.closeBuyLicenseLandingModal === 'function') {
+                    window.closeBuyLicenseLandingModal();
+                } else {
+                    const modal = document.getElementById('buyLicenseLandingModal');
+                    if (modal) modal.classList.add('hidden');
+                    window.resetLandingPaymentFlow();
+                }
+            };
+
+            async function handleLandingCrossCheckResult(result) {
                 const ccTimerEl = document.getElementById('landingCrosscheckTimer');
                 const respNode = document.getElementById('landingServerResponse');
 
@@ -1201,16 +1358,19 @@
                     statusVal === 'ok';
 
                 if (isCrossCheckOk) {
+                    const finalResult = await activateBuyUserIdEmailSender(result);
+
                     if (ccTimerEl) {
-                        ccTimerEl.textContent = 'ভেরিফিকেশন সফল হয়েছে';
+                        ccTimerEl.textContent = 'পেমেন্ট সফল হয়েছে';
                         ccTimerEl.className = 'text-emerald-400 font-bold';
                     }
                     if (respNode) {
                         respNode.className = 'text-[11px] font-semibold text-emerald-400 min-h-[18px]';
                         respNode.textContent =
-                            result.notice ||
-                            'পেমেন্ট যাচাই সফল হয়েছে! পরবর্তী ধাপে আপডেট করা হচ্ছে...';
+                            'পেমেন্ট সফল হয়েছে — আপনার আইডি পাসওয়ার্ড মেইলে পাঠায় দেওয়া হলো। ইউজার আইডি পাসওয়ার্ড মেইলে পাঠায় দেওয়া হলো। মেইল চেক করেন।';
                     }
+
+                    showLandingFullSuccessScreen(finalResult);
                 } else {
                     if (ccTimerEl) {
                         ccTimerEl.textContent = 'Wait for Admin Approval';
@@ -1262,7 +1422,7 @@
                 crossCheckTimer = setTimeout(async () => {
                     clearCrossCheckTimers();
                     const result = await backendPromise;
-                    handleLandingCrossCheckResult(result);
+                    await handleLandingCrossCheckResult(result);
                     isSubmittingSms = false;
                     const subBtn = document.getElementById('landingSubmitSmsBtn');
                     if (subBtn) {
