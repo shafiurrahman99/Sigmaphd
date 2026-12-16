@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payment SMS Auto-Fill &amp; Submit</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', 'Hind Siliguri', sans-serif;
+      background-color: #07090d;
+      color: #e2e8f0;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-3 sm:p-5">
+  <div class="w-full max-w-lg bg-[#131822] border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 text-xs">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+      <div>
+        <h1 class="text-base sm:text-lg font-extrabold text-white">Payment SMS Auto-Fill</h1>
+        <p class="font-bengali text-[11px] text-slate-400 mt-0.5">Paste চাপুন বা মেসেজ বক্সে SMS পেস্ট করুন — অটো ফিলাপ হবে</p>
+      </div>
+      <span class="text-[11px] text-emerald-400 font-mono bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-lg">/api/submit-payment-sms</span>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div>
+        <label for="smsChannelSelect" class="block text-slate-400 mb-1">Payment Method</label>
+        <select id="smsChannelSelect" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 text-xs outline-none focus:border-emerald-500">
+          <option value="bkash">bKash</option>
+          <option value="nagad">Nagad</option>
+          <option value="rocket">Rocket</option>
+        </select>
+      </div>
+      <div>
+        <label for="smsRoleSelect" class="block text-slate-400 mb-1">Message Role</label>
+        <select id="smsRoleSelect" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 text-xs outline-none focus:border-emerald-500">
+          <option value="sender">Sender SMS</option>
+          <option value="receiver">Receiver SMS</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- SMS Text Box + Paste Button -->
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between">
+        <label for="smsInputBox" class="text-slate-400 font-bengali">SMS মেসেজ বক্স *</label>
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="pasteSmsBtn"
+            class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1 px-2.5 rounded-lg text-[11px] cursor-pointer transition active:scale-95">
+            Paste
+          </button>
+          <button type="button" id="clearSmsBtn"
+            class="bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold py-1 px-2 rounded-lg text-[11px] cursor-pointer transition">
+            Clear
+          </button>
+        </div>
+      </div>
+      <textarea id="smsInputBox" rows="3" placeholder="এখানে পেমেন্ট SMS পেস্ট করুন অথবা Paste বাটনে ক্লিক করুন..."
+        class="w-full bg-[#080a0f] border border-slate-700 focus:border-emerald-500 rounded-xl p-3 text-slate-100 text-xs outline-none transition"></textarea>
+    </div>
+
+    <!-- Auto-Filled Fields (According to payment-sms-parser.js) -->
+    <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+      <div class="flex items-center justify-between border-b border-slate-800/80 pb-1.5">
+        <span class="font-bold text-sky-400 text-[11px] font-bengali">অটো-ফিলআপ ফিল্ডসমূহ</span>
+        <span id="smsExtractBadge" class="text-[10px] font-mono text-slate-400">Waiting for SMS</span>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label for="pickedAmount" class="block text-slate-400 mb-1 font-bengali">অ্যামাউন্ট (Amount)</label>
+          <input type="text" id="pickedAmount" readonly
+            class="w-full bg-[#131822] border border-slate-700/80 rounded-xl py-2 px-3 text-amber-400 font-mono font-bold text-xs outline-none">
+        </div>
+        <div>
+          <label for="pickedTrxId" class="block text-slate-400 mb-1 font-bengali">ট্রানজেকশন আইডি (TrxID)</label>
+          <input type="text" id="pickedTrxId" readonly
+            class="w-full bg-[#131822] border border-slate-700/80 rounded-xl py-2 px-3 text-sky-400 font-mono font-bold text-xs outline-none">
+        </div>
+      </div>
+
+      <div>
+        <label for="pickedAccount" class="block text-slate-400 mb-1 font-bengali">অ্যাকাউন্ট নাম্বার (From / To Account)</label>
+        <input type="text" id="pickedAccount"
+          class="w-full bg-[#131822] border border-slate-700/80 rounded-xl py-2 px-3 text-emerald-400 font-mono font-bold text-xs outline-none focus:border-emerald-500">
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label for="pickedDate" class="block text-slate-400 mb-1 font-bengali">ডেট (Date)</label>
+          <input type="text" id="pickedDate" readonly
+            class="w-full bg-[#131822] border border-slate-700/80 rounded-xl py-2 px-3 text-teal-300 font-mono text-xs outline-none">
+        </div>
+        <div>
+          <label for="pickedTime" class="block text-slate-400 mb-1 font-bengali">টাইম (Time)</label>
+          <input type="text" id="pickedTime" readonly
+            class="w-full bg-[#131822] border border-slate-700/80 rounded-xl py-2 px-3 text-indigo-300 font-mono text-xs outline-none">
+        </div>
+      </div>
+    </div>
+
+    <button type="button" id="sendSmsBtn"
+      class="w-full bg-[#0fa968] hover:bg-[#0c8e57] text-slate-950 font-extrabold py-3 px-4 rounded-xl text-xs sm:text-sm cursor-pointer transition active:scale-[0.99]">
+      Submit to Backend
+    </button>
+
+    <pre id="smsBackendResult" class="bg-[#080a0f] border border-slate-800 rounded-xl p-3 text-[11px] text-sky-300 font-mono whitespace-pre-wrap min-h-[42px]">SMS পেস্ট করে Submit to Backend চাপুন।</pre>
+  </div>
+
+  <script type="module">
+    import { fillFormFromSms, submitParsedSmsToDatabase } from './lib/payment-sms-parser.js';
+
+    const smsInputBox = document.getElementById('smsInputBox');
+    const pasteSmsBtn = document.getElementById('pasteSmsBtn');
+    const clearSmsBtn = document.getElementById('clearSmsBtn');
+    const sendSmsBtn = document.getElementById('sendSmsBtn');
+    const badgeEl = document.getElementById('smsExtractBadge');
+    const outEl = document.getElementById('smsBackendResult');
+
+    const formElements = {
+      channelEl: document.getElementById('smsChannelSelect'),
+      roleEl: document.getElementById('smsRoleSelect'),
+      amountEl: document.getElementById('pickedAmount'),
+      trxIdEl: document.getElementById('pickedTrxId'),
+      accountEl: document.getElementById('pickedAccount'),
+      dateEl: document.getElementById('pickedDate'),
+      timeEl: document.getElementById('pickedTime')
+    };
+
+    function clearPickedFields() {
+      if (formElements.amountEl) formElements.amountEl.value = '';
+      if (formElements.trxIdEl) formElements.trxIdEl.value = '';
+      if (formElements.accountEl) formElements.accountEl.value = '';
+      if (formElements.dateEl) formElements.dateEl.value = '';
+      if (formElements.timeEl) formElements.timeEl.value = '';
+      if (badgeEl) {
+        badgeEl.className = 'text-[10px] font-mono text-slate-400';
+        badgeEl.textContent = 'Waiting for SMS';
+      }
+    }
+
+    function runAutoFill() {
+      const text = (smsInputBox?.value || '').trim();
+      if (!text) {
+        clearPickedFields();
+        return null;
+      }
+
+      const parsed = fillFormFromSms(text, formElements);
+      if (parsed && parsed.matched) {
+        if (badgeEl) {
+          badgeEl.className = 'text-[10px] font-mono text-emerald-400';
+          badgeEl.textContent = `Auto-Filled (${parsed.role})`;
+        }
+      } else {
+        if (badgeEl) {
+          badgeEl.className = 'text-[10px] font-mono text-amber-400';
+          badgeEl.textContent = parsed?.reason || 'Partial / Checking';
+        }
+      }
+      return parsed;
+    }
+
+    // Paste বাটনে ক্লিক করলে ক্লিপবোর্ড থেকে মেসেজ এনে বসাবে এবং অটো-ফিলআপ করবে
+    pasteSmsBtn?.addEventListener('click', async () => {
+      if (!smsInputBox) return;
+      smsInputBox.focus();
+
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          const clipText = await navigator.clipboard.readText();
+          if (clipText) {
+            smsInputBox.value = clipText.trim();
+            runAutoFill();
+            if (outEl) outEl.textContent = 'ক্লিপবোর্ড থেকে SMS পেস্ট ও অটো-ফিলআপ হয়েছে।';
+            return;
+          }
+        }
+      } catch (_) {
+        // ব্রাউজার ক্লিপবোর্ড পারমিশন না দিলে ইউজার সরাসরি Ctrl+V / Long-Press Paste করতে পারবেন
+      }
+
+      if (outEl) {
+        outEl.textContent = 'মেসেজ বক্স ফোকাস করা হয়েছে — পেস্ট (Ctrl+V / Paste) করুন, অটো-ফিলআপ হয়ে যাবে।';
+      }
+    });
+
+    clearSmsBtn?.addEventListener('click', () => {
+      if (smsInputBox) smsInputBox.value = '';
+      clearPickedFields();
+      if (outEl) outEl.textContent = 'SMS পেস্ট করে Submit to Backend চাপুন।';
+    });
+
+    smsInputBox?.addEventListener('input', runAutoFill);
+    smsInputBox?.addEventListener('paste', () => {
+      setTimeout(runAutoFill, 0);
+    });
+
+    sendSmsBtn?.addEventListener('click', async () => {
+      const rawMessage = (smsInputBox?.value || '').trim();
+      if (!rawMessage) {
+        if (outEl) outEl.textContent = 'Error: আগে SMS বক্সে মেসেজ পেস্ট করুন।';
+        return;
+      }
+
+      runAutoFill();
+      sendSmsBtn.disabled = true;
+      if (outEl) outEl.textContent = 'ব্যাকএন্ডে পাঠানো হচ্ছে...';
+
+      try {
+        const role = formElements.roleEl?.value || undefined;
+        const payment_method = formElements.channelEl?.value || undefined;
+        const accountVal = (formElements.accountEl?.value || '').trim() || undefined;
+
+        const result = await submitParsedSmsToDatabase(rawMessage, {
+          role,
+          payment_method,
+          sender_account: role === 'sender' ? accountVal : undefined,
+          receiver_account: role === 'receiver' ? undefined : accountVal,
+          amount: formElements.amountEl?.value ? Number(formElements.amountEl.value) : undefined,
+          trx_id: (formElements.trxIdEl?.value || '').trim() || undefined,
+          date: (formElements.dateEl?.value || '').trim() || undefined,
+          time: (formElements.timeEl?.value || '').trim() || undefined
+        });
+
+        if (outEl) {
+          outEl.textContent = JSON.stringify(result, null, 2);
+        }
+      } catch (err) {
+        if (outEl) {
+          outEl.textContent = JSON.stringify({ error: err.message || 'Request failed' }, null, 2);
+        }
+      } finally {
+        sendSmsBtn.disabled = false;
+      }
+    });
+
+    runAutoFill();
+  </script>
+</body>
+</html>
