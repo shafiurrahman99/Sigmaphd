@@ -252,6 +252,452 @@ function roundMoney(val) {
     return Number(toSafeNumber(val, 0).toFixed(2));
 }
 
+function normalizePositiveAmount(val) {
+    if (val === null || val === undefined || String(val).trim() === '') return null;
+    const num = Number(String(val).replace(/,/g, ''));
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return Number(num.toFixed(2));
+}
+
+function normalizeSmsMobile(raw) {
+    if (!raw) return '';
+    let s = String(raw).trim();
+    if (s.includes('*')) return s.replace(/\s+/g, '').toUpperCase();
+    s = s.replace(/[^\d+]/g, '');
+    if (s.startsWith('+880')) s = '0' + s.slice(4);
+    else if (s.startsWith('880')) s = '0' + s.slice(3);
+    return s;
+}
+
+const DEFAULT_SMS_RECEIVERS = {
+    bkash: normalizeSmsMobile(process.env.RECEIVER_BKASH || '01818589423'),
+    nagad: normalizeSmsMobile(process.env.RECEIVER_NAGAD || '01818589423'),
+    rocket: normalizeSmsMobile(process.env.RECEIVER_ROCKET || '01818589423')
+};
+
+async function resolveReceiverAccount(channel = 'bkash', explicitReceiver = '') {
+    const direct = normalizeSmsMobile(explicitReceiver);
+    if (direct) return direct;
+
+    const ch = String(channel || 'bkash').trim().toLowerCase();
+    try {
+        const { data, error } = await supabaseServer
+            .from('payment_accounts')
+            .select('account_number, channel_type, is_active, is_default, priority')
+            .eq('is_active', true)
+            .ilike('channel_type', ch)
+            .order('is_default', { ascending: false })
+            .order('priority', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+
+        if (!error && data?.account_number) {
+            const normalized = normalizeSmsMobile(data.account_number);
+            if (normalized) return normalized;
+        }
+    } catch (_) {
+        // Fallback below
+    }
+
+    return DEFAULT_SMS_RECEIVERS[ch] || '01818589423';
+}
+
+function detectSmsChannel(senderId = '', text = '') {
+    const combined = `${senderId || ''} ${text || ''}`.toLowerCase();
+    if (combined.includes('nagad') || combined.includes('uddokta')) return 'nagad';
+    if (
+        combined.includes('rocket') ||
+        combined.includes('nexuspay') ||
+        combined.includes('16216') ||
+        combined.includes('a/c:')
+    ) {
+        return 'rocket';
+    }
+    if (combined.includes('bkash') || combined.includes('bka.sh')) return 'bkash';
+    return 'bkash';
+}
+
+function extractSmsDateAndTime(text = '') {
+    const dateMatch = String(text || '').match(/\b(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})\b/);
+    const timeMatch = String(text || '').match(
+        /\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?\b/i
+    );
+    return {
+        date: dateMatch ? dateMatch[1].trim() : null,
+        time: timeMatch ? timeMatch[0].trim() : null
+    };
+}
+
+function toSmsPgDate(rawDate) {
+    if (!rawDate) return null;
+    const s = String(rawDate).trim();
+    if (!s || s.toUpperCase() === 'N/A') return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
+    const dmyMatch = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})$/);
+    if (dmyMatch) {
+        const day = dmyMatch[1].padStart(2, '0');
+        const month = dmyMatch[2].padStart(2, '0');
+        let year = dmyMatch[3];
+        if (year.length === 2) year = Number(year) >= 70 ? `19${year}` : `20${year}`;
+        return `${year}-${month}-${day}`;
+    }
+
+    const ymdSlashMatch = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
+    if (ymdSlashMatch) {
+        const year = ymdSlashMatch[1];
+        const month = ymdSlashMatch[2].padStart(2, '0');
+        const day = ymdSlashMatch[3].padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    }
+    return s;
+}
+
+function cleanSmsTimeValue(rawTime) {
+    if (!rawTime) return null;
+    const s = String(rawTime).trim();
+    if (!s || s.toUpperCase() === 'N/A') return null;
+    return s;
+}
+
+function parseSenderSmsText(message = '', fallbackSender = '') {
+    const clean = String(message || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return {};
+
+    const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    const amount = amtMatch ? normalizePositiveAmount(amtMatch[1]) : null;
+
+    const trxMatch = clean.match(
+        /\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i
+    );
+    const trx_id = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
+
+    const fromMatch = clean.match(
+        /\b(?:from|uddokta|a\/c)\s*[:\-]?\s*(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
+    );
+    const sender_account =
+        normalizeSmsMobile((fromMatch && fromMatch[1]) || fallbackSender || '') || null;
+
+    const { date, time } = extractSmsDateAndTime(clean);
+    return { trx_id, amount, sender_account, date, time };
+}
+
+async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = '101', actor = null) {
+    const rawMessage = srcPayload.message || srcPayload.sms || srcPayload.text || '';
+    const fallbackSender =
+        srcPayload.sender_account || srcPayload.senderAccount || srcPayload.dbFields?.sender_account || '';
+
+    const parsed = parseSenderSmsText(rawMessage, fallbackSender);
+
+    const trx_id = String(
+        srcPayload.trx_id || srcPayload.trxId || srcPayload.gateway_ref || srcPayload.dbFields?.trx_id || parsed.trx_id || ''
+    )
+        .trim()
+        .toUpperCase();
+
+    if (!trx_id || trx_id.length > 120) {
+        return {
+            httpStatus: 400,
+            body: {
+                ok: false,
+                success: false,
+                verified: false,
+                reason: 'MISSING_OR_INVALID_GATEWAY_REF',
+                error: 'Transaction ID (trx_id) is required',
+                message: 'Transaction ID (trx_id) আবশ্যক।'
+            }
+        };
+    }
+
+    const payment_method = String(
+        srcPayload.payment_method ||
+            srcPayload.sender ||
+            detectSmsChannel(srcPayload.sender || srcPayload.payment_method || '', rawMessage) ||
+            'bkash'
+    )
+        .trim()
+        .toLowerCase();
+
+    const sender_account =
+        normalizeSmsMobile(fallbackSender || parsed.sender_account || '') || null;
+
+    const receiver_account = await resolveReceiverAccount(
+        payment_method,
+        srcPayload.receiver_account || srcPayload.receiverAccount || srcPayload.dbFields?.receiver_account || ''
+    );
+
+    const rawAmount =
+        srcPayload.amount !== undefined && srcPayload.amount !== null && srcPayload.amount !== ''
+            ? srcPayload.amount
+            : parsed.amount;
+    const amount = normalizePositiveAmount(rawAmount);
+
+    const sending_date = toSmsPgDate(
+        srcPayload.sending_date || srcPayload.payment_date || srcPayload.date || parsed.date || null
+    );
+    const sending_time = cleanSmsTimeValue(
+        srcPayload.sending_time || srcPayload.payment_time || srcPayload.time || parsed.time || null
+    );
+
+    const companyId = String(
+        srcPayload.company_id || srcPayload.companyId || actor?.company_id || fallbackCompanyId || '101'
+    ).trim() || '101';
+    const compositeUserId = srcPayload.composite_user_id || srcPayload.compositeUserId || actor?.composite_user_id || null;
+    const contextType = String(srcPayload.context_type || srcPayload.contextType || 'GENERAL').trim() || 'GENERAL';
+
+    const newRowPayload = {
+        payment_method,
+        trx_id,
+        sender_account,
+        receiver_account,
+        amount,
+        sending_date,
+        sending_time,
+        sender_submitted: true,
+        receiver_submitted: false,
+        status: 'wait_for_admin_approval',
+        composite_user_id: compositeUserId
+    };
+
+    const { data: existingRows, error: selErr } = await supabaseServer
+        .from('payment_verifications')
+        .select('*')
+        .eq('trx_id', trx_id)
+        .order('id', { ascending: false })
+        .limit(1);
+
+    if (selErr) throw selErr;
+
+    if (!Array.isArray(existingRows) || existingRows.length === 0) {
+        const { data: inserted, error: insErr } = await supabaseServer
+            .from('payment_verifications')
+            .insert([newRowPayload])
+            .select()
+            .single();
+        if (insErr) throw insErr;
+
+        return {
+            httpStatus: 200,
+            body: {
+                ok: true,
+                success: false,
+                verified: false,
+                matched: false,
+                insertedNewRow: true,
+                trx_id,
+                gateway_ref: trx_id,
+                status: 'wait_for_admin_approval',
+                notice: 'Wait for Admin Approval',
+                message: 'Wait for Admin Approval',
+                id: inserted?.id ?? null
+            }
+        };
+    }
+
+    const row = existingRows[0];
+    const receiverAlreadySubmitted = Boolean(row.receiver_submitted);
+    const finalAmount = amount !== null ? amount : normalizePositiveAmount(row.amount);
+
+    const amountMatches =
+        row.amount === null ||
+        row.amount === undefined ||
+        finalAmount === null ||
+        Math.abs(Number(row.amount) - Number(finalAmount)) <= 0.01;
+
+    const channelMatches =
+        !row.payment_method ||
+        !payment_method ||
+        String(row.payment_method).toLowerCase() === payment_method;
+
+    if (!receiverAlreadySubmitted || !amountMatches || !channelMatches) {
+        const { data: inserted, error: insErr } = await supabaseServer
+            .from('payment_verifications')
+            .insert([newRowPayload])
+            .select()
+            .single();
+        if (insErr) throw insErr;
+
+        return {
+            httpStatus: 200,
+            body: {
+                ok: true,
+                success: false,
+                verified: false,
+                matched: false,
+                insertedNewRow: true,
+                trx_id,
+                gateway_ref: trx_id,
+                status: 'wait_for_admin_approval',
+                notice: 'Wait for Admin Approval',
+                message: 'Wait for Admin Approval',
+                id: inserted?.id ?? null
+            }
+        };
+    }
+
+    const { data: existingTx } = await supabaseServer
+        .from('payment_transactions')
+        .select('id, gateway_ref, status')
+        .eq('gateway_ref', trx_id)
+        .maybeSingle();
+
+    if (existingTx) {
+        return {
+            httpStatus: 200,
+            body: {
+                ok: false,
+                success: false,
+                verified: false,
+                matched: true,
+                reason: 'DUPLICATE_REF',
+                trx_id,
+                gateway_ref: trx_id,
+                status: 'DUPLICATE_REF',
+                error: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।',
+                message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
+            }
+        };
+    }
+
+    const { error: txErr } = await supabaseServer
+        .from('payment_transactions')
+        .insert([{
+            gateway_ref: trx_id,
+            company_id: companyId,
+            composite_user_id: compositeUserId,
+            context_type: contextType,
+            amount: finalAmount ?? 0,
+            status: 'CONSUMED'
+        }]);
+
+    if (txErr) {
+        if (String(txErr.code) === '23505') {
+            return {
+                httpStatus: 200,
+                body: {
+                    ok: false,
+                    success: false,
+                    verified: false,
+                    matched: true,
+                    reason: 'DUPLICATE_REF',
+                    trx_id,
+                    gateway_ref: trx_id,
+                    status: 'DUPLICATE_REF',
+                    error: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।',
+                    message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
+                }
+            };
+        }
+        return {
+            httpStatus: 500,
+            body: {
+                ok: false,
+                success: false,
+                verified: false,
+                reason: 'TX_LOG_ERROR',
+                trx_id,
+                gateway_ref: trx_id,
+                error: txErr.message || 'পেমেন্ট ট্রানজেকশন লগ সংরক্ষণ করা যায়নি।',
+                message: 'পেমেন্ট ট্রানজেকশন লগ সংরক্ষণ করা যায়নি।'
+            }
+        };
+    }
+
+    const { data: updated, error: updErr } = await supabaseServer
+        .from('payment_verifications')
+        .update({
+            sender_account: sender_account ?? row.sender_account,
+            receiver_account: row.receiver_account || receiver_account,
+            amount: finalAmount ?? row.amount,
+            sending_date: sending_date ?? row.sending_date,
+            sending_time: sending_time ?? row.sending_time,
+            sender_submitted: true,
+            status: 'verified',
+            verified_at: row.verified_at || new Date().toISOString(),
+            composite_user_id: compositeUserId ?? row.composite_user_id ?? null
+        })
+        .eq('id', row.id)
+        .select()
+        .single();
+
+    if (updErr) throw updErr;
+
+    const channelLabel = payment_method.charAt(0).toUpperCase() + payment_method.slice(1);
+    const txHash = crypto.createHash('sha256').update(trx_id).digest('hex').slice(0, 12);
+
+    return {
+        httpStatus: 200,
+        body: {
+            ok: true,
+            success: true,
+            verified: true,
+            matched: true,
+            insertedNewRow: false,
+            trx_id,
+            gateway_ref: trx_id,
+            payment_method: channelLabel,
+            amount: finalAmount,
+            tx_hash: txHash,
+            status: 'VERIFIED_AND_CONSUMED',
+            verification_status: 'verified',
+            notice: 'Verified — পেমেন্ট সফলভাবে যাচাই হয়েছে।',
+            message: 'Verified — পেমেন্ট সফলভাবে যাচাই হয়েছে।',
+            id: updated?.id ?? row.id
+        }
+    };
+}
+
+async function verifyPaymentForNextStep({
+    gatewayRef,
+    expectedAmount,
+    currency = 'BDT',
+    companyId = '101',
+    compositeUserId = null,
+    contextType = 'GENERAL'
+}) {
+    const cleanRef = String(gatewayRef || '').trim().toUpperCase();
+    const normalizedExpected = normalizePositiveAmount(expectedAmount);
+
+    if (cleanRef && normalizedExpected !== null) {
+        const { data: existingTx } = await supabaseServer
+            .from('payment_transactions')
+            .select('gateway_ref, company_id, amount, status')
+            .eq('gateway_ref', cleanRef)
+            .maybeSingle();
+
+        if (existingTx && String(existingTx.status || '').toUpperCase() === 'CONSUMED') {
+            const txCompany = String(existingTx.company_id || '').trim();
+            const reqCompany = String(companyId || '').trim();
+            const txAmount = normalizePositiveAmount(existingTx.amount);
+            const amountOk = txAmount === null || Math.abs(txAmount - normalizedExpected) <= 0.01;
+            const companyOk = !txCompany || !reqCompany || txCompany === reqCompany;
+
+            if (amountOk && companyOk) {
+                return {
+                    verified: true,
+                    gateway_code: 'SMS_CROSS_CHECK',
+                    merchant_id: DEFAULT_SMS_RECEIVERS.bkash || '01818589423',
+                    payment_method: 'Mobile Banking (SMS Verified)',
+                    gateway_ref: cleanRef,
+                    amount: txAmount ?? normalizedExpected,
+                    currency: String(currency || 'BDT').toUpperCase(),
+                    status: 'VERIFIED_AND_CONSUMED'
+                };
+            }
+        }
+    }
+
+    return verifyAndConsumeGatewayPayment({
+        supabaseServer,
+        gatewayRef: cleanRef || gatewayRef,
+        expectedAmount: normalizedExpected ?? expectedAmount,
+        currency,
+        companyId,
+        compositeUserId,
+        contextType
+    });
+}
+
 function computeFixedCouponCode(userId, fallbackMobile = '') {
     const cleanUid = String(userId ?? '')
         .trim()
@@ -900,7 +1346,10 @@ export default async function handler(req, res) {
             'authenticate_user',
             'register_new_license',
             'preview_single_license',
-            'recover_password'
+            'recover_password',
+            'submit_payment_sms',
+            'verify_sms_payment',
+            'verify_manual_payment'
         ];
         const validityAllowedActions = [
             'open_extend_validity_modal',
@@ -911,7 +1360,11 @@ export default async function handler(req, res) {
 
         if (publicActions.includes(action)) {
             const ip = getClientIp(req);
-            const maxReq = action === 'preview_single_license' ? 30 : 15;
+            const maxReq = action === 'preview_single_license'
+                ? 30
+                : ['submit_payment_sms', 'verify_sms_payment', 'verify_manual_payment'].includes(action)
+                    ? 25
+                    : 15;
             const rl = await checkRateLimit(`${action}:${ip}`, maxReq, 60 * 1000);
             if (!rl.allowed) {
                 return res.status(429).json({
@@ -944,6 +1397,13 @@ export default async function handler(req, res) {
         const compUserId = actor?.composite_user_id;
 
         switch (action) {
+            case 'submit_payment_sms':
+            case 'verify_sms_payment':
+            case 'verify_manual_payment': {
+                const smsResult = await processPaymentSmsSubmission(srcPayload, company_id, actor || null);
+                return res.status(smsResult.httpStatus).json(smsResult.body);
+            }
+
             case 'request_email_change_otp': {
                 const newEmail = String(srcPayload.new_email || srcPayload.email || '').trim().toLowerCase();
                 if (!isValidEmailFormat(newEmail)) {
@@ -1815,15 +2275,14 @@ export default async function handler(req, res) {
                 const lotId = String(payload.lot_id || '').trim();
                 if (!lotId) return res.status(400).json({ success: false, message: 'Lot ID প্রয়োজন।' });
 
-                const cid = actor.company_id || company_id;
+                const cid = String(actor.company_id || company_id || '101').trim() || '101';
                 const pricing = await loadPricingRules(cid);
                 const useWallet = Boolean(payload.use_coupon_wallet);
                 const currentWallet = Number(actor.wallet_balance || 0);
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
-                const gatewayInfo = await verifyAndConsumeGatewayPayment({
-                    supabaseServer,
-                    gatewayRef: payload.gateway_ref,
+                const gatewayInfo = await verifyPaymentForNextStep({
+                    gatewayRef: payload.gateway_ref || payload.trx_id,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
                     compositeUserId: compUserId,
@@ -1848,10 +2307,12 @@ export default async function handler(req, res) {
                 const plainCredentials = [];
                 const rows = Array.from({ length: qty }, (_, i) => {
                     const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
+                    const generatedCompositeUserId = `${cid}_${generatedUserId}`;
                     const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
                     const uniquePassword = generateStrongPassword8(8);
                     plainCredentials.push({
                         user_id: generatedUserId,
+                        composite_user_id: generatedCompositeUserId,
                         user_name: generatedUserName,
                         password: uniquePassword
                     });
@@ -1859,6 +2320,7 @@ export default async function handler(req, res) {
                     return {
                         company_id: cid,
                         user_id: generatedUserId,
+                        composite_user_id: generatedCompositeUserId,
                         user_name: generatedUserName,
                         password: hashPassword(uniquePassword),
                         coupon_code: computeFixedCouponCode(generatedUserId),
@@ -1872,14 +2334,16 @@ export default async function handler(req, res) {
                         validity_days: 30,
                         pending_validity_days: 0,
                         validity_approval_status: 'NONE',
-                        token_version: 1
+                        token_version: 1,
+                        trx_history_log: '',
+                        cumulative_trx_total: 0
                     };
                 });
 
                 const { data: insertedRows, error } = await supabaseServer
                     .from('accounts_master')
                     .insert(rows)
-                    .select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, lot_id, owner_id, upline_id, wallet_balance, validity_days');
+                    .select('id, company_id, user_id, composite_user_id, user_name, coupon_code, role, status, request_type, lot_id, owner_id, upline_id, wallet_balance, validity_days');
                 if (error) throw error;
 
                 const finalSubAccounts = insertedRows || [];
@@ -1901,7 +2365,8 @@ export default async function handler(req, res) {
 
                 return res.status(200).json({
                     success: true,
-                    message: 'Lot purchased successfully via Online Payment Gateway.',
+                    verified: true,
+                    message: 'Lot purchased successfully.',
                     summary: calc,
                     gateway: gatewayInfo,
                     created_count: finalSubAccounts.length,
@@ -2001,13 +2466,12 @@ export default async function handler(req, res) {
                     });
                 }
 
-                const cid = String(company_id || '101');
+                const cid = String(company_id || '101').trim() || '101';
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
 
-                const gatewayInfo = await verifyAndConsumeGatewayPayment({
-                    supabaseServer,
-                    gatewayRef: payload.gateway_ref,
+                const gatewayInfo = await verifyPaymentForNextStep({
+                    gatewayRef: payload.gateway_ref || payload.trx_id,
                     expectedAmount: summary.payableAmount,
                     companyId: cid,
                     compositeUserId: null,
@@ -2019,6 +2483,7 @@ export default async function handler(req, res) {
 
                 const adminId = `${cid}_admin`;
                 const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
+                const generatedCompositeUserId = `${cid}_${generatedUserId}`;
                 const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
                 const requestedPw = String(payload.password || payload.initial_password || '').trim();
                 const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
@@ -2030,6 +2495,7 @@ export default async function handler(req, res) {
                     .insert([{
                         company_id: cid,
                         user_id: generatedUserId,
+                        composite_user_id: generatedCompositeUserId,
                         user_name: generatedUserName,
                         password: hashedPassword,
                         coupon_code: couponCode,
@@ -2045,9 +2511,11 @@ export default async function handler(req, res) {
                         validity_days: 30,
                         pending_validity_days: 0,
                         validity_approval_status: 'NONE',
-                        token_version: 1
+                        token_version: 1,
+                        trx_history_log: '',
+                        cumulative_trx_total: 0
                     }])
-                    .select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance')
+                    .select('id, company_id, user_id, composite_user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance')
                     .single();
                 if (error) throw error;
 
@@ -2065,10 +2533,12 @@ export default async function handler(req, res) {
 
                 return res.status(200).json({
                     success: true,
-                    message: 'Single license request submitted via Online Payment Gateway.',
+                    verified: true,
+                    message: 'Single license request submitted.',
                     data: createdRow,
                     processed_account: {
                         user_id: createdRow?.user_id || generatedUserId,
+                        composite_user_id: createdRow?.composite_user_id || generatedCompositeUserId,
                         user_name: createdRow?.user_name || generatedUserName,
                         coupon_code: createdRow?.coupon_code || couponCode,
                         status: createdRow?.status || 'Pending',
@@ -2107,8 +2577,7 @@ export default async function handler(req, res) {
                     return res.status(400).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
 
-                const gatewayInfo = await verifyAndConsumeGatewayPayment({
-                    supabaseServer,
+                const gatewayInfo = await verifyPaymentForNextStep({
                     gatewayRef: payload.gateway_ref || payload.trx_id,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
@@ -2148,7 +2617,7 @@ export default async function handler(req, res) {
                         payable_amount: calc.payableAmount,
                         use_coupon_wallet: useWallet,
                         trx_id: gatewayInfo.gateway_ref,
-                        payment_method: 'Online Payment Gateway',
+                        payment_method: gatewayInfo.payment_method || 'Online Payment Gateway',
                         status: 'Admin Approval'
                     })
                     .select()
@@ -2163,6 +2632,7 @@ export default async function handler(req, res) {
 
                 return res.status(200).json({
                     success: true,
+                    verified: true,
                     request: reqRow,
                     gateway: gatewayInfo,
                     awaiting_validity_approval: true,
