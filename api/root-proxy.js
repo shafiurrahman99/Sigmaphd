@@ -553,6 +553,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
 
     const matchingReceiverRow = rowsList.find((r) => {
         if (!Boolean(r.receiver_submitted)) return false;
+        if (String(r.status || '').trim().toLowerCase() === 'verified') return false;
         const amtOk =
             r.amount === null ||
             r.amount === undefined ||
@@ -724,33 +725,47 @@ async function verifyPaymentForNextStep({
 }) {
     const cleanRef = String(gatewayRef || '').trim().toUpperCase();
     const normalizedExpected = normalizePositiveAmount(expectedAmount);
+    const reqCtx = String(contextType || 'GENERAL').trim().toUpperCase() || 'GENERAL';
+    const cid = String(companyId || '101').trim() || '101';
+    const compId = compositeUserId ? String(compositeUserId).trim() : null;
 
     if (cleanRef && normalizedExpected !== null) {
-        const { data: existingTx } = await supabaseServer
-            .from('payment_transactions')
-            .select('gateway_ref, company_id, amount, status')
-            .eq('gateway_ref', cleanRef)
-            .maybeSingle();
+        try {
+            const { data: rpcData, error: rpcErr } = await supabaseServer.rpc('consume_payment_reference_atomic', {
+                p_gateway_ref: cleanRef,
+                p_expected_amount: normalizedExpected,
+                p_company_id: cid,
+                p_composite_user_id: compId,
+                p_context_type: reqCtx
+            });
 
-        if (existingTx && String(existingTx.status || '').toUpperCase() === 'CONSUMED') {
-            const txCompany = String(existingTx.company_id || '').trim();
-            const reqCompany = String(companyId || '').trim();
-            const txAmount = normalizePositiveAmount(existingTx.amount);
-            const amountOk = txAmount === null || Math.abs(txAmount - normalizedExpected) <= 0.01;
-            const companyOk = !txCompany || !reqCompany || txCompany === reqCompany;
+            const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+            if (!rpcErr && rpcRow) {
+                if (rpcRow.ok) {
+                    return {
+                        verified: true,
+                        gateway_code: 'SMS_ATOMIC_CHECK',
+                        merchant_id: DEFAULT_SMS_RECEIVERS.bkash || '01818589423',
+                        payment_method: 'Mobile Banking (SMS Verified)',
+                        gateway_ref: rpcRow.out_gateway_ref || cleanRef,
+                        amount: normalizePositiveAmount(rpcRow.out_amount) ?? normalizedExpected,
+                        currency: String(currency || 'BDT').toUpperCase(),
+                        context_type: rpcRow.out_context_type || reqCtx,
+                        composite_user_id: rpcRow.out_composite_user_id || compId,
+                        status: 'VERIFIED_AND_CONSUMED'
+                    };
+                }
 
-            if (amountOk && companyOk) {
-                return {
-                    verified: true,
-                    gateway_code: 'SMS_CROSS_CHECK',
-                    merchant_id: DEFAULT_SMS_RECEIVERS.bkash || '01818589423',
-                    payment_method: 'Mobile Banking (SMS Verified)',
-                    gateway_ref: cleanRef,
-                    amount: txAmount ?? normalizedExpected,
-                    currency: String(currency || 'BDT').toUpperCase(),
-                    status: 'VERIFIED_AND_CONSUMED'
-                };
+                if (['CONTEXT_MISMATCH', 'USER_MISMATCH', 'AMOUNT_MISMATCH'].includes(String(rpcRow.code || ''))) {
+                    return {
+                        verified: false,
+                        code: rpcRow.code,
+                        message: rpcRow.message || 'পেমেন্ট তথ্য যাচাই করা যায়নি।'
+                    };
+                }
             }
+        } catch (err) {
+            console.warn('[CONSUME PAYMENT RPC FALLBACK]:', err?.message || err);
         }
     }
 
@@ -759,9 +774,9 @@ async function verifyPaymentForNextStep({
         gatewayRef: cleanRef || gatewayRef,
         expectedAmount: normalizedExpected ?? expectedAmount,
         currency,
-        companyId,
-        compositeUserId,
-        contextType
+        companyId: cid,
+        compositeUserId: compId,
+        contextType: reqCtx
     });
 }
 
@@ -1684,6 +1699,15 @@ export default async function handler(req, res) {
 
                 if (updErr) throw updErr;
 
+                const refreshedSessionToken = signSessionToken({
+                    composite_user_id: actor.composite_user_id,
+                    company_id: actor.company_id,
+                    role: actor.role || 'User',
+                    token_version: nextTokenVersion,
+                    iat: Date.now(),
+                    exp: Date.now() + 24 * 60 * 60 * 1000
+                });
+
                 if (previousEmail && isValidEmailFormat(previousEmail) && previousEmail.toLowerCase() !== newEmail) {
                     await safeSendEmail(
                         sendSystemEmail,
@@ -1699,7 +1723,8 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: 'ইমেইল সফলভাবে ভেরিফাই ও আপডেট হয়েছে।',
-                    buyer_email: newEmail
+                    buyer_email: newEmail,
+                    session_token: refreshedSessionToken
                 });
             }
 
