@@ -520,10 +520,6 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
         ? null
         : (srcPayload.composite_user_id || srcPayload.compositeUserId || actor?.composite_user_id || null);
 
-    const contextType = isNewIdFlow
-        ? 'NEW_LICENSE'
-        : (String(srcPayload.context_type || srcPayload.contextType || 'GENERAL').trim() || 'GENERAL');
-
     const newRowPayload = {
         payment_method,
         trx_id,
@@ -596,79 +592,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
     }
 
     const row = matchingReceiverRow;
-
-    const { data: existingTx } = await supabaseServer
-        .from('payment_transactions')
-        .select('id, gateway_ref, status')
-        .eq('gateway_ref', trx_id)
-        .maybeSingle();
-
-    if (existingTx) {
-        return {
-            httpStatus: 200,
-            body: {
-                ok: false,
-                success: false,
-                verified: false,
-                ready_for_new_id_creation: false,
-                matched: true,
-                reason: 'DUPLICATE_REF',
-                trx_id,
-                gateway_ref: trx_id,
-                status: 'DUPLICATE_REF',
-                error: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।',
-                message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
-            }
-        };
-    }
-
     const resolvedCompForTx = compositeUserId || row.composite_user_id || null;
-
-    const { error: txErr } = await supabaseServer
-        .from('payment_transactions')
-        .insert([{
-            gateway_ref: trx_id,
-            company_id: companyId,
-            composite_user_id: resolvedCompForTx,
-            context_type: contextType,
-            amount: finalAmount ?? 0,
-            status: 'CONSUMED'
-        }]);
-
-    if (txErr) {
-        if (String(txErr.code) === '23505') {
-            return {
-                httpStatus: 200,
-                body: {
-                    ok: false,
-                    success: false,
-                    verified: false,
-                    ready_for_new_id_creation: false,
-                    matched: true,
-                    reason: 'DUPLICATE_REF',
-                    trx_id,
-                    gateway_ref: trx_id,
-                    status: 'DUPLICATE_REF',
-                    error: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।',
-                    message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
-                }
-            };
-        }
-        return {
-            httpStatus: 500,
-            body: {
-                ok: false,
-                success: false,
-                verified: false,
-                ready_for_new_id_creation: false,
-                reason: 'TX_LOG_ERROR',
-                trx_id,
-                gateway_ref: trx_id,
-                error: txErr.message || 'পেমেন্ট ট্রানজেকশন লগ সংরক্ষণ করা যায়নি।',
-                message: 'পেমেন্ট ট্রানজেকশন লগ সংরক্ষণ করা যায়নি।'
-            }
-        };
-    }
 
     const { data: updated, error: updErr } = await supabaseServer
         .from('payment_verifications')
@@ -707,15 +631,16 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
             payment_method: channelLabel,
             amount: finalAmount,
             tx_hash: txHash,
-            status: 'VERIFIED_AND_CONSUMED',
+            status: 'VERIFIED',
             verification_status: 'verified',
-            notice: 'Verified — পেমেন্ট সফলভাবে যাচাই হয়েছে।',
-            message: 'Verified — পেমেন্ট সফলভাবে যাচাই হয়েছে।',
+            notice: 'Verified — পেমেন্ট SMS ক্রস-চেক সফল হয়েছে।',
+            message: 'Verified — পেমেন্ট SMS ক্রস-চেক সফল হয়েছে।',
             id: updated?.id ?? row.id
         }
     };
 }
 
+// ১ম ধাপ: অনলাইন গেটওয়ে চেক; ব্যর্থ হলে ২য় ধাপ: SMS ক্রস-চেক
 async function verifyPaymentForNextStep({
     gatewayRef,
     expectedAmount,
@@ -729,46 +654,6 @@ async function verifyPaymentForNextStep({
     const reqCtx = String(contextType || 'GENERAL').trim().toUpperCase() || 'GENERAL';
     const cid = String(companyId || '101').trim() || '101';
     const compId = compositeUserId ? String(compositeUserId).trim() : null;
-
-    if (cleanRef && normalizedExpected !== null) {
-        try {
-            const { data: rpcData, error: rpcErr } = await supabaseServer.rpc('consume_payment_reference_atomic', {
-                p_gateway_ref: cleanRef,
-                p_expected_amount: normalizedExpected,
-                p_company_id: cid,
-                p_composite_user_id: compId,
-                p_context_type: reqCtx
-            });
-
-            const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
-            if (!rpcErr && rpcRow) {
-                if (rpcRow.ok) {
-                    return {
-                        verified: true,
-                        gateway_code: 'SMS_ATOMIC_CHECK',
-                        merchant_id: DEFAULT_SMS_RECEIVERS.bkash || '01818589423',
-                        payment_method: 'Mobile Banking (SMS Verified)',
-                        gateway_ref: rpcRow.out_gateway_ref || cleanRef,
-                        amount: normalizePositiveAmount(rpcRow.out_amount) ?? normalizedExpected,
-                        currency: String(currency || 'BDT').toUpperCase(),
-                        context_type: rpcRow.out_context_type || reqCtx,
-                        composite_user_id: rpcRow.out_composite_user_id || compId,
-                        status: 'VERIFIED_AND_CONSUMED'
-                    };
-                }
-
-                if (['CONTEXT_MISMATCH', 'USER_MISMATCH', 'AMOUNT_MISMATCH'].includes(String(rpcRow.code || ''))) {
-                    return {
-                        verified: false,
-                        code: rpcRow.code,
-                        message: rpcRow.message || 'পেমেন্ট তথ্য যাচাই করা যায়নি।'
-                    };
-                }
-            }
-        } catch (err) {
-            console.warn('[CONSUME PAYMENT RPC FALLBACK]:', err?.message || err);
-        }
-    }
 
     return verifyAndConsumeGatewayPayment({
         supabaseServer,
@@ -1126,7 +1011,6 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
         const matchedRule = ruleMap[unitDays] || ruleMap[days] || ruleMap[months * 30] || null;
         const discountPct = matchedRule ? matchedRule.discountPct : 0;
 
-        // Rule-specific base_amount overrides default monthly rate when configured (> 0)
         const unitBase = matchedRule && matchedRule.baseAmount > 0
             ? matchedRule.baseAmount
             : roundMoney((unitDays / 30) * RATE_PER_MONTH);
@@ -1174,7 +1058,6 @@ function calculateLotWithRules(quantity = 10, pricing = {}, useCouponWallet = fa
     const discountPct = matchedSlab ? Math.min(100, Math.max(0, toSafeNumber(matchedSlab.rate_pct, 0))) : 0;
     const slabBase = matchedSlab ? toSafeNumber(matchedSlab.base_amount, 0) : 0;
 
-    // If slab specifies base_amount > 0, treat it as slab total when target_value matches or per-unit if target_value > 1
     let unitPrice = roundMoney(RATE_PER_MONTH);
     let baseTotal = roundMoney(qty * unitPrice);
 
@@ -2551,154 +2434,140 @@ export default async function handler(req, res) {
                 });
             }
 
-           case 'register_new_license': {
-    const name = String(payload.name || '').trim();
-    const mobile = String(payload.mobile || '').trim();
-    const email = String(payload.email || '').trim().toLowerCase();
+            case 'register_new_license': {
+                const name = String(payload.name || '').trim();
+                const mobile = String(payload.mobile || '').trim();
+                const email = String(payload.email || '').trim().toLowerCase();
 
-    if (!name || !isValidPhoneFormat(mobile) || (email && !isValidEmailFormat(email))) {
-        return res.status(400).json({
-            success: false,
-            message: 'নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।'
-        });
-    }
+                if (!name || !isValidPhoneFormat(mobile) || (email && !isValidEmailFormat(email))) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।'
+                    });
+                }
 
-    const cid = String(company_id || '101').trim() || '101';
-    const pricing = await loadPricingRules(cid);
-    const summary = calculateSingleIdWithRules(pricing, false, 0);
-    const requestedRef = String(payload.gateway_ref || payload.trx_id || '').trim().toUpperCase();
-    const isGatewaySuccess = Boolean(payload.gateway_verified || String(payload.payment_source || '').toUpperCase() === 'ONLINE_GATEWAY_SUCCESS');
-    const isSmsFallbackVerified = Boolean(payload.sms_verified);
+                const cid = String(company_id || '101').trim() || '101';
+                const pricing = await loadPricingRules(cid);
+                const summary = calculateSingleIdWithRules(pricing, false, 0);
+                const requestedRef = String(payload.gateway_ref || payload.trx_id || '').trim().toUpperCase();
 
-    let gatewayInfo = null;
-    if (isGatewaySuccess && requestedRef) {
-        gatewayInfo = {
-            verified: true,
-            gateway_code: 'ONLINE_GATEWAY_SUCCESS',
-            payment_method: String(payload.payment_method || 'Online Payment Gateway').trim(),
-            gateway_ref: requestedRef,
-            amount: normalizePositiveAmount(payload.amount) ?? summary.payableAmount,
-            status: 'VERIFIED_AND_CONSUMED'
-        };
-    } else {
-        gatewayInfo = await verifyPaymentForNextStep({
-            gatewayRef: requestedRef,
-            expectedAmount: summary.payableAmount,
-            companyId: cid,
-            compositeUserId: null,
-            contextType: 'NEW_LICENSE'
-        });
-        if (!gatewayInfo?.verified) {
-            return res.status(400).json({
-                success: false,
-                verified: false,
-                message: gatewayInfo?.message || 'পেমেন্ট ও SMS ভেরিফিকেশন সম্পন্ন হয়নি।'
-            });
-        }
-    }
+                // ১ম ধাপ: অনলাইন গেটওয়ে চেক; ব্যর্থ হলে ২য় ধাপ: SMS ক্রস-চেক
+                const gatewayInfo = await verifyPaymentForNextStep({
+                    gatewayRef: requestedRef,
+                    expectedAmount: summary.payableAmount,
+                    companyId: cid,
+                    compositeUserId: null,
+                    contextType: 'NEW_LICENSE'
+                });
 
-    const shouldActivateNow = Boolean(payload.activate_immediately || isGatewaySuccess || isSmsFallbackVerified);
-    const nowIso = new Date().toISOString();
-    const validityDays = 30;
-    const expiresAtIso = shouldActivateNow
-        ? new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000).toISOString()
-        : null;
+                if (!gatewayInfo?.verified) {
+                    return res.status(400).json({
+                        success: false,
+                        verified: false,
+                        message: gatewayInfo?.message || 'গেটওয়ে এবং SMS ক্রস-চেক—কোনোটিতেই পেমেন্ট ভেরিফাইড হয়নি।'
+                    });
+                }
 
-    const adminId = `${cid}_admin`;
-    const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
-    const generatedCompositeUserId = `${cid}_${generatedUserId}`;
-    const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
-    const requestedPw = String(payload.password || payload.initial_password || '').trim();
-    const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
-    const hashedPassword = hashPassword(generatedPassword);
+                // ভেরিফাইড হলে নতুন লাইসেন্স তৈরি ও অ্যাক্টিভেট হবে
+                const shouldActivateNow = true;
+                const nowIso = new Date().toISOString();
+                const validityDays = 30;
+                const expiresAtIso = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000).toISOString();
 
-    const mobileLast4 = String(mobile).replace(/\D/g, '').slice(-4);
-    const couponCode = computeFixedCouponCode(mobileLast4 || generatedUserId, mobile);
+                const adminId = `${cid}_admin`;
+                const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
+                const generatedCompositeUserId = `${cid}_${generatedUserId}`;
+                const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
+                const requestedPw = String(payload.password || payload.initial_password || '').trim();
+                const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
+                const hashedPassword = hashPassword(generatedPassword);
 
-    const paidAmt = roundMoney(gatewayInfo?.amount ?? summary.payableAmount);
-    const finalRef = String(gatewayInfo?.gateway_ref || requestedRef || '').trim().toUpperCase();
-    const sourceTag = isGatewaySuccess ? 'GATEWAY_OK' : 'SMS_VERIFIED_TRUE';
-    const trxLogEntry = finalRef
-        ? `[${nowIso}] NEW_LICENSE (${sourceTag}) | Trx:${finalRef} | Amt:${paidAmt}`
-        : `[${nowIso}] NEW_LICENSE (${sourceTag}) | Amt:${paidAmt}`;
+                const mobileLast4 = String(mobile).replace(/\D/g, '').slice(-4);
+                const couponCode = computeFixedCouponCode(mobileLast4 || generatedUserId, mobile);
 
-    const { data: createdRow, error } = await supabaseServer
-        .from('accounts_master')
-        .insert([{
-            company_id: cid,
-            user_id: generatedUserId,
-            composite_user_id: generatedCompositeUserId,
-            user_name: generatedUserName,
-            password: hashedPassword,
-            coupon_code: couponCode,
-            role: 'User',
-            status: shouldActivateNow ? 'Active' : 'Pending',
-            request_type: 'Single',
-            owner_id: adminId,
-            upline_id: adminId,
-            buyer_name: name,
-            buyer_mobile: mobile,
-            buyer_email: email,
-            wallet_balance: 0.0,
-            validity_days: validityDays,
-            activated_at: shouldActivateNow ? nowIso : null,
-            validity_expires_at: expiresAtIso,
-            pending_validity_days: 0,
-            validity_approval_status: shouldActivateNow ? 'Approved' : 'NONE',
-            token_version: 1,
-            trx_history_log: trxLogEntry,
-            cumulative_trx_total: paidAmt
-        }])
-        .select('id, company_id, user_id, composite_user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance, validity_days, activated_at, validity_expires_at')
-        .single();
-    if (error) throw error;
+                const paidAmt = roundMoney(gatewayInfo?.amount ?? summary.payableAmount);
+                const finalRef = String(gatewayInfo?.gateway_ref || requestedRef || '').trim().toUpperCase();
+                const sourceTag = gatewayInfo?.step_used === 'FIRST_STEP_GATEWAY' ? 'GATEWAY_OK' : 'SMS_CROSS_VERIFIED';
+                const trxLogEntry = finalRef
+                    ? `[${nowIso}] NEW_LICENSE (${sourceTag}) | Trx:${finalRef} | Amt:${paidAmt}`
+                    : `[${nowIso}] NEW_LICENSE (${sourceTag}) | Amt:${paidAmt}`;
 
-    const finalCompositeId = createdRow?.composite_user_id || generatedCompositeUserId;
+                const { data: createdRow, error } = await supabaseServer
+                    .from('accounts_master')
+                    .insert([{
+                        company_id: cid,
+                        user_id: generatedUserId,
+                        composite_user_id: generatedCompositeUserId,
+                        user_name: generatedUserName,
+                        password: hashedPassword,
+                        coupon_code: couponCode,
+                        role: 'User',
+                        status: shouldActivateNow ? 'Active' : 'Pending',
+                        request_type: 'Single',
+                        owner_id: adminId,
+                        upline_id: adminId,
+                        buyer_name: name,
+                        buyer_mobile: mobile,
+                        buyer_email: email,
+                        wallet_balance: 0.0,
+                        validity_days: validityDays,
+                        activated_at: shouldActivateNow ? nowIso : null,
+                        validity_expires_at: expiresAtIso,
+                        pending_validity_days: 0,
+                        validity_approval_status: shouldActivateNow ? 'Approved' : 'NONE',
+                        token_version: 1,
+                        trx_history_log: trxLogEntry,
+                        cumulative_trx_total: paidAmt
+                    }])
+                    .select('id, company_id, user_id, composite_user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance, validity_days, activated_at, validity_expires_at')
+                    .single();
+                if (error) throw error;
 
-    await bindCompositeUserIdToPaymentRecords({
-        gatewayRef: finalRef,
-        companyId: cid,
-        compositeUserId: finalCompositeId,
-        amount: paidAmt,
-        contextType: 'NEW_LICENSE'
-    });
+                const finalCompositeId = createdRow?.composite_user_id || generatedCompositeUserId;
 
-    const verifiedNewRecipient = resolveVerifiedEmail(createdRow?.buyer_email, email);
-    await safeSendEmail(
-        sendNewLicenseEmail,
-        {
-            toEmail: verifiedNewRecipient,
-            buyerName: name,
-            userName: createdRow?.user_name || generatedUserName,
-            password: generatedPassword
-        },
-        'register_new_license'
-    );
+                await bindCompositeUserIdToPaymentRecords({
+                    gatewayRef: finalRef,
+                    companyId: cid,
+                    compositeUserId: finalCompositeId,
+                    amount: paidAmt,
+                    contextType: 'NEW_LICENSE'
+                });
 
-    return res.status(200).json({
-        success: true,
-        verified: true,
-        activated: shouldActivateNow,
-        message: shouldActivateNow
-            ? 'Single license created and activated.'
-            : 'Single license request submitted.',
-        data: createdRow,
-        processed_account: {
-            user_id: createdRow?.user_id || generatedUserId,
-            composite_user_id: finalCompositeId,
-            user_name: createdRow?.user_name || generatedUserName,
-            coupon_code: createdRow?.coupon_code || couponCode,
-            status: createdRow?.status || (shouldActivateNow ? 'Active' : 'Pending'),
-            request_type: 'Single'
-        },
-        summary: {
-            ...summary,
-            payableAmount: paidAmt,
-            payment_method: gatewayInfo?.payment_method || 'Online Payment Gateway'
-        },
-        gateway: gatewayInfo
-    });
-}
+                const verifiedNewRecipient = resolveVerifiedEmail(createdRow?.buyer_email, email);
+                await safeSendEmail(
+                    sendNewLicenseEmail,
+                    {
+                        toEmail: verifiedNewRecipient,
+                        buyerName: name,
+                        userName: createdRow?.user_name || generatedUserName,
+                        password: generatedPassword
+                    },
+                    'register_new_license'
+                );
+
+                return res.status(200).json({
+                    success: true,
+                    verified: true,
+                    activated: shouldActivateNow,
+                    step_used: gatewayInfo?.step_used || null,
+                    message: 'Single license created and activated.',
+                    data: createdRow,
+                    processed_account: {
+                        user_id: createdRow?.user_id || generatedUserId,
+                        composite_user_id: finalCompositeId,
+                        user_name: createdRow?.user_name || generatedUserName,
+                        coupon_code: createdRow?.coupon_code || couponCode,
+                        status: createdRow?.status || 'Active',
+                        request_type: 'Single'
+                    },
+                    summary: {
+                        ...summary,
+                        payableAmount: paidAmt,
+                        payment_method: gatewayInfo?.payment_method || 'Online Payment Gateway'
+                    },
+                    gateway: gatewayInfo
+                });
+            }
 
             case 'preview_validity_cart': {
                 const cid = actor.company_id || company_id;
