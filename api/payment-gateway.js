@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 
 export const THIRD_PARTY_GATEWAY_SETTINGS = {
-    enabled: String(process.env.PAYMENT_GATEWAY_ENABLED || 'false').toLowerCase() === 'true',
-    gatewayCode: String(process.env.PAYMENT_GATEWAY_CODE || 'SMS_MANUAL').trim().toUpperCase(),
+    enabled: String(process.env.PAYMENT_GATEWAY_ENABLED || 'true').toLowerCase() !== 'false',
+    gatewayCode: String(process.env.PAYMENT_GATEWAY_CODE || 'AAMARPAY').trim().toUpperCase(),
     merchantId: String(process.env.PAYMENT_GATEWAY_MERCHANT_ID || '').trim(),
     apiKey: String(process.env.PAYMENT_GATEWAY_API_KEY || '').trim(),
     verifyUrl: String(process.env.PAYMENT_GATEWAY_VERIFY_URL || '').trim(),
@@ -54,7 +54,7 @@ async function verifyPaymentWithGateway({ refId, amount, currency }) {
         return {
             verified: false,
             reason: 'MISSING_GATEWAY_ENV',
-            message: 'Vercel Environment Variables-এ Merchant ID, API Key এবং Verify URL সেট করা নেই।'
+            message: 'গেটওয়ে কনফিগারেশন পাওয়া যায়নি।'
         };
     }
 
@@ -65,7 +65,7 @@ async function verifyPaymentWithGateway({ refId, amount, currency }) {
             return {
                 verified: false,
                 reason: 'INSECURE_VERIFY_URL',
-                message: 'প্রোডাকশনে Verify URL অবশ্যই HTTPS হতে হবে।'
+                message: 'Verify URL অবশ্যই HTTPS হতে হবে।'
             };
         }
     } catch (_) {
@@ -112,7 +112,7 @@ async function verifyPaymentWithGateway({ refId, amount, currency }) {
             return {
                 verified: false,
                 reason: 'GATEWAY_HTTP_ERROR',
-                message: `পেমেন্ট গেটওয়ে থেকে যাচাই করা যায়নি (HTTP ${response.status})।`
+                message: `গেটওয়ে যাচাই ব্যর্থ (HTTP ${response.status})।`
             };
         }
 
@@ -121,7 +121,7 @@ async function verifyPaymentWithGateway({ refId, amount, currency }) {
             return {
                 verified: false,
                 reason: 'INVALID_GATEWAY_JSON',
-                message: 'পেমেন্ট গেটওয়ে থেকে সঠিক রেসপন্স পাওয়া যায়নি।'
+                message: 'গেটওয়ে থেকে সঠিক রেসপন্স পাওয়া যায়নি।'
             };
         }
 
@@ -132,19 +132,11 @@ async function verifyPaymentWithGateway({ refId, amount, currency }) {
         const isPaidStatus = ['SUCCESSFUL', 'SUCCESS', 'COMPLETED', 'PAID', 'VALID'].includes(statusStr);
         const paidAmount = normalizeAmount(data.amount ?? data.pay_amount ?? data.rec_amount);
 
-        if (!isPaidStatus) {
+        if (!isPaidStatus || paidAmount === null || Math.abs(paidAmount - amount) > 0.01) {
             return {
                 verified: false,
-                reason: 'PAYMENT_NOT_COMPLETED',
-                message: `পেমেন্ট সম্পন্ন হয়নি (Status: ${statusStr || 'UNKNOWN'})।`
-            };
-        }
-
-        if (paidAmount === null || Math.abs(paidAmount - amount) > 0.01) {
-            return {
-                verified: false,
-                reason: 'AMOUNT_MISMATCH',
-                message: 'পরিশোধিত অ্যামাউন্টের সাথে অর্ডারের অ্যামাউন্ট মিলছে না।'
+                reason: 'GATEWAY_NOT_VERIFIED',
+                message: 'গেটওয়ে পেমেন্ট যাচাই হয়নি।'
             };
         }
 
@@ -155,12 +147,102 @@ async function verifyPaymentWithGateway({ refId, amount, currency }) {
     } catch (err) {
         return {
             verified: false,
-            reason: 'GATEWAY_NETWORK_ERROR',
-            message: err?.name === 'AbortError'
-                ? 'পেমেন্ট গেটওয়ে ভেরিফিকেশনে টাইমআউট হয়েছে।'
-                : 'পেমেন্ট গেটওয়ের সাথে সংযোগ করা যায়নি।'
+            reason: err?.name === 'AbortError' ? 'GATEWAY_TIMEOUT' : 'GATEWAY_NETWORK_ERROR',
+            message: 'গেটওয়ের সাথে সংযোগ করা যায়নি।'
         };
     }
+}
+
+async function verifySecondStepSmsCrossCheck({
+    supabaseServer,
+    cleanRef,
+    amount,
+    currency,
+    companyId,
+    compositeUserId,
+    contextType
+}) {
+    if (!supabaseServer) {
+        return {
+            verified: false,
+            reason: 'MISSING_DB_CLIENT',
+            message: 'ডেটাবেস কানেকশন পাওয়া যায়নি।'
+        };
+    }
+
+    const { data: smsRows, error: smsErr } = await supabaseServer
+        .from('payment_verifications')
+        .select('*')
+        .eq('trx_id', cleanRef)
+        .order('id', { ascending: false })
+        .limit(5);
+
+    if (smsErr) {
+        return {
+            verified: false,
+            reason: 'SMS_LOOKUP_ERROR',
+            message: 'SMS ক্রস-চেক রেকর্ড যাচাই করা যায়নি।'
+        };
+    }
+
+    const list = Array.isArray(smsRows) ? smsRows : [];
+    const matchedVerifiedRow = list.find((r) => {
+        const st = String(r.status || '').trim().toLowerCase();
+        const isCrossVerified =
+            st === 'verified' || (Boolean(r.sender_submitted) && Boolean(r.receiver_submitted));
+        const rowAmt = normalizeAmount(r.amount);
+        const amtOk = rowAmt === null || Math.abs(rowAmt - amount) <= 0.01;
+        return isCrossVerified && amtOk;
+    });
+
+    if (!matchedVerifiedRow) {
+        return {
+            verified: false,
+            reason: 'SMS_CROSS_CHECK_NOT_VERIFIED',
+            message: 'প্রথম ধাপ (গেটওয়ে) ব্যর্থ হয়েছে এবং দ্বিতীয় ধাপে (SMS ক্রস-চেক) ভেরিফাইড রেকর্ড পাওয়া যায়নি।'
+        };
+    }
+
+    const { error: txErr } = await supabaseServer
+        .from('payment_transactions')
+        .insert([{
+            gateway_ref: cleanRef,
+            company_id: String(companyId || '101'),
+            composite_user_id: compositeUserId || matchedVerifiedRow.composite_user_id || null,
+            context_type: String(contextType || 'NEW_LICENSE'),
+            amount,
+            currency: String(currency || 'BDT').toUpperCase(),
+            status: 'CONSUMED'
+        }]);
+
+    if (txErr) {
+        if (String(txErr.code) === '23505') {
+            return {
+                verified: false,
+                reason: 'DUPLICATE_REF',
+                message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
+            };
+        }
+        return {
+            verified: false,
+            reason: 'TX_LOG_ERROR',
+            message: 'পেমেন্ট ট্রানজেকশন লগ সংরক্ষণ করা যায়নি।'
+        };
+    }
+
+    return {
+        verified: true,
+        step_used: 'SECOND_STEP_SMS_CROSS_CHECK',
+        gateway_code: 'SMS_CROSS_VERIFIED',
+        merchant_id: matchedVerifiedRow.receiver_account || 'SMS_RECEIVER',
+        payment_method: matchedVerifiedRow.payment_method
+            ? `${String(matchedVerifiedRow.payment_method).toUpperCase()} (SMS Cross-Checked)`
+            : 'Mobile Banking (SMS Cross-Checked)',
+        gateway_ref: cleanRef,
+        amount,
+        currency: String(currency || 'BDT').toUpperCase(),
+        status: 'VERIFIED_AND_CONSUMED'
+    };
 }
 
 export async function verifyAndConsumeGatewayPayment({
@@ -206,141 +288,66 @@ export async function verifyAndConsumeGatewayPayment({
         }
     }
 
-    // SMS / Manual mode when external gateway is disabled
-    if (!THIRD_PARTY_GATEWAY_SETTINGS.enabled) {
-        if (!supabaseServer) {
-            return {
-                verified: false,
-                reason: 'MISSING_DB_CLIENT',
-                message: 'ডেটাবেস কানেকশন পাওয়া যায়নি।'
-            };
-        }
-
-        const { data: smsRows, error: smsErr } = await supabaseServer
-            .from('payment_verifications')
-            .select('*')
-            .eq('trx_id', cleanRef)
-            .order('id', { ascending: false })
-            .limit(5);
-
-        if (smsErr) {
-            return {
-                verified: false,
-                reason: 'SMS_LOOKUP_ERROR',
-                message: 'SMS ভেরিফিকেশন রেকর্ড যাচাই করা যায়নি।'
-            };
-        }
-
-        const list = Array.isArray(smsRows) ? smsRows : [];
-        const matchedRow = list.find((r) => {
-            const st = String(r.status || '').trim().toLowerCase();
-            const isVerified = st === 'verified' || (Boolean(r.sender_submitted) && Boolean(r.receiver_submitted));
-            const rowAmt = normalizeAmount(r.amount);
-            const amtMatch = rowAmt === null || Math.abs(rowAmt - amount) <= 0.01;
-            return isVerified && amtMatch;
+    // ১ম ধাপ: অনলাইন গেটওয়ে চেক (সাকসেস হলে সরাসরি রেজিস্টার নিউ লাইসেন্সে যাবে)
+    if (THIRD_PARTY_GATEWAY_SETTINGS.enabled) {
+        const gatewayCheck = await verifyPaymentWithGateway({
+            refId: cleanRef,
+            amount,
+            currency
         });
 
-        if (!matchedRow) {
-            return {
-                verified: false,
-                reason: 'SMS_NOT_MATCHED_OR_PENDING',
-                message: 'এই TrxID-এর SMS এখনো ক্রস-ম্যাচ বা ভেরিফাই হয়নি।'
-            };
-        }
+        if (gatewayCheck.verified) {
+            if (supabaseServer) {
+                const { error: txErr } = await supabaseServer
+                    .from('payment_transactions')
+                    .insert([{
+                        gateway_ref: cleanRef,
+                        company_id: String(companyId || '101'),
+                        composite_user_id: compositeUserId || null,
+                        context_type: String(contextType || 'GENERAL'),
+                        amount,
+                        currency: String(currency || 'BDT').toUpperCase(),
+                        status: 'CONSUMED'
+                    }]);
 
-        const { error: txErr } = await supabaseServer
-            .from('payment_transactions')
-            .insert([{
+                if (txErr) {
+                    if (String(txErr.code) === '23505') {
+                        return {
+                            verified: false,
+                            reason: 'DUPLICATE_REF',
+                            message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
+                        };
+                    }
+                    return {
+                        verified: false,
+                        reason: 'TX_LOG_ERROR',
+                        message: 'পেমেন্ট ট্রানজেকশন লগ সংরক্ষণ করা যায়নি।'
+                    };
+                }
+            }
+
+            return {
+                verified: true,
+                step_used: 'FIRST_STEP_GATEWAY',
+                gateway_code: THIRD_PARTY_GATEWAY_SETTINGS.gatewayCode,
+                merchant_id: THIRD_PARTY_GATEWAY_SETTINGS.merchantId,
+                payment_method: 'Online Payment Gateway',
                 gateway_ref: cleanRef,
-                company_id: String(companyId || '101'),
-                composite_user_id: compositeUserId || matchedRow.composite_user_id || null,
-                context_type: String(contextType || 'GENERAL'),
                 amount,
                 currency: String(currency || 'BDT').toUpperCase(),
-                status: 'CONSUMED'
-            }]);
-
-        if (txErr) {
-            if (String(txErr.code) === '23505') {
-                return {
-                    verified: false,
-                    reason: 'DUPLICATE_REF',
-                    message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
-                };
-            }
-            return {
-                verified: false,
-                reason: 'TX_LOG_ERROR',
-                message: 'পেমেন্ট ট্রানজেকশন লগ সংরক্ষণ করা যায়নি।'
+                status: 'VERIFIED_AND_CONSUMED'
             };
         }
-
-        return {
-            verified: true,
-            gateway_code: 'SMS_CROSS_VERIFIED',
-            merchant_id: matchedRow.receiver_account || 'SMS_RECEIVER',
-            payment_method: matchedRow.payment_method
-                ? `${String(matchedRow.payment_method).toUpperCase()} (SMS Verified)`
-                : 'Mobile Banking (SMS Verified)',
-            gateway_ref: cleanRef,
-            amount,
-            currency: String(currency || 'BDT').toUpperCase(),
-            status: 'VERIFIED_AND_CONSUMED'
-        };
     }
 
-    // External payment gateway verification when enabled
-    const gatewayCheck = await verifyPaymentWithGateway({
-        refId: cleanRef,
+    // ২য় ধাপ: প্রথম ধাপ ব্যর্থ হলে SMS ক্রস-চেক করে ভেরিফাইড হলে সামনে এগোবে
+    return verifySecondStepSmsCrossCheck({
+        supabaseServer,
+        cleanRef,
         amount,
-        currency
+        currency,
+        companyId,
+        compositeUserId,
+        contextType
     });
-
-    if (!gatewayCheck.verified) {
-        return {
-            verified: false,
-            reason: gatewayCheck.reason || 'GATEWAY_VERIFY_FAILED',
-            message: gatewayCheck.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।'
-        };
-    }
-
-    if (supabaseServer) {
-        const { error: txErr } = await supabaseServer
-            .from('payment_transactions')
-            .insert([{
-                gateway_ref: cleanRef,
-                company_id: String(companyId || '101'),
-                composite_user_id: compositeUserId || null,
-                context_type: String(contextType || 'GENERAL'),
-                amount,
-                currency: String(currency || 'BDT').toUpperCase(),
-                status: 'CONSUMED'
-            }]);
-
-        if (txErr) {
-            if (String(txErr.code) === '23505') {
-                return {
-                    verified: false,
-                    reason: 'DUPLICATE_REF',
-                    message: 'এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।'
-                };
-            }
-            return {
-                verified: false,
-                reason: 'TX_LOG_ERROR',
-                message: 'পেমেন্ট ট্রানজেকশন লগ সংরক্ষণ করা যায়নি।'
-            };
-        }
-    }
-
-    return {
-        verified: true,
-        gateway_code: THIRD_PARTY_GATEWAY_SETTINGS.gatewayCode,
-        merchant_id: THIRD_PARTY_GATEWAY_SETTINGS.merchantId,
-        payment_method: 'Online Payment Gateway',
-        gateway_ref: cleanRef,
-        amount,
-        currency: String(currency || 'BDT').toUpperCase(),
-        status: 'VERIFIED_AND_CONSUMED'
-    };
 }
