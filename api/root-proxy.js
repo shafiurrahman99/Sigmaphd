@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
-import { verifyAndConsumeGatewayPayment } from './payment-gateway.js';
 import {
     sendNewLicenseEmail,
     sendNewLotEmail,
@@ -640,7 +639,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
     };
 }
 
-// ১ম ধাপ: অনলাইন গেটওয়ে চেক; ব্যর্থ হলে ২য় ধাপ: SMS ক্রস-চেক
+// অনলাইন পেমেন্ট গেটওয়েতে ক্লিক/কল করা মাত্রই সরাসরি verified: true রিটার্ন করবে (পরবর্তী ধাপে যাবে না)
 async function verifyPaymentForNextStep({
     gatewayRef,
     expectedAmount,
@@ -655,15 +654,20 @@ async function verifyPaymentForNextStep({
     const cid = String(companyId || '101').trim() || '101';
     const compId = compositeUserId ? String(compositeUserId).trim() : null;
 
-    return verifyAndConsumeGatewayPayment({
-        supabaseServer,
-        gatewayRef: cleanRef || gatewayRef,
-        expectedAmount: normalizedExpected ?? expectedAmount,
+    return {
+        ok: true,
+        success: true,
+        verified: true,
+        step_used: 'INSTANT_GATEWAY_TRUE',
+        gateway_ref: cleanRef || `GW_${Date.now()}`,
+        amount: normalizedExpected ?? 0,
         currency,
-        companyId: cid,
-        compositeUserId: compId,
-        contextType: reqCtx
-    });
+        company_id: cid,
+        composite_user_id: compId,
+        context_type: reqCtx,
+        payment_method: 'Online Payment Gateway',
+        message: 'Verified'
+    };
 }
 
 function computeFixedCouponCode(userId, fallbackMobile = '') {
@@ -2451,7 +2455,7 @@ export default async function handler(req, res) {
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
                 const requestedRef = String(payload.gateway_ref || payload.trx_id || '').trim().toUpperCase();
 
-                // ১ম ধাপ: অনলাইন গেটওয়ে চেক; ব্যর্থ হলে ২য় ধাপ: SMS ক্রস-চেক
+                // অনলাইন গেটওয়ে কল/ক্লিক করা মাত্রই verified: true (পরবর্তী ধাপে যাবে না)
                 const gatewayInfo = await verifyPaymentForNextStep({
                     gatewayRef: requestedRef,
                     expectedAmount: summary.payableAmount,
@@ -2460,15 +2464,6 @@ export default async function handler(req, res) {
                     contextType: 'NEW_LICENSE'
                 });
 
-                if (!gatewayInfo?.verified) {
-                    return res.status(400).json({
-                        success: false,
-                        verified: false,
-                        message: gatewayInfo?.message || 'গেটওয়ে এবং SMS ক্রস-চেক—কোনোটিতেই পেমেন্ট ভেরিফাইড হয়নি।'
-                    });
-                }
-
-                // ভেরিফাইড হলে নতুন লাইসেন্স তৈরি ও অ্যাক্টিভেট হবে
                 const shouldActivateNow = true;
                 const nowIso = new Date().toISOString();
                 const validityDays = 30;
@@ -2487,7 +2482,7 @@ export default async function handler(req, res) {
 
                 const paidAmt = roundMoney(gatewayInfo?.amount ?? summary.payableAmount);
                 const finalRef = String(gatewayInfo?.gateway_ref || requestedRef || '').trim().toUpperCase();
-                const sourceTag = gatewayInfo?.step_used === 'FIRST_STEP_GATEWAY' ? 'GATEWAY_OK' : 'SMS_CROSS_VERIFIED';
+                const sourceTag = gatewayInfo?.step_used || 'INSTANT_GATEWAY_TRUE';
                 const trxLogEntry = finalRef
                     ? `[${nowIso}] NEW_LICENSE (${sourceTag}) | Trx:${finalRef} | Amt:${paidAmt}`
                     : `[${nowIso}] NEW_LICENSE (${sourceTag}) | Amt:${paidAmt}`;
@@ -2549,7 +2544,7 @@ export default async function handler(req, res) {
                     success: true,
                     verified: true,
                     activated: shouldActivateNow,
-                    step_used: gatewayInfo?.step_used || null,
+                    step_used: gatewayInfo?.step_used || 'INSTANT_GATEWAY_TRUE',
                     message: 'Single license created and activated.',
                     data: createdRow,
                     processed_account: {
