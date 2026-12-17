@@ -1,4 +1,4 @@
-Import crypto from 'crypto';
+import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { verifyAndConsumeGatewayPayment } from './payment-gateway.js';
 import {
@@ -239,7 +239,8 @@ function normalizePhoneDigits(phone) {
 }
 
 function toSafeNumber(val, fallback = 0) {
-    const num = Number(val);
+    if (val === null || val === undefined || String(val).trim() === '') return fallback;
+    const num = Number(String(val).replace(/,/g, ''));
     return Number.isFinite(num) ? num : fallback;
 }
 
@@ -1124,23 +1125,26 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
 
         const matchedRule = ruleMap[unitDays] || ruleMap[days] || ruleMap[months * 30] || null;
         const discountPct = matchedRule ? matchedRule.discountPct : 0;
+
+        // Rule-specific base_amount overrides default monthly rate when configured (> 0)
         const unitBase = matchedRule && matchedRule.baseAmount > 0
             ? matchedRule.baseAmount
-            : (unitDays / 30) * RATE_PER_MONTH;
+            : roundMoney((unitDays / 30) * RATE_PER_MONTH);
 
         const itemBase = roundMoney(unitBase * qty);
         const itemDiscount = roundMoney((itemBase * discountPct) / 100);
         const subtotal = Math.max(0, roundMoney(itemBase - itemDiscount));
 
         totalDays += days;
-        baseTotal += itemBase;
-        discountTotal += itemDiscount;
+        baseTotal = roundMoney(baseTotal + itemBase);
+        discountTotal = roundMoney(discountTotal + itemDiscount);
 
         return {
             months: Math.max(1, Math.round(unitDays / 30)),
             qty,
             days,
             label: matchedRule?.label || `${unitDays} Days`,
+            unitPrice: unitBase,
             discountPct,
             baseAmount: itemBase,
             discountAmount: itemDiscount,
@@ -1148,15 +1152,14 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
         };
     });
 
-    const cleanBaseTotal = roundMoney(baseTotal);
-    const cleanDiscountTotal = roundMoney(discountTotal);
-    const totals = finalizePricingTotals(cleanBaseTotal - cleanDiscountTotal, pricing, useCouponWallet, walletBalance);
+    const netBeforeWallet = Math.max(0, roundMoney(baseTotal - discountTotal));
+    const totals = finalizePricingTotals(netBeforeWallet, pricing, useCouponWallet, walletBalance);
 
     return {
         items,
         totalDays,
-        baseTotal: cleanBaseTotal,
-        discountTotal: cleanDiscountTotal,
+        baseTotal,
+        discountTotal,
         ...totals
     };
 }
@@ -1170,11 +1173,25 @@ function calculateLotWithRules(quantity = 10, pricing = {}, useCouponWallet = fa
 
     const discountPct = matchedSlab ? Math.min(100, Math.max(0, toSafeNumber(matchedSlab.rate_pct, 0))) : 0;
     const slabBase = matchedSlab ? toSafeNumber(matchedSlab.base_amount, 0) : 0;
-    const unitPrice = roundMoney(slabBase > 0 ? slabBase : RATE_PER_MONTH);
 
-    const baseTotal = roundMoney(qty * unitPrice);
+    // If slab specifies base_amount > 0, treat it as slab total when target_value matches or per-unit if target_value > 1
+    let unitPrice = roundMoney(RATE_PER_MONTH);
+    let baseTotal = roundMoney(qty * unitPrice);
+
+    if (matchedSlab && slabBase > 0) {
+        const slabTarget = toSafeNumber(matchedSlab.target_value, 0);
+        if (slabTarget > 1 && qty === slabTarget) {
+            baseTotal = roundMoney(slabBase);
+            unitPrice = roundMoney(baseTotal / qty);
+        } else {
+            unitPrice = roundMoney(slabBase);
+            baseTotal = roundMoney(qty * unitPrice);
+        }
+    }
+
     const discountTotal = roundMoney((baseTotal * discountPct) / 100);
-    const totals = finalizePricingTotals(baseTotal - discountTotal, pricing, useCouponWallet, walletBalance);
+    const netBeforeWallet = Math.max(0, roundMoney(baseTotal - discountTotal));
+    const totals = finalizePricingTotals(netBeforeWallet, pricing, useCouponWallet, walletBalance);
 
     return {
         quantity: qty,
@@ -1194,7 +1211,8 @@ function calculateSingleIdWithRules(pricing = {}, useCouponWallet = false, walle
 
     const baseTotal = roundMoney(unitPrice);
     const discountTotal = roundMoney((baseTotal * discountPct) / 100);
-    const totals = finalizePricingTotals(baseTotal - discountTotal, pricing, useCouponWallet, walletBalance);
+    const netBeforeWallet = Math.max(0, roundMoney(baseTotal - discountTotal));
+    const totals = finalizePricingTotals(netBeforeWallet, pricing, useCouponWallet, walletBalance);
 
     return {
         quantity: 1,
@@ -2582,6 +2600,11 @@ export default async function handler(req, res) {
                 const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
                 const hashedPassword = hashPassword(generatedPassword);
                 const couponCode = computeFixedCouponCode(generatedUserId, mobile);
+                const paidAmt = roundMoney(gatewayInfo?.amount ?? summary.payableAmount);
+                const finalRef = String(gatewayInfo?.gateway_ref || requestedRef || '').trim().toUpperCase();
+                const trxLogEntry = finalRef
+                    ? `[${new Date().toISOString()}] NEW_LICENSE | Trx:${finalRef} | Amt:${paidAmt}`
+                    : `[${new Date().toISOString()}] NEW_LICENSE | Amt:${paidAmt}`;
 
                 const { data: createdRow, error } = await supabaseServer
                     .from('accounts_master')
@@ -2605,21 +2628,20 @@ export default async function handler(req, res) {
                         pending_validity_days: 0,
                         validity_approval_status: 'NONE',
                         token_version: 1,
-                        trx_history_log: '',
-                        cumulative_trx_total: 0
+                        trx_history_log: trxLogEntry,
+                        cumulative_trx_total: paidAmt
                     }])
                     .select('id, company_id, user_id, composite_user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance')
                     .single();
                 if (error) throw error;
 
                 const finalCompositeId = createdRow?.composite_user_id || generatedCompositeUserId;
-                const finalRef = String(gatewayInfo?.gateway_ref || requestedRef || '').trim().toUpperCase();
 
                 await bindCompositeUserIdToPaymentRecords({
                     gatewayRef: finalRef,
                     companyId: cid,
                     compositeUserId: finalCompositeId,
-                    amount: gatewayInfo?.amount ?? summary.payableAmount,
+                    amount: paidAmt,
                     contextType: 'NEW_LICENSE'
                 });
 
