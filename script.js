@@ -40,6 +40,7 @@ let incomeExpenseRecords = [];
 let loanGivenRecords = [];
 let loanTakenRecords = [];
 let marketExpenses = [];
+let serverMonthlySummary = [];
 let memoCart = [];
 let currentMemoNumber = "";
 let validityCart = [];
@@ -105,31 +106,41 @@ function generateCalculatorMemoNumber(companyName = 'SIGMAPHD', memoDateStr = ''
  * STRONG PASSWORD & USER_NAME GENERATOR
  * ========================================================================= */
 function generateStrongPassword8(length = 8) {
-    const targetLength = Math.max(8, Number(length) || 8);
+    const targetLength = Math.min(36, Math.max(8, Number(length) || 8));
     const upperChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     const lowerChars = 'abcdefghijkmnopqrstuvwxyz';
     const numberChars = '23456789';
     const symbolChars = '@#$%&*!?';
     const allChars = upperChars + lowerChars + numberChars + symbolChars;
 
-    function pickRandom(pool) {
+    const used = new Set();
+    const chars = [];
+
+    function pickUnique(pool) {
+        const available = [...pool].filter((ch) => !used.has(ch));
+        if (!available.length) return null;
+        let idx;
         if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
             const arr = new Uint32Array(1);
             crypto.getRandomValues(arr);
-            return pool[arr[0] % pool.length];
+            idx = arr[0] % available.length;
+        } else {
+            idx = Math.floor(Math.random() * available.length);
         }
-        return pool[Math.floor(Math.random() * pool.length)];
+        const chosen = available[idx];
+        used.add(chosen);
+        return chosen;
     }
 
-    const chars = [
-        pickRandom(upperChars),
-        pickRandom(lowerChars),
-        pickRandom(numberChars),
-        pickRandom(symbolChars)
-    ];
+    for (const group of [upperChars, lowerChars, numberChars, symbolChars]) {
+        const ch = pickUnique(group);
+        if (ch) chars.push(ch);
+    }
 
     while (chars.length < targetLength) {
-        chars.push(pickRandom(allChars));
+        const ch = pickUnique(allChars);
+        if (!ch) break;
+        chars.push(ch);
     }
 
     for (let i = chars.length - 1; i > 0; i--) {
@@ -144,7 +155,7 @@ function generateStrongPassword8(length = 8) {
         [chars[i], chars[j]] = [chars[j], chars[i]];
     }
 
-    return chars.join('');
+    return chars.slice(0, targetLength).join('');
 }
 
 function generateUserNameFromBuyer(buyerName = '', buyerMobile = '') {
@@ -270,6 +281,9 @@ async function verifyEmailChangeOtp(rawNewEmail = '', rawOtp = '') {
     });
 
     if (res?.success) {
+        if (res.session_token) {
+            setSessionToken(res.session_token, false);
+        }
         const finalEmail = sanitizeTextInput(res.buyer_email || targetEmail, 150).toLowerCase();
         emailOtpChallengeToken = '';
         pendingEmailChangeTarget = '';
@@ -373,13 +387,13 @@ function sanitizeTextInput(val, maxLen = 200) {
 }
 
 function sanitizePositiveAmount(val, maxVal = 100000000) {
-    const num = Number(val);
+    const num = Number(String(val ?? '').replace(/,/g, ''));
     if (!Number.isFinite(num) || num <= 0 || num > maxVal) return null;
     return Math.round(num * 100) / 100;
 }
 
 function sanitizeNonNegativeAmount(val, maxVal = 100000000) {
-    const num = Number(val);
+    const num = Number(String(val ?? '').replace(/,/g, ''));
     if (!Number.isFinite(num) || num < 0 || num > maxVal) return null;
     return Math.round(num * 100) / 100;
 }
@@ -422,6 +436,7 @@ function syncFixedCouponUI(couponCode) {
     currentFixedCouponCode = cleanCode;
     try {
         sessionStorage.setItem('sigma_fixed_coupon_code', cleanCode);
+        localStorage.setItem('sigma_fixed_coupon_code', cleanCode);
     } catch (_) {}
 
     const badge = document.getElementById('userCouponCode');
@@ -434,7 +449,10 @@ function syncFixedCouponUI(couponCode) {
 function getCurrentFixedCouponCode() {
     if (currentFixedCouponCode) return currentFixedCouponCode;
     try {
-        const stored = sanitizeTextInput(sessionStorage.getItem('sigma_fixed_coupon_code') || '', 32);
+        const stored = sanitizeTextInput(
+            sessionStorage.getItem('sigma_fixed_coupon_code') || localStorage.getItem('sigma_fixed_coupon_code') || '',
+            32
+        );
         if (stored) {
             currentFixedCouponCode = stored;
             return stored;
@@ -447,8 +465,16 @@ function getCurrentFixedCouponCode() {
 }
 
 function getSessionToken(action = '') {
-    const primaryToken = window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
-    if (primaryToken) return primaryToken;
+    let primaryToken = window.__SIGMA_SESSION_TOKEN || '';
+    if (!primaryToken) {
+        try {
+            primaryToken = sessionStorage.getItem('sigma_session_token') || localStorage.getItem('sigma_session_token') || '';
+        } catch (_) {}
+    }
+    if (primaryToken) {
+        window.__SIGMA_SESSION_TOKEN = primaryToken;
+        return primaryToken;
+    }
 
     if (
         action === 'preview_validity_cart' ||
@@ -456,7 +482,16 @@ function getSessionToken(action = '') {
         action === 'open_extend_validity_modal' ||
         action === 'get_extend_validity_cart'
     ) {
-        return window.__SIGMA_RENEWAL_TOKEN || sessionStorage.getItem('sigma_renewal_token') || '';
+        let renewalToken = window.__SIGMA_RENEWAL_TOKEN || '';
+        if (!renewalToken) {
+            try {
+                renewalToken = sessionStorage.getItem('sigma_renewal_token') || localStorage.getItem('sigma_renewal_token') || '';
+            } catch (_) {}
+        }
+        if (renewalToken) {
+            window.__SIGMA_RENEWAL_TOKEN = renewalToken;
+            return renewalToken;
+        }
     }
     return '';
 }
@@ -464,25 +499,40 @@ function getSessionToken(action = '') {
 function setSessionToken(token, isRenewalFallback = false) {
     if (token) {
         window.__SIGMA_SESSION_TOKEN = token;
-        try { sessionStorage.setItem('sigma_session_token', token); } catch (_) {}
+        try {
+            sessionStorage.setItem('sigma_session_token', token);
+            localStorage.setItem('sigma_session_token', token);
+        } catch (_) {}
         if (isRenewalFallback) {
             window.__SIGMA_RENEWAL_TOKEN = token;
-            try { sessionStorage.setItem('sigma_renewal_token', token); } catch (_) {}
+            try {
+                sessionStorage.setItem('sigma_renewal_token', token);
+                localStorage.setItem('sigma_renewal_token', token);
+            } catch (_) {}
         }
     } else {
-        const currentToken = window.__SIGMA_SESSION_TOKEN || sessionStorage.getItem('sigma_session_token') || '';
+        const currentToken = window.__SIGMA_SESSION_TOKEN || '';
         if (isRenewalFallback && currentToken) {
             window.__SIGMA_RENEWAL_TOKEN = currentToken;
-            try { sessionStorage.setItem('sigma_renewal_token', currentToken); } catch (_) {}
+            try {
+                sessionStorage.setItem('sigma_renewal_token', currentToken);
+                localStorage.setItem('sigma_renewal_token', currentToken);
+            } catch (_) {}
         }
         window.__SIGMA_SESSION_TOKEN = '';
-        try { sessionStorage.removeItem('sigma_session_token'); } catch (_) {}
+        try {
+            sessionStorage.removeItem('sigma_session_token');
+            localStorage.removeItem('sigma_session_token');
+        } catch (_) {}
     }
 }
 
 function clearRenewalToken() {
     window.__SIGMA_RENEWAL_TOKEN = '';
-    try { sessionStorage.removeItem('sigma_renewal_token'); } catch (_) {}
+    try {
+        sessionStorage.removeItem('sigma_renewal_token');
+        localStorage.removeItem('sigma_renewal_token');
+    } catch (_) {}
 }
 
 function formatDisplayDate(rawDate) {
@@ -681,7 +731,8 @@ function populatePricingSelectsFromConfig(config = activePricingConfig) {
         if (!lRules.length) {
             lotSelect.innerHTML = '<option value="">No Lot Rule in DB</option>';
         } else {
-            lotSelect.innerHTML = lRules.map((rule) => {
+            const orderedLotRules = [...lRules].sort((a, b) => Number(a.target_value ?? 0) - Number(b.target_value ?? 0));
+            lotSelect.innerHTML = orderedLotRules.map((rule) => {
                 const qty = Number(rule.target_value ?? rule.quantity ?? rule.min_qty ?? 0);
                 const label = sanitizeTextInput(
                     rule.label || rule.plan_name || rule.title || (qty > 0 ? `${qty} IDs` : 'Lot'),
@@ -707,14 +758,19 @@ function resolveCompositeUserId() {
     const fromState = sanitizeSafeId(String(currentCompositeUserId || '').trim());
     let fromStorage = '';
     try {
-        fromStorage = sanitizeSafeId(String(sessionStorage.getItem('composite_user_id') || '').trim());
+        fromStorage = sanitizeSafeId(
+            String(sessionStorage.getItem('composite_user_id') || localStorage.getItem('composite_user_id') || '').trim()
+        );
     } catch (_) {}
 
     const resolved = fromState || fromWindow || fromUrl || fromStorage || '';
     if (resolved) {
         currentCompositeUserId = resolved;
         window.ACTIVE_COMPOSITE_USER_ID = resolved;
-        try { sessionStorage.setItem('composite_user_id', resolved); } catch (_) {}
+        try {
+            sessionStorage.setItem('composite_user_id', resolved);
+            localStorage.setItem('composite_user_id', resolved);
+        } catch (_) {}
     }
     return resolved;
 }
@@ -724,7 +780,10 @@ function syncCompositeIdToIframe(compId) {
     if (!cleanId) return;
     currentCompositeUserId = cleanId;
     window.ACTIVE_COMPOSITE_USER_ID = cleanId;
-    try { sessionStorage.setItem('composite_user_id', cleanId); } catch (_) {}
+    try {
+        sessionStorage.setItem('composite_user_id', cleanId);
+        localStorage.setItem('composite_user_id', cleanId);
+    } catch (_) {}
 
     if (typeof window.syncDashboardIframeUser === 'function') {
         window.syncDashboardIframeUser(cleanId);
@@ -785,7 +844,7 @@ async function callBackendApi(action, payload = {}) {
                 payload: { ...(payload || {}), ...(activeCompId ? { composite_user_id: activeCompId } : {}) }
             })
         });
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
 
         if (response.status === 401 && data?.expired && !isRenewalAction) {
             enforceServerValidityLock({
@@ -994,8 +1053,7 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         trx_id: trxId,
         amount: preview.payableAmount || amount,
         payment_method: paymentMethod,
-        gateway_ref: gw?.gateway_ref || trxId,
-        send_credentials_email: true
+        gateway_ref: gw?.gateway_ref || trxId
     });
 
     const createdAcc = res?.processed_account || res?.data || res?.user || null;
@@ -1005,43 +1063,9 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         createdAcc?.user_name || res?.user_name || generatedUserName,
         64
     );
-    const finalPassword = String(
-        createdAcc?.password || res?.password || generatedPassword
-    ).trim();
 
     if (res?.success) {
         latestVerifiedSmsPayment = null;
-    }
-
-    const emailEndpoint =
-        window.SIGMAPHD_PAYMENT_SMS_ROUTES?.emailSenderEndpoint || '/api/email-sender';
-
-    let emailSent = Boolean(res?.email_sent);
-    if (buyerEmail && !emailSent && res?.success) {
-        try {
-            const mailRes = await fetch(emailEndpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    action: 'send_new_id_credentials',
-                    source: paymentData.source || 'payment_success',
-                    buyer_name: buyerName || finalUserName,
-                    buyer_mobile: buyerMobile,
-                    buyer_email: buyerEmail,
-                    user_id: finalUserId,
-                    composite_user_id: finalCompositeId,
-                    user_name: finalUserName,
-                    password: finalPassword,
-                    trx_id: trxId,
-                    amount: preview.payableAmount || amount,
-                    payment_method: paymentMethod
-                })
-            });
-            const mailJson = await mailRes.json().catch(() => ({}));
-            if (mailRes.ok && mailJson.ok !== false) {
-                emailSent = true;
-            }
-        } catch (_) {}
     }
 
     return {
@@ -1053,12 +1077,10 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         user_id: finalUserId,
         composite_user_id: finalCompositeId,
         user_name: finalUserName,
-        password: finalPassword,
         buyer_name: buyerName,
         buyer_mobile: buyerMobile,
         buyer_email: buyerEmail,
-        trx_id: trxId,
-        email_sent: emailSent
+        trx_id: trxId
     };
 }
 
@@ -1383,8 +1405,14 @@ async function handleMainSignIn(e) {
         const fixedCoupon = computeFixedCouponCode(currentUserId, mobile);
 
         try {
-            if (currentCompositeUserId) sessionStorage.setItem('composite_user_id', currentCompositeUserId);
-            if (currentUserId) sessionStorage.setItem('user_id', currentUserId);
+            if (currentCompositeUserId) {
+                sessionStorage.setItem('composite_user_id', currentCompositeUserId);
+                localStorage.setItem('composite_user_id', currentCompositeUserId);
+            }
+            if (currentUserId) {
+                sessionStorage.setItem('user_id', currentUserId);
+                localStorage.setItem('user_id', currentUserId);
+            }
             sessionStorage.setItem('user_name', currentUserName);
             sessionStorage.setItem('buyer_email', sanitizeTextInput(user.buyer_email || '', 120));
         } catch (_) {}
@@ -1454,6 +1482,7 @@ function handleLogOut() {
     loanGivenRecords = [];
     loanTakenRecords = [];
     marketExpenses = [];
+    serverMonthlySummary = [];
     memoCart = [];
     currentMemoNumber = '';
     validityCart = [];
@@ -1504,6 +1533,7 @@ function handleLogOut() {
         localStorage.removeItem('sigma_session_token');
         localStorage.removeItem('sigma_renewal_token');
         localStorage.removeItem('composite_user_id');
+        localStorage.removeItem('user_id');
         localStorage.removeItem('sigma_fixed_coupon_code');
         sessionStorage.clear();
     } catch (_) {}
@@ -1591,6 +1621,7 @@ async function loadAllDatabaseRecords() {
             status: normalizeStatusLabel(r.loan_records_status ?? r.status, r.loan_records_settled_date)
         }));
         marketExpenses = res.daily_expenses || [];
+        serverMonthlySummary = Array.isArray(res.monthly_summary) ? res.monthly_summary : [];
         accountsMasterRecords = res.accounts || [];
         universalMessages = res.public_chats || [];
         if (res.pricing_config) {
@@ -1617,11 +1648,17 @@ async function loadAllDatabaseRecords() {
             if (me.composite_user_id && !currentCompositeUserId) {
                 currentCompositeUserId = sanitizeSafeId(me.composite_user_id);
                 window.ACTIVE_COMPOSITE_USER_ID = currentCompositeUserId;
-                try { sessionStorage.setItem('composite_user_id', currentCompositeUserId); } catch (_) {}
+                try {
+                    sessionStorage.setItem('composite_user_id', currentCompositeUserId);
+                    localStorage.setItem('composite_user_id', currentCompositeUserId);
+                } catch (_) {}
             }
             if (me.user_id) {
                 currentUserId = sanitizeTextInput(me.user_id, 64);
-                try { sessionStorage.setItem('user_id', currentUserId); } catch (_) {}
+                try {
+                    sessionStorage.setItem('user_id', currentUserId);
+                    localStorage.setItem('user_id', currentUserId);
+                } catch (_) {}
             }
             if (me.user_name && document.getElementById('currentLoggedInUser')) {
                 currentUserName = sanitizeTextInput(me.user_name, 64);
@@ -1672,7 +1709,6 @@ function renderMonthlySummaryTable() {
 
     let totalInc = 0, totalExp = 0, totalInv = 0;
     const yearGroups = {};
-    const seenExpenseIds = new Set();
 
     const ensureBucket = (y, m) => {
         if (!yearGroups[y]) yearGroups[y] = { year: y, inc: 0, exp: 0, inv: 0, months: {} };
@@ -1680,42 +1716,62 @@ function renderMonthlySummaryTable() {
     };
 
     const parseYM = (rawDate) => {
-        const match = String(rawDate || '2026-11').trim().match(/^(\d{4})[-/](\d{1,2})/);
+        const match = String(rawDate || '').trim().match(/^(\d{4})[-/](\d{1,2})/);
         if (match) return { year: match[1], month: String(parseInt(match[2], 10)).padStart(2, '0') };
-        return { year: '2026', month: '11' };
+        return { year: '2026', month: '12' };
     };
 
-    (incomeExpenseRecords || []).forEach((item) => {
-        const type = String(item.entry_type || item.income_expense_type || 'Income').toLowerCase();
-        const amt = Number(item.amount ?? item.income_expense_amount ?? 0) || 0;
-        const st = String(item.status || item.income_expense_status || 'Paid').toLowerCase();
-        const { year, month } = parseYM(item.entry_date || item.income_expense_date);
+    if (Array.isArray(serverMonthlySummary) && serverMonthlySummary.length > 0) {
+        serverMonthlySummary.forEach((row) => {
+            const { year, month } = parseYM(row.period);
+            ensureBucket(year, month);
+            const inc = Number(row.total_income ?? 0) || 0;
+            const exp = Number(row.total_expense ?? 0) || 0;
+            const inv = Number(row.total_invest ?? 0) || 0;
+            totalInc += inc;
+            totalExp += exp;
+            totalInv += inv;
+            yearGroups[year].inc += inc;
+            yearGroups[year].exp += exp;
+            yearGroups[year].inv += inv;
+            yearGroups[year].months[month].inc += inc;
+            yearGroups[year].months[month].exp += exp;
+            yearGroups[year].months[month].inv += inv;
+        });
+    } else {
+        const seenExpenseIds = new Set();
+        (incomeExpenseRecords || []).forEach((item) => {
+            const type = String(item.income_expense_type || item.entry_type || 'Income').toLowerCase();
+            const amt = Number(item.income_expense_amount ?? item.amount ?? 0) || 0;
+            const st = String(item.income_expense_status || item.status || 'Paid').toLowerCase();
+            const { year, month } = parseYM(item.income_expense_date || item.entry_date);
 
-        if (type === 'income') {
-            ensureBucket(year, month);
-            totalInc += amt; yearGroups[year].inc += amt; yearGroups[year].months[month].inc += amt;
-        } else if (type === 'incomededuction') {
-            ensureBucket(year, month);
-            totalInc -= amt; yearGroups[year].inc -= amt; yearGroups[year].months[month].inc -= amt;
-        } else if (type === 'expense' && st === 'paid') {
-            ensureBucket(year, month);
-            if (item.id != null) seenExpenseIds.add(String(item.id));
-            totalExp += amt; yearGroups[year].exp += amt; yearGroups[year].months[month].exp += amt;
-        } else if (type === 'invest' || type === 'investment') {
-            ensureBucket(year, month);
-            totalInv += amt; yearGroups[year].inv += amt; yearGroups[year].months[month].inv += amt;
-        }
-    });
+            if (type === 'income') {
+                ensureBucket(year, month);
+                totalInc += amt; yearGroups[year].inc += amt; yearGroups[year].months[month].inc += amt;
+            } else if (type === 'incomededuction') {
+                ensureBucket(year, month);
+                totalInc -= amt; yearGroups[year].inc -= amt; yearGroups[year].months[month].inc -= amt;
+            } else if (type === 'expense' && st === 'paid') {
+                ensureBucket(year, month);
+                if (item.id != null) seenExpenseIds.add(String(item.id));
+                totalExp += amt; yearGroups[year].exp += amt; yearGroups[year].months[month].exp += amt;
+            } else if (type === 'invest' || type === 'investment') {
+                ensureBucket(year, month);
+                totalInv += amt; yearGroups[year].inv += amt; yearGroups[year].months[month].inv += amt;
+            }
+        });
 
-    (marketExpenses || []).forEach((m) => {
-        if (m.id != null && seenExpenseIds.has(String(m.id))) return;
-        if (String(m.status || m.income_expense_status || 'Paid').toLowerCase() === 'paid') {
-            const { year, month } = parseYM(m.expense_date || m.income_expense_date);
-            const amt = Number(m.amount ?? m.income_expense_amount ?? 0) || 0;
-            ensureBucket(year, month);
-            totalExp += amt; yearGroups[year].exp += amt; yearGroups[year].months[month].exp += amt;
-        }
-    });
+        (marketExpenses || []).forEach((m) => {
+            if (m.id != null && seenExpenseIds.has(String(m.id))) return;
+            if (String(m.income_expense_status || m.status || 'Paid').toLowerCase() === 'paid') {
+                const { year, month } = parseYM(m.income_expense_date || m.expense_date);
+                const amt = Number(m.income_expense_amount ?? m.amount ?? 0) || 0;
+                ensureBucket(year, month);
+                totalExp += amt; yearGroups[year].exp += amt; yearGroups[year].months[month].exp += amt;
+            }
+        });
+    }
 
     const net = totalInc - totalExp + totalInv;
     const setTxt = (id, v) => { if (document.getElementById(id)) document.getElementById(id).textContent = formatMoney(v); };
@@ -1782,14 +1838,14 @@ function renderLoanTables() {
         let dueSum = 0, dueCnt = 0;
         const html = (list || []).map((l) => {
             const safeId = sanitizeSafeId(l.id || '');
-            const name = escapeHtml(l.person_name || l.description || l.loan_records_description || 'Party');
+            const name = escapeHtml(l.loan_records_description || l.person_name || l.description || 'Party');
             const rawSettled = l.loan_records_settled_date || l.settle_date || null;
-            const eDate = escapeHtml(formatDisplayDate(l.entry_date || l.date || l.loan_records_entry_date));
+            const eDate = escapeHtml(formatDisplayDate(l.loan_records_entry_date || l.entry_date || l.date));
             const sDateRaw = rawSettled ? formatDisplayDate(rawSettled) : '-';
             const sDate = escapeHtml(sDateRaw);
-            const amt = Number(l.amount ?? l.loan_records_amount ?? 0) || 0;
+            const amt = Number(l.loan_records_amount ?? l.amount ?? 0) || 0;
             const extra = extraOf(l, amt);
-            const st = normalizeStatusLabel(l.status ?? l.loan_records_status ?? 'Due', rawSettled);
+            const st = normalizeStatusLabel(l.loan_records_status ?? l.status ?? 'Due', rawSettled);
             const settled = st === 'Paid' || st === 'Due Received';
             if (!settled) { dueSum += amt; dueCnt += 1; }
             return `
@@ -1841,10 +1897,10 @@ function renderMarketExpensesTable() {
     }
     tbody.innerHTML = marketExpenses.map((m) => {
         const safeId = sanitizeSafeId(m.id || '');
-        const d = escapeHtml(formatDisplayDate(m.expense_date || m.date || m.income_expense_date));
-        const desc = escapeHtml(m.description || m.desc || m.income_expense_description || '');
-        const amt = Number(m.amount ?? m.income_expense_amount ?? 0) || 0;
-        const st = normalizeStatusLabel(m.status ?? m.income_expense_status ?? 'Paid');
+        const d = escapeHtml(formatDisplayDate(m.income_expense_date || m.expense_date || m.date));
+        const desc = escapeHtml(m.income_expense_description || m.description || m.desc || '');
+        const amt = Number(m.income_expense_amount ?? m.amount ?? 0) || 0;
+        const st = normalizeStatusLabel(m.income_expense_status ?? m.status ?? 'Paid');
         return `
             <tr class="text-slate-200 hover:bg-navy-850/60">
                 <td class="py-2 pl-2.5 pr-1 row-select-cb"><input type="checkbox" class="expense-row-cb js-exp-cb accent-rose-500" value="${escapeHtml(safeId)}" /></td>
@@ -1926,8 +1982,8 @@ function openReceivableSettleModalById(id) {
     if (!item) return;
     resetModalInputs('modal-receivable-settle');
     if (document.getElementById('rec-settle-id')) document.getElementById('rec-settle-id').value = cleanId;
-    if (document.getElementById('rec-settle-desc')) document.getElementById('rec-settle-desc').textContent = item.person_name || item.loan_records_description || 'Party';
-    if (document.getElementById('rec-settle-principal')) document.getElementById('rec-settle-principal').textContent = formatMoney(item.amount ?? item.loan_records_amount ?? 0);
+    if (document.getElementById('rec-settle-desc')) document.getElementById('rec-settle-desc').textContent = item.loan_records_description || item.person_name || 'Party';
+    if (document.getElementById('rec-settle-principal')) document.getElementById('rec-settle-principal').textContent = formatMoney(item.loan_records_amount ?? item.amount ?? 0);
     if (document.getElementById('rec-settle-date')) document.getElementById('rec-settle-date').value = new Date().toISOString().split('T')[0];
     if (document.getElementById('rec-settle-extra')) document.getElementById('rec-settle-extra').value = '0';
     openModal('modal-receivable-settle');
@@ -1939,8 +1995,8 @@ function openPayableSettleModalById(id) {
     if (!item) return;
     resetModalInputs('modal-payable-settle');
     if (document.getElementById('pay-settle-id')) document.getElementById('pay-settle-id').value = cleanId;
-    if (document.getElementById('pay-settle-desc')) document.getElementById('pay-settle-desc').textContent = item.person_name || item.loan_records_description || 'Party';
-    if (document.getElementById('pay-settle-principal')) document.getElementById('pay-settle-principal').textContent = formatMoney(item.amount ?? item.loan_records_amount ?? 0);
+    if (document.getElementById('pay-settle-desc')) document.getElementById('pay-settle-desc').textContent = item.loan_records_description || item.person_name || 'Party';
+    if (document.getElementById('pay-settle-principal')) document.getElementById('pay-settle-principal').textContent = formatMoney(item.loan_records_amount ?? item.amount ?? 0);
     if (document.getElementById('pay-settle-source')) document.getElementById('pay-settle-source').textContent = item.loan_records_source || 'Ledger';
     if (document.getElementById('pay-settle-date')) document.getElementById('pay-settle-date').value = new Date().toISOString().split('T')[0];
     if (document.getElementById('pay-settle-extra')) document.getElementById('pay-settle-extra').value = '0';
@@ -1985,7 +2041,7 @@ async function toggleMarketStatus(id) {
     const cleanId = sanitizeSafeId(id);
     if (!cleanId) return;
     const cur = marketExpenses.find((m) => String(m.id) === cleanId);
-    const nextStatus = normalizeStatusLabel(cur?.status ?? cur?.income_expense_status ?? 'Due') === 'Paid' ? 'Due' : 'Paid';
+    const nextStatus = normalizeStatusLabel(cur?.income_expense_status ?? cur?.status ?? 'Due') === 'Paid' ? 'Due' : 'Paid';
     const res = await callBackendApi('update_income_expense_status', { id: cleanId, status: nextStatus });
     if (res?.success) {
         await completeModalAndRefreshAll(null, {
@@ -2003,16 +2059,15 @@ async function deleteSelectedIncomes() {
         openIncomeListModal();
         broadcastDashboardSync();
         showToast('নির্বাচিত Income মুছে ফেলা হয়েছে।');
+    } else {
+        showToast(res?.message || 'Income মুছে ফেলতে সমস্যা হয়েছে।', 'error');
     }
 }
 
 async function deleteSelectedInvests() {
     const ids = Array.from(document.querySelectorAll('.invest-row-cb:checked')).map((cb) => sanitizeSafeId(cb.value)).filter(Boolean);
     if (!ids.length) return;
-    let res = await callBackendApi('delete_invest_entries', { ids, type: 'invest' });
-    if (!res?.success && !res?.expired) {
-        res = await callBackendApi('delete_income_entries', { ids, type: 'invest' });
-    }
+    const res = await callBackendApi('delete_invest_entries', { ids, type: 'invest' });
     if (res?.success) {
         await loadAllDatabaseRecords();
         openInvestListModal();
@@ -2032,6 +2087,8 @@ async function deleteSelectedLoans(category) {
         await completeModalAndRefreshAll(null, {
             toastMessage: 'নির্বাচিত Loan মুছে ফেলা হয়েছে।'
         });
+    } else {
+        showToast(res?.message || 'Loan মুছে ফেলতে সমস্যা হয়েছে।', 'error');
     }
 }
 
@@ -2043,13 +2100,15 @@ async function deleteSelectedExpenses() {
         await completeModalAndRefreshAll(null, {
             toastMessage: 'নির্বাচিত Expense মুছে ফেলা হয়েছে।'
         });
+    } else {
+        showToast(res?.message || 'Expense মুছে ফেলতে সমস্যা হয়েছে।', 'error');
     }
 }
 
 function openIncomeListModal() {
     const tbody = document.getElementById('income-list-modal-body');
     if (tbody) {
-        const incomes = incomeExpenseRecords.filter((r) => String(r.entry_type || r.income_expense_type || 'Income').toLowerCase() === 'income');
+        const incomes = incomeExpenseRecords.filter((r) => String(r.income_expense_type || r.entry_type || 'Income').toLowerCase() === 'income');
         tbody.innerHTML = !incomes.length
             ? '<tr><td colspan="4" class="py-4 text-center text-slate-400">No income entries found.</td></tr>'
             : incomes.map((r) => {
@@ -2057,9 +2116,9 @@ function openIncomeListModal() {
                 return `
                     <tr>
                         <td class="py-2 pl-3 pr-1"><input type="checkbox" class="income-row-cb js-inc-cb accent-emerald-500" value="${escapeHtml(safeId)}" /></td>
-                        <td class="py-2 px-2.5 font-mono text-xs whitespace-nowrap">${escapeHtml(formatDisplayDate(r.entry_date || r.income_expense_date))}</td>
-                        <td class="py-2 px-2.5">${escapeHtml(r.description || r.income_expense_description || '')}</td>
-                        <td class="py-2 pl-2.5 pr-3 text-right font-bold text-emerald-400 whitespace-nowrap">${formatMoney(r.amount ?? r.income_expense_amount ?? 0)}</td>
+                        <td class="py-2 px-2.5 font-mono text-xs whitespace-nowrap">${escapeHtml(formatDisplayDate(r.income_expense_date || r.entry_date))}</td>
+                        <td class="py-2 px-2.5">${escapeHtml(r.income_expense_description || r.description || '')}</td>
+                        <td class="py-2 pl-2.5 pr-3 text-right font-bold text-emerald-400 whitespace-nowrap">${formatMoney(r.income_expense_amount ?? r.amount ?? 0)}</td>
                     </tr>
                 `;
             }).join('');
@@ -2073,7 +2132,7 @@ function openInvestListModal() {
     const tbody = document.getElementById('invest-list-modal-body');
     if (tbody) {
         const invests = (incomeExpenseRecords || []).filter((r) => {
-            const t = String(r.entry_type || r.income_expense_type || '').trim().toLowerCase();
+            const t = String(r.income_expense_type || r.entry_type || '').trim().toLowerCase();
             return t === 'invest' || t === 'investment';
         });
         tbody.innerHTML = !invests.length
@@ -2083,9 +2142,9 @@ function openInvestListModal() {
                 return `
                     <tr>
                         <td class="py-2 pl-3 pr-1"><input type="checkbox" class="invest-row-cb js-inv-cb accent-rose-500 cursor-pointer" value="${escapeHtml(safeId)}" /></td>
-                        <td class="py-2 px-2.5 font-mono text-xs whitespace-nowrap">${escapeHtml(formatDisplayDate(r.entry_date || r.income_expense_date || r.date))}</td>
-                        <td class="py-2 px-2.5">${escapeHtml(r.description || r.income_expense_description || r.desc || '')}</td>
-                        <td class="py-2 pl-2.5 pr-3 text-right font-bold text-sky-400 whitespace-nowrap">${formatMoney(r.amount ?? r.income_expense_amount ?? 0)}</td>
+                        <td class="py-2 px-2.5 font-mono text-xs whitespace-nowrap">${escapeHtml(formatDisplayDate(r.income_expense_date || r.entry_date || r.date))}</td>
+                        <td class="py-2 px-2.5">${escapeHtml(r.income_expense_description || r.description || r.desc || '')}</td>
+                        <td class="py-2 pl-2.5 pr-3 text-right font-bold text-sky-400 whitespace-nowrap">${formatMoney(r.income_expense_amount ?? r.amount ?? 0)}</td>
                     </tr>
                 `;
             }).join('');
@@ -2140,7 +2199,6 @@ async function handleCashPayLot() {
     const useWallet = Boolean(document.getElementById('useLotWalletCheckbox')?.checked);
     if (!lotNo) { showToast('Lot ID পাওয়া যায়নি।', 'warn'); return; }
 
-    const strongLotPassword = generateStrongPassword8(8);
     const amount = Number(latestLotSummary?.payableAmount ?? 0);
     const gw = await triggerOnlinePaymentGateway('LOT', amount, { lot_id: lotNo, quantity: qty });
     if (!gw?.success) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
@@ -2148,18 +2206,16 @@ async function handleCashPayLot() {
     const res = await callBackendApi('buy_lot', {
         lot_id: lotNo,
         quantity: qty,
-        password: strongLotPassword,
-        default_password: strongLotPassword,
         use_coupon_wallet: useWallet,
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
         gateway_ref: gw.gateway_ref,
         trx_id: gw.gateway_ref
     });
     if (res?.success) {
-        const savedPw = res.password || res.default_password || strongLotPassword;
+        const createdCount = Number(res.created_count ?? (Array.isArray(res.data) ? res.data.length : qty));
         await completeModalAndRefreshAll('buyLotModal', {
             resetCart: true,
-            toastMessage: `${lotNo} লটের ${qty}টি আইডি যুক্ত হয়েছে! Password: ${savedPw}`
+            toastMessage: `${lotNo} লটের ${createdCount}টি আইডি যুক্ত হয়েছে!`
         });
     } else showToast(res?.message || 'লট ক্রয় ব্যর্থ হয়েছে।', 'error');
 }
@@ -2245,7 +2301,7 @@ async function handleSellNewIdSubmit(e) {
     });
     if (res?.success) {
         await completeModalAndRefreshAll('sellLicenseModal', {
-            toastMessage: 'আইডি বিক্রি ও ক্যাশব্যাক সফল হয়েছে!'
+            toastMessage: res.message || 'আইডি বিক্রি ও ক্যাশব্যাক সফল হয়েছে!'
         });
     } else showToast(res?.message || 'আইডি বিক্রি ব্যর্থ হয়েছে।', 'error');
 }
@@ -2377,7 +2433,7 @@ async function handleBalanceTransferSubmit(e) {
     });
     if (res?.success) {
         await completeModalAndRefreshAll('balanceTransferModal', {
-            toastMessage: 'ব্যালেন্স ট্রান্সফার সফল হয়েছে!'
+            toastMessage: res.message || 'ব্যালেন্স ট্রান্সফার সফল হয়েছে!'
         });
     } else showToast(res?.message || 'ব্যালেন্স ট্রান্সফার ব্যর্থ হয়েছে।', 'error');
 }
@@ -2434,12 +2490,11 @@ async function handleLandingBuySubmit(e) {
 
     if (result?.success) {
         const createdUser = result.user_name || result.user_id || '';
-        const createdPw = result.password || '';
         await completeModalAndRefreshAll('buyLicenseLandingModal', {
             reloadData: false,
             toastMessage: createdUser
-                ? `নতুন সিঙ্গেল আইডি (${createdUser}) যুক্ত হয়েছে! Password: ${createdPw}`
-                : `নতুন সিঙ্গেল আইডি সম্পন্ন হয়েছে! Password: ${createdPw}`
+                ? `নতুন সিঙ্গেল আইডি রিকোয়েস্ট (${createdUser}) জমা হয়েছে!`
+                : 'নতুন সিঙ্গেল আইডি রিকোয়েস্ট জমা হয়েছে!'
         });
     } else {
         showToast(result?.message || 'সাবমিট করতে সমস্যা হয়েছে।', 'error');
@@ -2546,10 +2601,16 @@ function renderUniversalMessages() {
 async function sendUniversalMessage(e) {
     if (e?.preventDefault) e.preventDefault();
     const input = document.getElementById('universalMsgInput');
-    const text = sanitizeTextInput(input?.value || '', 500);
+    const text = sanitizeTextInput(input?.value || '', 1000);
     if (!text) return;
     const res = await callBackendApi('send_chat', { channel: 'Public_Forum', message: text });
-    if (res?.success) { universalMessages.push({ user_name: currentUserName, message: text }); input.value = ''; renderUniversalMessages(); }
+    if (res?.success) {
+        universalMessages.push({ user_name: currentUserName, message: text });
+        if (input) input.value = '';
+        renderUniversalMessages();
+    } else {
+        showToast(res?.message || 'মেসেজ পাঠানো যায়নি।', 'error');
+    }
 }
 
 async function openIndividualChat(partnerName) {
@@ -2561,7 +2622,7 @@ async function openIndividualChat(partnerName) {
     document.getElementById('chatBackBtn')?.classList.remove('hidden');
     if (document.getElementById('activeChatPartnerName')) document.getElementById('activeChatPartnerName').textContent = cleanPartner;
 
-    const channel = 'DM_' + [currentUserName, cleanPartner].map((s) => sanitizeSafeId(s)).sort().join('_');
+    const channel = 'Support_Forum';
     const res = await callBackendApi('fetch_chats', { channel });
     if (res?.success && Array.isArray(res.messages)) {
         privateMessagesMap[cleanPartner] = res.messages;
@@ -2594,15 +2655,17 @@ async function sendIndividualMessage(e) {
     if (e?.preventDefault) e.preventDefault();
     if (!activePrivatePartner) return;
     const input = document.getElementById('individualMsgInput');
-    const text = sanitizeTextInput(input?.value || '', 500);
+    const text = sanitizeTextInput(input?.value || '', 1000);
     if (!text) return;
-    const channel = 'DM_' + [currentUserName, activePrivatePartner].map((s) => sanitizeSafeId(s)).sort().join('_');
-    const res = await callBackendApi('send_chat', { channel, message: text });
+    const channel = 'Support_Forum';
+    const res = await callBackendApi('send_chat', { channel, message: `[To: ${activePrivatePartner}] ${text}` });
     if (res?.success) {
         if (!privateMessagesMap[activePrivatePartner]) privateMessagesMap[activePrivatePartner] = [];
-        privateMessagesMap[activePrivatePartner].push({ user_name: currentUserName, message: text });
-        input.value = '';
+        privateMessagesMap[activePrivatePartner].push({ user_name: currentUserName, message: `[To: ${activePrivatePartner}] ${text}` });
+        if (input) input.value = '';
         renderIndividualMessages();
+    } else {
+        showToast(res?.message || 'মেসেজ পাঠানো যায়নি।', 'error');
     }
 }
 
@@ -2800,8 +2863,8 @@ async function submitUserPasswordChange() {
     const oldPassword = String(document.getElementById('oldPasswordInput')?.value || '').trim();
     const newPassword = String(document.getElementById('newPasswordInput')?.value || '').trim();
     const confirmPassword = String(document.getElementById('confirmPasswordInput')?.value || '').trim();
-    if (!oldPassword || !newPassword || newPassword.length < 4 || newPassword !== confirmPassword) {
-        alert('পাসওয়ার্ড যাচাই করে আবার দিন (কমপক্ষে ৪ অক্ষর এবং মিল থাকতে হবে)।');
+    if (!oldPassword || !newPassword || newPassword.length < 6 || newPassword !== confirmPassword) {
+        alert('পাসওয়ার্ড যাচাই করে আবার দিন (কমপক্ষে ৬ অক্ষর এবং মিল থাকতে হবে)।');
         return;
     }
 
@@ -2893,8 +2956,11 @@ window.addEventListener('DOMContentLoaded', () => {
     });
 
     try {
-        currentUserId = sanitizeTextInput(sessionStorage.getItem('user_id') || '', 64);
-        const cachedCoupon = sanitizeTextInput(sessionStorage.getItem('sigma_fixed_coupon_code') || '', 32);
+        currentUserId = sanitizeTextInput(sessionStorage.getItem('user_id') || localStorage.getItem('user_id') || '', 64);
+        const cachedCoupon = sanitizeTextInput(
+            sessionStorage.getItem('sigma_fixed_coupon_code') || localStorage.getItem('sigma_fixed_coupon_code') || '',
+            32
+        );
         if (cachedCoupon || currentUserId) {
             syncFixedCouponUI(cachedCoupon || computeFixedCouponCode(currentUserId));
         }
