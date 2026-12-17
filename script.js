@@ -44,6 +44,7 @@ let memoCart = [];
 let currentMemoNumber = "";
 let validityCart = [];
 let latestLotSummary = null;
+let latestVerifiedSmsPayment = null;
 
 let activePrivatePartner = null;
 let universalMessages = [];
@@ -801,15 +802,35 @@ async function callBackendApi(action, payload = {}) {
 }
 
 /* =========================================================================
- * SMS PAYMENT SUBMISSION & CENTRAL PAYMENT SUCCESS FLOW
+ * SMS PAYMENT SUBMISSION, NEW ID MODAL TRIGGER & CENTRAL PAYMENT FLOW
  * ========================================================================= */
+async function openNewIdCreationModalAfterSms(smsData = {}) {
+    latestVerifiedSmsPayment = smsData || null;
+    openBuyLicenseLandingModal();
+
+    const trxInput = document.getElementById('landingTrxIdInput') || document.getElementById('gatewayRefInput');
+    if (trxInput && smsData.trx_id) {
+        trxInput.value = sanitizeTextInput(smsData.trx_id, 64);
+    }
+
+    const amtInput = document.getElementById('landingAmountInput');
+    if (amtInput && smsData.amount) {
+        amtInput.value = String(smsData.amount);
+    }
+}
+
+window.openNewIdCreationModalAfterSms = openNewIdCreationModalAfterSms;
+
 async function submitPaymentSms(smsPayload = {}) {
     const trxId = sanitizeTextInput(
         smsPayload.trx_id || smsPayload.gateway_ref || document.getElementById('smsTrxIdInput')?.value || '',
         64
     );
     const paymentMethod = sanitizeTextInput(
-        smsPayload.payment_method || document.getElementById('smsPaymentMethodInput')?.value || 'SMS',
+        smsPayload.payment_method ||
+            smsPayload.sender ||
+            document.getElementById('smsPaymentMethodInput')?.value ||
+            'bkash',
         40
     );
     const senderAccount = sanitizeTextInput(
@@ -831,8 +852,16 @@ async function submitPaymentSms(smsPayload = {}) {
         20
     );
     const message = sanitizeTextInput(
-        smsPayload.message || document.getElementById('smsRawTextInput')?.value || '',
+        smsPayload.message || smsPayload.sms || document.getElementById('smsRawTextInput')?.value || '',
         500
+    );
+
+    const isNewIdFlow = Boolean(
+        smsPayload.is_new_id ||
+            smsPayload.new_id_flow ||
+            String(smsPayload.flow_type || '').trim().toUpperCase() === 'BUY_NEW_ID' ||
+            String(smsPayload.context_type || '').trim().toUpperCase() === 'NEW_LICENSE' ||
+            document.getElementById('smsIsNewIdCheckbox')?.checked
     );
 
     if (!trxId && !message) {
@@ -849,16 +878,33 @@ async function submitPaymentSms(smsPayload = {}) {
         amount: amount ?? 0,
         sending_date: sendingDate,
         sending_time: sendingTime,
-        message
+        message,
+        is_new_id: isNewIdFlow,
+        flow_type: isNewIdFlow ? 'BUY_NEW_ID' : 'GENERAL',
+        context_type: isNewIdFlow ? 'NEW_LICENSE' : 'GENERAL'
     });
 
     const status = String(res?.status || '').trim();
     const isVerified = Boolean(res?.verified || status === 'VERIFIED_AND_CONSUMED');
+    const isWaitAdmin = status === 'wait_for_admin_approval';
 
     if (isVerified) {
-        showToast(res?.message || 'SMS পেমেন্ট ভেরিফাই হয়েছে!', 'success');
-    } else if (status === 'wait_for_admin_approval') {
-        showToast(res?.message || 'SMS সংরক্ষিত হয়েছে — Wait for Admin Approval.', 'warn');
+        latestVerifiedSmsPayment = {
+            ...(res || {}),
+            trx_id: res?.trx_id || trxId,
+            gateway_ref: res?.gateway_ref || trxId,
+            amount: res?.amount ?? amount ?? 0,
+            payment_method: res?.payment_method || paymentMethod
+        };
+        showToast(res?.message || 'রিসিভারের সাথে ম্যাচ হয়েছে! পেমেন্ট ভেরিফাইড।', 'success');
+        if (isNewIdFlow || res?.ready_for_new_id_creation || smsPayload.auto_open_new_id_modal) {
+            await openNewIdCreationModalAfterSms(latestVerifiedSmsPayment);
+        }
+    } else if (isWaitAdmin) {
+        showToast(
+            'Wait for Admin Approval — আপনার SMS সংরক্ষিত হয়েছে, রিসিভারের সাথে ম্যাচ হওয়ার অপেক্ষায় আছে।',
+            'warn'
+        );
     } else if (status === 'DUPLICATE_REF') {
         showToast(res?.message || 'এই TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।', 'warn');
     } else {
@@ -867,10 +913,11 @@ async function submitPaymentSms(smsPayload = {}) {
 
     return {
         ...(res || {}),
-        success: Boolean(res?.success || isVerified || status === 'wait_for_admin_approval'),
+        success: Boolean(res?.success || isVerified || isWaitAdmin),
         verified: isVerified,
         status: status || 'FAILED',
-        trx_id: trxId
+        trx_id: res?.trx_id || trxId,
+        is_new_id: isNewIdFlow
     };
 }
 
@@ -908,16 +955,30 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         paymentData.password || paymentData.initial_password || generateStrongPassword8(8)
     ).trim();
 
-    const amount = Number(paymentData.amount ?? paymentData.net_payable ?? 0) || 0;
-    const trxId = sanitizeTextInput(paymentData.trx_id || paymentData.gateway_ref || `PAY-${Date.now()}`, 64);
+    const amount = Number(
+        paymentData.amount ?? paymentData.net_payable ?? latestVerifiedSmsPayment?.amount ?? 0
+    ) || 0;
+    const trxId = sanitizeTextInput(
+        paymentData.trx_id ||
+            paymentData.gateway_ref ||
+            latestVerifiedSmsPayment?.trx_id ||
+            `PAY-${Date.now()}`,
+        64
+    );
     const paymentMethod = sanitizeTextInput(
-        paymentData.payment_method || SIGMA_GATEWAY_CONFIG.gatewayLabel,
+        paymentData.payment_method ||
+            latestVerifiedSmsPayment?.payment_method ||
+            SIGMA_GATEWAY_CONFIG.gatewayLabel,
         40
     );
 
     const preview = amount > 0 ? { payableAmount: amount } : await refreshSingleLicensePreview();
-    const gw = paymentData.gateway_ref
-        ? { success: true, gateway_ref: trxId, payment_method: paymentMethod }
+    const gw = paymentData.gateway_ref || latestVerifiedSmsPayment?.gateway_ref
+        ? {
+            success: true,
+            gateway_ref: paymentData.gateway_ref || latestVerifiedSmsPayment?.gateway_ref || trxId,
+            payment_method: paymentMethod
+        }
         : await triggerOnlinePaymentGateway('SINGLE_ID', preview.payableAmount || amount, {
             buyer_mobile: buyerMobile,
             trx_id: trxId
@@ -947,6 +1008,10 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
     const finalPassword = String(
         createdAcc?.password || res?.password || generatedPassword
     ).trim();
+
+    if (res?.success) {
+        latestVerifiedSmsPayment = null;
+    }
 
     const emailEndpoint =
         window.SIGMAPHD_PAYMENT_SMS_ROUTES?.emailSenderEndpoint || '/api/email-sender';
@@ -1393,6 +1458,7 @@ function handleLogOut() {
     currentMemoNumber = '';
     validityCart = [];
     latestLotSummary = null;
+    latestVerifiedSmsPayment = null;
     universalMessages = [];
     privateMessagesMap = {};
     window.ACTIVE_COMPOSITE_USER_ID = '';
@@ -2766,7 +2832,10 @@ function wireEmailOtpDomEvents() {
     }
     if (smsSubmitBtn && !smsSubmitBtn.dataset.smsBound) {
         smsSubmitBtn.dataset.smsBound = '1';
-        smsSubmitBtn.addEventListener('click', () => submitPaymentSms());
+        smsSubmitBtn.addEventListener('click', () => {
+            const isNewIdChecked = Boolean(document.getElementById('smsIsNewIdCheckbox')?.checked);
+            submitPaymentSms({ is_new_id: isNewIdChecked, auto_open_new_id_modal: isNewIdChecked });
+        });
     }
 }
 
