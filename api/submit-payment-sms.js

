@@ -1,3 +1,5 @@
+import crypto from "crypto";
+
 const DEFAULT_RECEIVERS = {
   bkash: normalizeMobile(process.env.RECEIVER_BKASH || "01818589423"),
   nagad: normalizeMobile(process.env.RECEIVER_NAGAD || "01818589423"),
@@ -7,22 +9,23 @@ const DEFAULT_RECEIVERS = {
 function normalizeMobile(raw) {
   if (!raw) return "";
   let s = String(raw).trim();
-
-  if (s.includes("*")) {
-    return s.replace(/\s+/g, "").toUpperCase();
-  }
-
+  if (s.includes("*")) return s.replace(/\s+/g, "").toUpperCase();
   s = s.replace(/[^\d+]/g, "");
   if (s.startsWith("+880")) s = "0" + s.slice(4);
   else if (s.startsWith("880")) s = "0" + s.slice(3);
   return s;
 }
 
+function normalizeAmount(val) {
+  if (val === null || val === undefined || String(val).trim() === "") return null;
+  const num = Number(String(val).replace(/,/g, ""));
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Number(num.toFixed(2));
+}
+
 function detectChannel(senderId = "", text = "") {
   const combined = `${senderId || ""} ${text || ""}`.toLowerCase();
-  if (combined.includes("nagad") || combined.includes("uddokta")) {
-    return "nagad";
-  }
+  if (combined.includes("nagad") || combined.includes("uddokta")) return "nagad";
   if (
     combined.includes("rocket") ||
     combined.includes("nexuspay") ||
@@ -31,9 +34,7 @@ function detectChannel(senderId = "", text = "") {
   ) {
     return "rocket";
   }
-  if (combined.includes("bkash") || combined.includes("bka.sh")) {
-    return "bkash";
-  }
+  if (combined.includes("bkash") || combined.includes("bka.sh")) return "bkash";
   return "bkash";
 }
 
@@ -42,7 +43,6 @@ function extractDateAndTime(text = "") {
   const timeMatch = text.match(
     /\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?\b/i
   );
-
   return {
     date: dateMatch ? dateMatch[1].trim() : null,
     time: timeMatch ? timeMatch[0].trim() : null
@@ -53,19 +53,14 @@ function toPgDate(rawDate) {
   if (!rawDate) return null;
   const s = String(rawDate).trim();
   if (!s || s.toUpperCase() === "N/A") return null;
-
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    return s;
-  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
 
   const dmyMatch = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})$/);
   if (dmyMatch) {
     const day = dmyMatch[1].padStart(2, "0");
     const month = dmyMatch[2].padStart(2, "0");
     let year = dmyMatch[3];
-    if (year.length === 2) {
-      year = Number(year) >= 70 ? `19${year}` : `20${year}`;
-    }
+    if (year.length === 2) year = Number(year) >= 70 ? `19${year}` : `20${year}`;
     return `${year}-${month}-${day}`;
   }
 
@@ -76,7 +71,6 @@ function toPgDate(rawDate) {
     const day = ymdSlashMatch[3].padStart(2, "0");
     return `${year}-${month}-${day}`;
   }
-
   return s;
 }
 
@@ -91,10 +85,8 @@ function parseSenderSms(message = "", fallbackSender = "") {
   const clean = String(message || "").replace(/\s+/g, " ").trim();
   if (!clean) return {};
 
-  const amtMatch = clean.match(
-    /\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i
-  );
-  const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, "")) : null;
+  const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+  const amount = amtMatch ? normalizeAmount(amtMatch[1]) : null;
 
   const trxMatch = clean.match(
     /\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i
@@ -104,19 +96,11 @@ function parseSenderSms(message = "", fallbackSender = "") {
   const fromMatch = clean.match(
     /\b(?:from|uddokta|a\/c)\s*[:\-]?\s*(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
   );
-
   const sender_account =
     normalizeMobile((fromMatch && fromMatch[1]) || fallbackSender || "") || null;
 
   const { date, time } = extractDateAndTime(clean);
-
-  return {
-    trx_id,
-    amount: Number.isFinite(amount) ? amount : null,
-    sender_account,
-    date,
-    time
-  };
+  return { trx_id, amount, sender_account, date, time };
 }
 
 function getSupabaseHeaders(serviceKey) {
@@ -137,27 +121,17 @@ function parseJsonBody(rawBody) {
       return {};
     }
   }
-  if (typeof rawBody === "object") {
-    return rawBody;
-  }
-  return {};
+  return typeof rawBody === "object" ? rawBody : {};
 }
 
 async function sbSelectByTrxId(baseUrl, serviceKey, trxId) {
   const url = `${baseUrl}/rest/v1/payment_verifications?trx_id=eq.${encodeURIComponent(
     trxId
   )}&order=id.desc&select=*&limit=1`;
-
-  const res = await fetch(url, {
-    method: "GET",
-    headers: getSupabaseHeaders(serviceKey)
-  });
-
+  const res = await fetch(url, { method: "GET", headers: getSupabaseHeaders(serviceKey) });
   const data = await res.json().catch(() => []);
   if (!res.ok) {
-    throw new Error(
-      data?.message || data?.error || `Supabase SELECT failed (${res.status})`
-    );
+    throw new Error(data?.message || data?.error || `Supabase SELECT failed (${res.status})`);
   }
   return Array.isArray(data) ? data : [];
 }
@@ -169,33 +143,61 @@ async function sbInsert(baseUrl, serviceKey, rowObj) {
     headers: getSupabaseHeaders(serviceKey),
     body: JSON.stringify(rowObj)
   });
-
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(
-      data?.message || data?.error || `Supabase INSERT failed (${res.status})`
-    );
+    throw new Error(data?.message || data?.error || `Supabase INSERT failed (${res.status})`);
   }
   return Array.isArray(data) ? data[0] : data;
 }
 
 async function sbUpdate(baseUrl, serviceKey, id, patchObj) {
-  const url = `${baseUrl}/rest/v1/payment_verifications?id=eq.${encodeURIComponent(
-    id
-  )}`;
+  const url = `${baseUrl}/rest/v1/payment_verifications?id=eq.${encodeURIComponent(id)}`;
   const res = await fetch(url, {
     method: "PATCH",
     headers: getSupabaseHeaders(serviceKey),
     body: JSON.stringify(patchObj)
   });
-
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(
-      data?.message || data?.error || `Supabase UPDATE failed (${res.status})`
-    );
+    throw new Error(data?.message || data?.error || `Supabase UPDATE failed (${res.status})`);
   }
   return Array.isArray(data) ? data[0] : data;
+}
+
+async function isDuplicateGatewayRef(baseUrl, serviceKey, gatewayRef) {
+  const url = `${baseUrl}/rest/v1/payment_transactions?gateway_ref=eq.${encodeURIComponent(
+    gatewayRef
+  )}&select=id&limit=1`;
+  const res = await fetch(url, { method: "GET", headers: getSupabaseHeaders(serviceKey) });
+  const data = await res.json().catch(() => []);
+  if (!res.ok) {
+    throw new Error(
+      data?.message || data?.error || `payment_transactions SELECT failed (${res.status})`
+    );
+  }
+  return Array.isArray(data) && data.length > 0;
+}
+
+async function consumeGatewayRef(baseUrl, serviceKey, payload) {
+  const url = `${baseUrl}/rest/v1/payment_transactions`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: getSupabaseHeaders(serviceKey),
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const code = String(data?.code || "");
+    const msg = String(data?.message || "");
+    if (code === "23505" || msg.toLowerCase().includes("duplicate")) {
+      return { duplicate: true, error: null };
+    }
+    return {
+      duplicate: false,
+      error: data?.message || data?.error || `payment_transactions INSERT failed (${res.status})`
+    };
+  }
+  return { duplicate: false, error: null, row: Array.isArray(data) ? data[0] : data };
 }
 
 export default async function handler(req, res) {
@@ -209,6 +211,7 @@ export default async function handler(req, res) {
   if (!supabaseUrl || !serviceKey) {
     return res.status(500).json({
       ok: false,
+      verified: false,
       error: "SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not configured"
     });
   }
@@ -217,10 +220,7 @@ export default async function handler(req, res) {
     const body = parseJsonBody(req.body);
     const rawMessage = body.message || body.sms || body.text || "";
     const fallbackSender =
-      body.sender_account ||
-      body.senderAccount ||
-      body.dbFields?.sender_account ||
-      "";
+      body.sender_account || body.senderAccount || body.dbFields?.sender_account || "";
 
     const parsed = parseSenderSms(rawMessage, fallbackSender);
 
@@ -230,9 +230,11 @@ export default async function handler(req, res) {
       .trim()
       .toUpperCase();
 
-    if (!trx_id) {
+    if (!trx_id || trx_id.length > 120) {
       return res.status(400).json({
         ok: false,
+        verified: false,
+        reason: "MISSING_OR_INVALID_GATEWAY_REF",
         error: "Transaction ID (trx_id) is required"
       });
     }
@@ -251,10 +253,7 @@ export default async function handler(req, res) {
 
     const receiver_account =
       normalizeMobile(
-        body.receiver_account ||
-          body.receiverAccount ||
-          body.dbFields?.receiver_account ||
-          ""
+        body.receiver_account || body.receiverAccount || body.dbFields?.receiver_account || ""
       ) ||
       DEFAULT_RECEIVERS[payment_method] ||
       "01818589423";
@@ -263,34 +262,26 @@ export default async function handler(req, res) {
       body.amount !== undefined && body.amount !== null && body.amount !== ""
         ? body.amount
         : parsed.amount;
-
-    const amount =
-      rawAmount !== null && rawAmount !== undefined && String(rawAmount).trim() !== ""
-        ? Number(String(rawAmount).replace(/,/g, ""))
-        : null;
+    const amount = normalizeAmount(rawAmount);
 
     const sending_date = toPgDate(
-      body.sending_date ||
-        body.payment_date ||
-        body.date ||
-        parsed.date ||
-        null
+      body.sending_date || body.payment_date || body.date || parsed.date || null
+    );
+    const sending_time = cleanTimeValue(
+      body.sending_time || body.payment_time || body.time || parsed.time || null
     );
 
-    const sending_time = cleanTimeValue(
-      body.sending_time ||
-        body.payment_time ||
-        body.time ||
-        parsed.time ||
-        null
-    );
+    const companyId = String(body.company_id || body.companyId || "101").trim() || "101";
+    const compositeUserId = body.composite_user_id || body.compositeUserId || null;
+    const contextType = String(body.context_type || body.contextType || "GENERAL").trim() || "GENERAL";
+    const currency = String(body.currency || "BDT").trim().toUpperCase() || "BDT";
 
     const newRowPayload = {
       payment_method,
       trx_id,
       sender_account,
       receiver_account,
-      amount: Number.isFinite(amount) ? amount : null,
+      amount,
       sending_date,
       sending_time,
       sender_submitted: true,
@@ -302,12 +293,13 @@ export default async function handler(req, res) {
 
     if (existingRows.length === 0) {
       const inserted = await sbInsert(supabaseUrl, serviceKey, newRowPayload);
-
       return res.status(200).json({
         ok: true,
+        verified: false,
         matched: false,
         insertedNewRow: true,
         trx_id,
+        gateway_ref: trx_id,
         status: "wait_for_admin_approval",
         notice: "Wait for Admin Approval",
         id: inserted?.id ?? null
@@ -316,12 +308,13 @@ export default async function handler(req, res) {
 
     const row = existingRows[0];
     const receiverAlreadySubmitted = Boolean(row.receiver_submitted);
+    const finalAmount = amount !== null ? amount : normalizeAmount(row.amount);
 
     const amountMatches =
       row.amount === null ||
       row.amount === undefined ||
-      amount === null ||
-      Number(row.amount) === Number(amount);
+      finalAmount === null ||
+      Math.abs(Number(row.amount) - Number(finalAmount)) <= 0.01;
 
     const channelMatches =
       !row.payment_method ||
@@ -330,21 +323,71 @@ export default async function handler(req, res) {
 
     if (!receiverAlreadySubmitted || !amountMatches || !channelMatches) {
       const inserted = await sbInsert(supabaseUrl, serviceKey, newRowPayload);
-
       return res.status(200).json({
         ok: true,
+        verified: false,
         matched: false,
         insertedNewRow: true,
         trx_id,
+        gateway_ref: trx_id,
         status: "wait_for_admin_approval",
         notice: "Wait for Admin Approval",
         id: inserted?.id ?? null
       });
     }
 
+    const alreadyConsumed = await isDuplicateGatewayRef(supabaseUrl, serviceKey, trx_id);
+    if (alreadyConsumed) {
+      return res.status(200).json({
+        ok: false,
+        verified: false,
+        matched: true,
+        reason: "DUPLICATE_REF",
+        trx_id,
+        gateway_ref: trx_id,
+        status: "DUPLICATE_REF",
+        message: "এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।"
+      });
+    }
+
+    const consumeRes = await consumeGatewayRef(supabaseUrl, serviceKey, {
+      gateway_ref: trx_id,
+      company_id: companyId,
+      composite_user_id: compositeUserId,
+      context_type: contextType,
+      amount: finalAmount,
+      currency,
+      status: "CONSUMED"
+    });
+
+    if (consumeRes.duplicate) {
+      return res.status(200).json({
+        ok: false,
+        verified: false,
+        matched: true,
+        reason: "DUPLICATE_REF",
+        trx_id,
+        gateway_ref: trx_id,
+        status: "DUPLICATE_REF",
+        message: "এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।"
+      });
+    }
+
+    if (consumeRes.error) {
+      return res.status(500).json({
+        ok: false,
+        verified: false,
+        reason: "TX_LOG_ERROR",
+        trx_id,
+        gateway_ref: trx_id,
+        error: consumeRes.error
+      });
+    }
+
     const updated = await sbUpdate(supabaseUrl, serviceKey, row.id, {
       sender_account: sender_account ?? row.sender_account,
       receiver_account: row.receiver_account || receiver_account,
+      amount: finalAmount ?? row.amount,
       sending_date: sending_date ?? row.sending_date,
       sending_time: sending_time ?? row.sending_time,
       sender_submitted: true,
@@ -352,12 +395,22 @@ export default async function handler(req, res) {
       verified_at: row.verified_at || new Date().toISOString()
     });
 
+    const channelLabel = payment_method.charAt(0).toUpperCase() + payment_method.slice(1);
+    const txHash = crypto.createHash("sha256").update(trx_id).digest("hex").slice(0, 12);
+
     return res.status(200).json({
       ok: true,
+      verified: true,
       matched: true,
       insertedNewRow: false,
       trx_id,
-      status: "verified",
+      gateway_ref: trx_id,
+      payment_method: channelLabel,
+      amount: finalAmount,
+      currency,
+      tx_hash: txHash,
+      status: "VERIFIED_AND_CONSUMED",
+      verification_status: "verified",
       notice: "Verified — পেমেন্ট সফলভাবে যাচাই হয়েছে।",
       id: updated?.id ?? row.id
     });
@@ -365,6 +418,7 @@ export default async function handler(req, res) {
     console.error("SUBMIT_PAYMENT_SMS_ERROR:", err);
     return res.status(500).json({
       ok: false,
+      verified: false,
       error: "Database operation failed",
       detail: err?.message || null
     });
