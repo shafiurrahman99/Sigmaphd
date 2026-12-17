@@ -801,8 +801,81 @@ async function callBackendApi(action, payload = {}) {
 }
 
 /* =========================================================================
- * CENTRAL PAYMENT SUCCESS FLOW (Online Gateway & SMS Both Redirect Here)
+ * SMS PAYMENT SUBMISSION & CENTRAL PAYMENT SUCCESS FLOW
  * ========================================================================= */
+async function submitPaymentSms(smsPayload = {}) {
+    const trxId = sanitizeTextInput(
+        smsPayload.trx_id || smsPayload.gateway_ref || document.getElementById('smsTrxIdInput')?.value || '',
+        64
+    );
+    const paymentMethod = sanitizeTextInput(
+        smsPayload.payment_method || document.getElementById('smsPaymentMethodInput')?.value || 'SMS',
+        40
+    );
+    const senderAccount = sanitizeTextInput(
+        smsPayload.sender_account || document.getElementById('smsSenderAccountInput')?.value || '',
+        40
+    );
+    const receiverAccount = sanitizeTextInput(
+        smsPayload.receiver_account || document.getElementById('smsReceiverAccountInput')?.value || '',
+        40
+    );
+    const amount = sanitizeNonNegativeAmount(
+        smsPayload.amount ?? document.getElementById('smsAmountInput')?.value ?? 0
+    );
+    const sendingDate = sanitizeDateInput(
+        smsPayload.sending_date || document.getElementById('smsSendingDateInput')?.value
+    );
+    const sendingTime = sanitizeTextInput(
+        smsPayload.sending_time || document.getElementById('smsSendingTimeInput')?.value || '',
+        20
+    );
+    const message = sanitizeTextInput(
+        smsPayload.message || document.getElementById('smsRawTextInput')?.value || '',
+        500
+    );
+
+    if (!trxId && !message) {
+        showToast('TrxID অথবা SMS মেসেজ দিন।', 'warn');
+        return { success: false, verified: false, message: 'TrxID অথবা SMS মেসেজ দিন।' };
+    }
+
+    const res = await callBackendApi('submit_payment_sms', {
+        trx_id: trxId,
+        gateway_ref: trxId,
+        payment_method: paymentMethod,
+        sender_account: senderAccount,
+        receiver_account: receiverAccount,
+        amount: amount ?? 0,
+        sending_date: sendingDate,
+        sending_time: sendingTime,
+        message
+    });
+
+    const status = String(res?.status || '').trim();
+    const isVerified = Boolean(res?.verified || status === 'VERIFIED_AND_CONSUMED');
+
+    if (isVerified) {
+        showToast(res?.message || 'SMS পেমেন্ট ভেরিফাই হয়েছে!', 'success');
+    } else if (status === 'wait_for_admin_approval') {
+        showToast(res?.message || 'SMS সংরক্ষিত হয়েছে — Wait for Admin Approval.', 'warn');
+    } else if (status === 'DUPLICATE_REF') {
+        showToast(res?.message || 'এই TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।', 'warn');
+    } else {
+        showToast(res?.message || 'SMS ভেরিফিকেশন সম্পন্ন হয়নি।', 'error');
+    }
+
+    return {
+        ...(res || {}),
+        success: Boolean(res?.success || isVerified || status === 'wait_for_admin_approval'),
+        verified: isVerified,
+        status: status || 'FAILED',
+        trx_id: trxId
+    };
+}
+
+window.submitPaymentSms = submitPaymentSms;
+
 async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0, meta = {}) {
     return {
         success: true,
@@ -865,6 +938,8 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
     });
 
     const createdAcc = res?.processed_account || res?.data || res?.user || null;
+    const finalUserId = sanitizeTextInput(createdAcc?.user_id || res?.user_id || '', 64);
+    const finalCompositeId = sanitizeSafeId(createdAcc?.composite_user_id || res?.composite_user_id || '');
     const finalUserName = sanitizeTextInput(
         createdAcc?.user_name || res?.user_name || generatedUserName,
         64
@@ -877,7 +952,7 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         window.SIGMAPHD_PAYMENT_SMS_ROUTES?.emailSenderEndpoint || '/api/email-sender';
 
     let emailSent = Boolean(res?.email_sent);
-    if (buyerEmail && !emailSent) {
+    if (buyerEmail && !emailSent && res?.success) {
         try {
             const mailRes = await fetch(emailEndpoint, {
                 method: 'POST',
@@ -888,6 +963,8 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
                     buyer_name: buyerName || finalUserName,
                     buyer_mobile: buyerMobile,
                     buyer_email: buyerEmail,
+                    user_id: finalUserId,
+                    composite_user_id: finalCompositeId,
                     user_name: finalUserName,
                     password: finalPassword,
                     trx_id: trxId,
@@ -908,6 +985,8 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         success: Boolean(res?.success || paymentData.payment_verified || paymentData.verified),
         verified: Boolean(res?.success || paymentData.payment_verified || paymentData.verified),
         accounts_master_created: Boolean(res?.success),
+        user_id: finalUserId,
+        composite_user_id: finalCompositeId,
         user_name: finalUserName,
         password: finalPassword,
         buyer_name: buyerName,
@@ -2007,7 +2086,8 @@ async function handleCashPayLot() {
         default_password: strongLotPassword,
         use_coupon_wallet: useWallet,
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
-        gateway_ref: gw.gateway_ref
+        gateway_ref: gw.gateway_ref,
+        trx_id: gw.gateway_ref
     });
     if (res?.success) {
         const savedPw = res.password || res.default_password || strongLotPassword;
@@ -2078,7 +2158,7 @@ function closeSellLicenseModal() {
 }
 
 async function handleSellNewIdSubmit(e) {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const soldId = sanitizeSafeId(document.getElementById('sellLotIdSelect')?.value || '');
     const buyerName = sanitizeTextInput(document.getElementById('sellBuyerName')?.value || '', 120);
     const buyerMobile = sanitizeTextInput(document.getElementById('sellBuyerMobile')?.value || '', 25);
@@ -2191,6 +2271,7 @@ async function handleCashPayValidity() {
         items: validityCart,
         use_coupon_wallet: Boolean(document.getElementById('useCouponWalletCheckbox')?.checked),
         gateway_ref: gw.gateway_ref,
+        trx_id: gw.gateway_ref,
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel
     });
     if (res?.success) {
@@ -2219,7 +2300,7 @@ function closeBalanceTransferModal() {
 }
 
 async function handleBalanceTransferSubmit(e) {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const recipientId = sanitizeTextInput(document.getElementById('transferRecipientId')?.value || '', 64);
     const amount = sanitizePositiveAmount(document.getElementById('transferAmount')?.value, 10000000);
     if (!recipientId || !amount) { showToast('সঠিক Recipient ID এবং Amount দিন।', 'warn'); return; }
@@ -2310,7 +2391,7 @@ function closeAddDeviceModal() {
 }
 
 async function handleAddDeviceSubmit(e) {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const devName = sanitizeTextInput(document.getElementById('deviceNameInput')?.value || '', 80);
     if (!devName) { showToast('ডিভাইসের নাম দিন।', 'warn'); return; }
     if (activeDevices < 2) {
@@ -2397,7 +2478,7 @@ function renderUniversalMessages() {
 }
 
 async function sendUniversalMessage(e) {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const input = document.getElementById('universalMsgInput');
     const text = sanitizeTextInput(input?.value || '', 500);
     if (!text) return;
@@ -2444,7 +2525,7 @@ function renderIndividualMessages() {
 }
 
 async function sendIndividualMessage(e) {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     if (!activePrivatePartner) return;
     const input = document.getElementById('individualMsgInput');
     const text = sanitizeTextInput(input?.value || '', 500);
@@ -2669,6 +2750,7 @@ function wireEmailOtpDomEvents() {
     const sendBtn = document.getElementById('sendEmailOtpBtn') || document.getElementById('requestEmailOtpBtn');
     const verifyBtn = document.getElementById('verifyEmailOtpBtn') || document.getElementById('confirmEmailOtpBtn');
     const openEmailBtn = document.getElementById('openEmailChangeModalBtn') || document.getElementById('changeEmailBtn');
+    const smsSubmitBtn = document.getElementById('submitPaymentSmsBtn');
 
     if (sendBtn && !sendBtn.dataset.otpBound) {
         sendBtn.dataset.otpBound = '1';
@@ -2681,6 +2763,10 @@ function wireEmailOtpDomEvents() {
     if (openEmailBtn && !openEmailBtn.dataset.otpBound) {
         openEmailBtn.dataset.otpBound = '1';
         openEmailBtn.addEventListener('click', () => openEmailChangeModal());
+    }
+    if (smsSubmitBtn && !smsSubmitBtn.dataset.smsBound) {
+        smsSubmitBtn.dataset.smsBound = '1';
+        smsSubmitBtn.addEventListener('click', () => submitPaymentSms());
     }
 }
 
@@ -2732,7 +2818,7 @@ window.addEventListener('message', (event) => {
 window.addEventListener('DOMContentLoaded', () => {
     wireEmailOtpDomEvents();
     const today = new Date().toISOString().split('T')[0];
-    ['incomeDate', 'loanDate', 'marketDate', 'settleDate', 'ie-date', 'loan-date', 'dexp-date'].forEach((id) => {
+    ['incomeDate', 'loanDate', 'marketDate', 'settleDate', 'ie-date', 'loan-date', 'dexp-date', 'smsSendingDateInput'].forEach((id) => {
         const el = document.getElementById(id);
         if (el && !el.value) el.value = today;
     });
