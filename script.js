@@ -1,6 +1,6 @@
 /**
  * =========================================================================
- * SIGMA PhD™ - CLIENT SCRIPT (UI, Rendering, Modals & API Connector)
+ * Sigma PhD™ - CLIENT SCRIPT (UI, Rendering, Modals & API Connector)
  * ========================================================================= */
 
 const BRIDGE_CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
