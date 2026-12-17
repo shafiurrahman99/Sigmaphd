@@ -382,6 +382,70 @@ function parseSenderSmsText(message = '', fallbackSender = '') {
     return { trx_id, amount, sender_account, date, time };
 }
 
+async function bindCompositeUserIdToPaymentRecords({
+    gatewayRef,
+    companyId,
+    compositeUserId,
+    amount = null,
+    contextType = 'NEW_LICENSE'
+}) {
+    const cleanRef = String(gatewayRef || '').trim().toUpperCase();
+    const cleanCompId = String(compositeUserId || '').trim();
+    const cleanCompanyId = String(companyId || '101').trim() || '101';
+
+    if (!cleanRef || !cleanCompId) return;
+
+    try {
+        await supabaseServer
+            .from('payment_verifications')
+            .update({ composite_user_id: cleanCompId })
+            .eq('trx_id', cleanRef);
+    } catch (err) {
+        console.warn('[PAYMENT VERIFICATIONS BIND WARNING]:', err?.message || err);
+    }
+
+    try {
+        const { data: existingTx } = await supabaseServer
+            .from('payment_transactions')
+            .select('id, gateway_ref, company_id, composite_user_id, context_type, amount, status')
+            .eq('gateway_ref', cleanRef)
+            .maybeSingle();
+
+        if (existingTx) {
+            const txUpdate = {
+                composite_user_id: existingTx.composite_user_id || cleanCompId,
+                company_id: existingTx.company_id || cleanCompanyId,
+                context_type:
+                    existingTx.context_type && existingTx.context_type !== 'GENERAL'
+                        ? existingTx.context_type
+                        : contextType,
+                status: 'CONSUMED'
+            };
+            if ((existingTx.amount === null || existingTx.amount === undefined) && amount !== null) {
+                txUpdate.amount = amount;
+            }
+
+            await supabaseServer
+                .from('payment_transactions')
+                .update(txUpdate)
+                .eq('id', existingTx.id);
+        } else {
+            await supabaseServer
+                .from('payment_transactions')
+                .insert([{
+                    gateway_ref: cleanRef,
+                    company_id: cleanCompanyId,
+                    composite_user_id: cleanCompId,
+                    context_type: contextType,
+                    amount: amount ?? 0,
+                    status: 'CONSUMED'
+                }]);
+        }
+    } catch (err) {
+        console.warn('[PAYMENT TRANSACTIONS BIND WARNING]:', err?.message || err);
+    }
+}
+
 async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = '101', actor = null) {
     const rawMessage = srcPayload.message || srcPayload.sms || srcPayload.text || '';
     const fallbackSender =
@@ -439,11 +503,24 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
         srcPayload.sending_time || srcPayload.payment_time || srcPayload.time || parsed.time || null
     );
 
+    const isNewIdFlow = Boolean(
+        srcPayload.is_new_id ||
+            srcPayload.new_id_flow ||
+            String(srcPayload.flow_type || '').trim().toUpperCase() === 'BUY_NEW_ID' ||
+            String(srcPayload.context_type || srcPayload.contextType || '').trim().toUpperCase() === 'NEW_LICENSE'
+    );
+
     const companyId = String(
         srcPayload.company_id || srcPayload.companyId || actor?.company_id || fallbackCompanyId || '101'
     ).trim() || '101';
-    const compositeUserId = srcPayload.composite_user_id || srcPayload.compositeUserId || actor?.composite_user_id || null;
-    const contextType = String(srcPayload.context_type || srcPayload.contextType || 'GENERAL').trim() || 'GENERAL';
+
+    const compositeUserId = isNewIdFlow
+        ? null
+        : (srcPayload.composite_user_id || srcPayload.compositeUserId || actor?.composite_user_id || null);
+
+    const contextType = isNewIdFlow
+        ? 'NEW_LICENSE'
+        : (String(srcPayload.context_type || srcPayload.contextType || 'GENERAL').trim() || 'GENERAL');
 
     const newRowPayload = {
         payment_method,
@@ -559,12 +636,14 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
         };
     }
 
+    const resolvedCompForTx = compositeUserId || row.composite_user_id || null;
+
     const { error: txErr } = await supabaseServer
         .from('payment_transactions')
         .insert([{
             gateway_ref: trx_id,
             company_id: companyId,
-            composite_user_id: compositeUserId,
+            composite_user_id: resolvedCompForTx,
             context_type: contextType,
             amount: finalAmount ?? 0,
             status: 'CONSUMED'
@@ -614,7 +693,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
             sender_submitted: true,
             status: 'verified',
             verified_at: row.verified_at || new Date().toISOString(),
-            composite_user_id: compositeUserId ?? row.composite_user_id ?? null
+            composite_user_id: resolvedCompForTx
         })
         .eq('id', row.id)
         .select()
@@ -2469,9 +2548,10 @@ export default async function handler(req, res) {
                 const cid = String(company_id || '101').trim() || '101';
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
+                const requestedRef = String(payload.gateway_ref || payload.trx_id || '').trim().toUpperCase();
 
                 const gatewayInfo = await verifyPaymentForNextStep({
-                    gatewayRef: payload.gateway_ref || payload.trx_id,
+                    gatewayRef: requestedRef,
                     expectedAmount: summary.payableAmount,
                     companyId: cid,
                     compositeUserId: null,
@@ -2519,6 +2599,17 @@ export default async function handler(req, res) {
                     .single();
                 if (error) throw error;
 
+                const finalCompositeId = createdRow?.composite_user_id || generatedCompositeUserId;
+                const finalRef = String(gatewayInfo?.gateway_ref || requestedRef || '').trim().toUpperCase();
+
+                await bindCompositeUserIdToPaymentRecords({
+                    gatewayRef: finalRef,
+                    companyId: cid,
+                    compositeUserId: finalCompositeId,
+                    amount: gatewayInfo?.amount ?? summary.payableAmount,
+                    contextType: 'NEW_LICENSE'
+                });
+
                 const verifiedNewRecipient = resolveVerifiedEmail(createdRow?.buyer_email, email);
                 await safeSendEmail(
                     sendNewLicenseEmail,
@@ -2538,7 +2629,7 @@ export default async function handler(req, res) {
                     data: createdRow,
                     processed_account: {
                         user_id: createdRow?.user_id || generatedUserId,
-                        composite_user_id: createdRow?.composite_user_id || generatedCompositeUserId,
+                        composite_user_id: finalCompositeId,
                         user_name: createdRow?.user_name || generatedUserName,
                         coupon_code: createdRow?.coupon_code || couponCode,
                         status: createdRow?.status || 'Pending',
