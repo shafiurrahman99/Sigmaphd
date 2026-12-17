@@ -466,6 +466,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
                 ok: false,
                 success: false,
                 verified: false,
+                ready_for_new_id_creation: false,
                 reason: 'MISSING_OR_INVALID_GATEWAY_REF',
                 error: 'Transaction ID (trx_id) is required',
                 message: 'Transaction ID (trx_id) আবশ্যক।'
@@ -541,11 +542,30 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
         .select('*')
         .eq('trx_id', trx_id)
         .order('id', { ascending: false })
-        .limit(1);
+        .limit(5);
 
     if (selErr) throw selErr;
 
-    if (!Array.isArray(existingRows) || existingRows.length === 0) {
+    const rowsList = Array.isArray(existingRows) ? existingRows : [];
+    const finalAmount = amount !== null
+        ? amount
+        : normalizePositiveAmount(rowsList.find((r) => r.amount != null)?.amount);
+
+    const matchingReceiverRow = rowsList.find((r) => {
+        if (!Boolean(r.receiver_submitted)) return false;
+        const amtOk =
+            r.amount === null ||
+            r.amount === undefined ||
+            finalAmount === null ||
+            Math.abs(Number(r.amount) - Number(finalAmount)) <= 0.01;
+        const chOk =
+            !r.payment_method ||
+            !payment_method ||
+            String(r.payment_method).toLowerCase() === payment_method;
+        return amtOk && chOk;
+    });
+
+    if (!matchingReceiverRow) {
         const { data: inserted, error: insErr } = await supabaseServer
             .from('payment_verifications')
             .insert([newRowPayload])
@@ -559,8 +579,10 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
                 ok: true,
                 success: false,
                 verified: false,
+                ready_for_new_id_creation: false,
                 matched: false,
                 insertedNewRow: true,
+                is_new_id: isNewIdFlow,
                 trx_id,
                 gateway_ref: trx_id,
                 status: 'wait_for_admin_approval',
@@ -571,46 +593,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
         };
     }
 
-    const row = existingRows[0];
-    const receiverAlreadySubmitted = Boolean(row.receiver_submitted);
-    const finalAmount = amount !== null ? amount : normalizePositiveAmount(row.amount);
-
-    const amountMatches =
-        row.amount === null ||
-        row.amount === undefined ||
-        finalAmount === null ||
-        Math.abs(Number(row.amount) - Number(finalAmount)) <= 0.01;
-
-    const channelMatches =
-        !row.payment_method ||
-        !payment_method ||
-        String(row.payment_method).toLowerCase() === payment_method;
-
-    if (!receiverAlreadySubmitted || !amountMatches || !channelMatches) {
-        const { data: inserted, error: insErr } = await supabaseServer
-            .from('payment_verifications')
-            .insert([newRowPayload])
-            .select()
-            .single();
-        if (insErr) throw insErr;
-
-        return {
-            httpStatus: 200,
-            body: {
-                ok: true,
-                success: false,
-                verified: false,
-                matched: false,
-                insertedNewRow: true,
-                trx_id,
-                gateway_ref: trx_id,
-                status: 'wait_for_admin_approval',
-                notice: 'Wait for Admin Approval',
-                message: 'Wait for Admin Approval',
-                id: inserted?.id ?? null
-            }
-        };
-    }
+    const row = matchingReceiverRow;
 
     const { data: existingTx } = await supabaseServer
         .from('payment_transactions')
@@ -625,6 +608,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
                 ok: false,
                 success: false,
                 verified: false,
+                ready_for_new_id_creation: false,
                 matched: true,
                 reason: 'DUPLICATE_REF',
                 trx_id,
@@ -657,6 +641,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
                     ok: false,
                     success: false,
                     verified: false,
+                    ready_for_new_id_creation: false,
                     matched: true,
                     reason: 'DUPLICATE_REF',
                     trx_id,
@@ -673,6 +658,7 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
                 ok: false,
                 success: false,
                 verified: false,
+                ready_for_new_id_creation: false,
                 reason: 'TX_LOG_ERROR',
                 trx_id,
                 gateway_ref: trx_id,
@@ -710,8 +696,10 @@ async function processPaymentSmsSubmission(srcPayload = {}, fallbackCompanyId = 
             ok: true,
             success: true,
             verified: true,
+            ready_for_new_id_creation: isNewIdFlow,
             matched: true,
             insertedNewRow: false,
+            is_new_id: isNewIdFlow,
             trx_id,
             gateway_ref: trx_id,
             payment_method: channelLabel,
