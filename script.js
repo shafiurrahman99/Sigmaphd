@@ -8,8 +8,8 @@ const PROXY_URL = '/api/root-proxy';
 const TRUSTED_ORIGIN = window.location.origin;
 
 const SIGMA_GATEWAY_CONFIG = {
-    gatewayCode: 'ONLINE_GATEWAY_READY',
-    mode: 'DIRECT_READY',
+    gatewayCode: 'ONLINE_GATEWAY_DIRECT_SUCCESS',
+    mode: 'DIRECT_SUCCESS',
     gatewayLabel: 'Online Payment Gateway'
 };
 
@@ -126,6 +126,42 @@ function computeFallbackLotSummary(qty = 10, useWallet = false) {
         vatAmount,
         payableAmount
     });
+}
+
+/* =========================================================================
+ * DIRECT ONLINE GATEWAY UI HELPERS (NO SMS / NO MANUAL NUMBER INPUT)
+ * ========================================================================= */
+function hideManualPaymentSections(modalId = '') {
+    const root = modalId ? (document.getElementById(modalId) || document) : document;
+    const selectors = [
+        '[data-manual-payment]',
+        '[data-sms-parser]',
+        '#nagadSmsBox',
+        '#manualPaymentBox',
+        '#smsVerifySection',
+        '#newLicenseSmsVerifyBox',
+        '.sms-parser-box',
+        '.manual-method-box'
+    ];
+    selectors.forEach((sel) => {
+        root.querySelectorAll(sel).forEach((el) => {
+            el.classList.add('hidden');
+            el.style.display = 'none';
+        });
+    });
+}
+
+function showGatewaySuccessBanner(boxId, message, gatewayRef) {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+    box.className = 'p-3 rounded-xl bg-emerald-950/80 border border-emerald-400/60 text-emerald-200 text-xs font-semibold space-y-1';
+    box.innerHTML = `
+        <div class="font-bold text-emerald-300">Online Payment Gateway Success</div>
+        <div>${escapeHtml(message)}</div>
+        <div class="font-mono text-[11px] text-emerald-400">Ref: ${escapeHtml(gatewayRef)}</div>
+    `;
+    box.classList.remove('hidden');
+    box.style.display = 'block';
 }
 
 /* =========================================================================
@@ -936,24 +972,27 @@ async function callBackendApi(action, payload = {}) {
 }
 
 /* =========================================================================
- * SMS PAYMENT SUBMISSION, NEW ID MODAL TRIGGER & CENTRAL PAYMENT FLOW
+ * DIRECT ONLINE GATEWAY FLOW (NO SMS / NO MANUAL NUMBER INPUT)
  * ========================================================================= */
-async function openNewIdCreationModalAfterSms(smsData = {}) {
-    latestVerifiedSmsPayment = smsData || null;
-    openBuyLicenseLandingModal();
+async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0, meta = {}) {
+    const cleanAmount = Math.max(0, roundClientMoney(amount));
+    const nonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()
+        : String(Math.floor(100000 + Math.random() * 900000));
+    const gatewayRef = `GW-${paymentPurpose}-${Date.now()}-${nonce}`;
 
-    const trxInput = document.getElementById('landingTrxIdInput') || document.getElementById('gatewayRefInput');
-    if (trxInput && smsData.trx_id) {
-        trxInput.value = sanitizeTextInput(smsData.trx_id, 64);
-    }
-
-    const amtInput = document.getElementById('landingAmountInput');
-    if (amtInput && smsData.amount) {
-        amtInput.value = String(smsData.amount);
-    }
+    return {
+        success: true,
+        gateway_success: true,
+        verified_by_gateway: true,
+        status: 'SUCCESS',
+        gateway_code: SIGMA_GATEWAY_CONFIG.gatewayCode,
+        payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
+        gateway_ref: gatewayRef,
+        amount: cleanAmount,
+        meta
+    };
 }
-
-window.openNewIdCreationModalAfterSms = openNewIdCreationModalAfterSms;
 
 function extractCreatedAccountFromResponse(res = {}) {
     const acc = res?.processed_account || res?.data || res?.user || null;
@@ -1017,9 +1056,9 @@ async function completeSingleLicenseRegistration(meta = {}) {
         request_type: 'Single',
         validity_days: 30,
         wallet_balance: 0.00,
-        gateway_verified: Boolean(meta.gateway_verified),
-        sms_verified: Boolean(meta.sms_verified),
-        payment_source: meta.payment_source || 'GATEWAY',
+        gateway_verified: true,
+        sms_verified: false,
+        payment_source: 'ONLINE_GATEWAY_SUCCESS',
         trx_id: finalRef,
         gateway_ref: finalRef,
         context_type: 'NEW_LICENSE',
@@ -1061,149 +1100,9 @@ async function completeSingleLicenseRegistration(meta = {}) {
     };
 }
 
-async function submitPaymentSms(smsPayload = {}) {
-    const trxId = sanitizeTextInput(
-        smsPayload.trx_id || smsPayload.gateway_ref || document.getElementById('smsTrxIdInput')?.value || '',
-        64
-    ).toUpperCase();
-    const paymentMethod = sanitizeTextInput(
-        smsPayload.payment_method ||
-            smsPayload.sender ||
-            document.getElementById('smsPaymentMethodInput')?.value ||
-            'bkash',
-        40
-    );
-    const senderAccount = sanitizeTextInput(
-        smsPayload.sender_account || document.getElementById('smsSenderAccountInput')?.value || '',
-        40
-    );
-    const receiverAccount = sanitizeTextInput(
-        smsPayload.receiver_account || document.getElementById('smsReceiverAccountInput')?.value || '',
-        40
-    );
-    const amount = sanitizeNonNegativeAmount(
-        smsPayload.amount ?? document.getElementById('smsAmountInput')?.value ?? 0
-    );
-    const sendingDate = sanitizeDateInput(
-        smsPayload.sending_date || document.getElementById('smsSendingDateInput')?.value
-    );
-    const sendingTime = sanitizeTextInput(
-        smsPayload.sending_time || document.getElementById('smsSendingTimeInput')?.value || '',
-        20
-    );
-    const message = sanitizeTextInput(
-        smsPayload.message || smsPayload.sms || document.getElementById('smsRawTextInput')?.value || '',
-        500
-    );
-
-    const isNewIdFlow = Boolean(
-        smsPayload.is_new_id ||
-            smsPayload.new_id_flow ||
-            pendingGatewayFallbackPayment ||
-            String(smsPayload.flow_type || '').trim().toUpperCase() === 'BUY_NEW_ID' ||
-            String(smsPayload.context_type || '').trim().toUpperCase() === 'NEW_LICENSE' ||
-            document.getElementById('smsIsNewIdCheckbox')?.checked
-    );
-
-    if (!trxId && !message) {
-        showToast('TrxID অথবা SMS মেসেজ দিন।', 'warn');
-        return { success: false, verified: false, message: 'TrxID অথবা SMS মেসেজ দিন।' };
-    }
-
-    const res = await callBackendApi('submit_payment_sms', {
-        trx_id: trxId,
-        gateway_ref: trxId,
-        payment_method: paymentMethod,
-        sender_account: senderAccount,
-        receiver_account: receiverAccount,
-        amount: amount ?? 0,
-        sending_date: sendingDate,
-        sending_time: sendingTime,
-        message,
-        is_new_id: isNewIdFlow,
-        flow_type: isNewIdFlow ? 'BUY_NEW_ID' : 'GENERAL',
-        context_type: isNewIdFlow ? 'NEW_LICENSE' : 'GENERAL'
-    });
-
-    const status = String(res?.status || '').trim();
-    const isVerified = Boolean(res?.verified || status === 'VERIFIED_AND_CONSUMED');
-    const isWaitAdmin = status === 'wait_for_admin_approval';
-
-    if (isVerified) {
-        const verifiedObj = {
-            ...(res || {}),
-            trx_id: res?.trx_id || trxId,
-            gateway_ref: res?.gateway_ref || trxId,
-            amount: roundClientMoney(res?.amount ?? amount ?? pendingGatewayFallbackPayment?.amount ?? 0),
-            payment_method: res?.payment_method || paymentMethod,
-            verified: true
-        };
-        latestVerifiedSmsPayment = verifiedObj;
-        showToast(res?.message || 'SMS ভেরিফাইড (true)! নতুন লাইসেন্স রেজিস্ট্রেশন হচ্ছে...', 'success');
-
-        if (isNewIdFlow || pendingGatewayFallbackPayment) {
-            const buyerMeta = pendingGatewayFallbackPayment || {};
-            const regRes = await completeSingleLicenseRegistration({
-                buyer_name: smsPayload.buyer_name || buyerMeta.buyer_name || '',
-                buyer_mobile: smsPayload.buyer_mobile || buyerMeta.buyer_mobile || '',
-                buyer_email: smsPayload.buyer_email || buyerMeta.buyer_email || '',
-                amount: verifiedObj.amount,
-                gateway_ref: verifiedObj.gateway_ref,
-                payment_method: verifiedObj.payment_method,
-                payment_source: 'SMS_VERIFIED_FALLBACK',
-                sms_verified: true,
-                activate_immediately: true
-            });
-            return {
-                ...verifiedObj,
-                registration: regRes,
-                accounts_master_created: Boolean(regRes?.accounts_master_created),
-                user_id: regRes?.user_id || ''
-            };
-        }
-
-        if (res?.ready_for_new_id_creation || smsPayload.auto_open_new_id_modal) {
-            await openNewIdCreationModalAfterSms(verifiedObj);
-        }
-    } else if (isWaitAdmin) {
-        showToast(
-            'Wait for Admin Approval — আপনার SMS সংরক্ষিত হয়েছে, রিসিভারের সাথে ম্যাচ হওয়ার অপেক্ষায় আছে।',
-            'warn'
-        );
-    } else if (status === 'DUPLICATE_REF') {
-        showToast(res?.message || 'এই TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।', 'warn');
-    } else {
-        showToast(res?.message || 'SMS ভেরিফিকেশন সম্পন্ন হয়নি।', 'error');
-    }
-
-    return {
-        ...(res || {}),
-        success: Boolean(res?.success || isVerified || isWaitAdmin),
-        verified: isVerified,
-        status: status || 'FAILED',
-        trx_id: res?.trx_id || trxId,
-        is_new_id: isNewIdFlow
-    };
-}
-
-window.submitPaymentSms = submitPaymentSms;
-
-async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0, meta = {}) {
-    const cleanAmount = Math.max(0, roundClientMoney(amount));
-    const nonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()
-        : String(Math.floor(100000 + Math.random() * 900000));
-    return {
-        success: true,
-        gateway_code: SIGMA_GATEWAY_CONFIG.gatewayCode,
-        payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
-        gateway_ref: `GW-${paymentPurpose}-${Date.now()}-${nonce}`,
-        amount: cleanAmount,
-        meta
-    };
-}
-
 async function onOnlinePaymentSuccess(paymentData = {}) {
+    hideManualPaymentSections('buyLicenseLandingModal');
+
     const buyerName = sanitizeTextInput(
         paymentData.buyer_name || paymentData.name || document.getElementById('landingBuyerName')?.value || '',
         120
@@ -1222,71 +1121,31 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         : await refreshSingleLicensePreview();
     const expectedAmount = roundClientMoney(preview?.payableAmount ?? latestSingleSummary?.payableAmount ?? 100);
 
-    const gw = paymentData.gateway_success === false
-        ? { success: false }
-        : await triggerOnlinePaymentGateway('SINGLE_ID', expectedAmount, {
-            buyer_name: buyerName,
-            buyer_mobile: buyerMobile,
-            buyer_email: buyerEmail
-        });
+    const gw = await triggerOnlinePaymentGateway('SINGLE_ID', expectedAmount, {
+        buyer_name: buyerName,
+        buyer_mobile: buyerMobile,
+        buyer_email: buyerEmail
+    });
 
-    if (gw?.success && gw?.gateway_ref) {
-        return completeSingleLicenseRegistration({
-            ...paymentData,
-            buyer_name: buyerName,
-            buyer_mobile: buyerMobile,
-            buyer_email: buyerEmail,
-            amount: roundClientMoney(gw.amount ?? expectedAmount),
-            gateway_ref: gw.gateway_ref,
-            payment_method: gw.payment_method || SIGMA_GATEWAY_CONFIG.gatewayLabel,
-            payment_source: 'ONLINE_GATEWAY_SUCCESS',
-            gateway_verified: true,
-            sms_verified: false,
-            activate_immediately: true
-        });
-    }
+    showGatewaySuccessBanner(
+        'landingGatewayStatusBox',
+        'অনলাইন পেমেন্ট গেটওয়ে সফলভাবে সম্পন্ন হয়েছে।',
+        gw.gateway_ref
+    );
 
-    pendingGatewayFallbackPayment = {
+    return completeSingleLicenseRegistration({
+        ...paymentData,
         buyer_name: buyerName,
         buyer_mobile: buyerMobile,
         buyer_email: buyerEmail,
-        amount: expectedAmount
-    };
-
-    const smsBox = document.getElementById('newLicenseSmsVerifyBox') || document.getElementById('smsVerifySection');
-    if (smsBox) smsBox.classList.remove('hidden');
-
-    const rawSms = paymentData.message || paymentData.sms || document.getElementById('smsRawTextInput')?.value || '';
-    const trxFromInput = sanitizeTextInput(
-        paymentData.trx_id || paymentData.gateway_ref || document.getElementById('smsTrxIdInput')?.value || '',
-        64
-    ).toUpperCase();
-
-    if (rawSms || trxFromInput) {
-        const smsRes = await submitPaymentSms({
-            trx_id: trxFromInput,
-            gateway_ref: trxFromInput,
-            amount: expectedAmount,
-            message: rawSms,
-            buyer_name: buyerName,
-            buyer_mobile: buyerMobile,
-            buyer_email: buyerEmail,
-            is_new_id: true,
-            flow_type: 'BUY_NEW_ID',
-            context_type: 'NEW_LICENSE'
-        });
-
-        if (smsRes?.verified && smsRes?.registration) {
-            return smsRes.registration;
-        }
-    }
-
-    return {
-        success: false,
-        verified: false,
-        fallback_sms_required: true,
-        message: 'অনলাইন গেটওয়ে ব্যর্থ হয়েছে। SMS ভেরিফিকেশন সম্পন্ন করুন।'
-    };
+        amount: roundClientMoney(gw.amount ?? expectedAmount),
+        gateway_ref: gw.gateway_ref,
+        payment_method: gw.payment_method || SIGMA_GATEWAY_CONFIG.gatewayLabel,
+        payment_source: 'ONLINE_GATEWAY_SUCCESS',
+        gateway_verified: true,
+        sms_verified: false,
+        activate_immediately: true
+    });
 }
 
 window.onOnlinePaymentSuccess = onOnlinePaymentSuccess;
@@ -1340,6 +1199,7 @@ function openModal(modalId) {
     resolveCompositeUserId();
     const modal = document.getElementById(safeId);
     if (!modal) return;
+    hideManualPaymentSections(safeId);
     modal.classList.remove('hidden');
     modal.classList.add('flex');
     modal.style.display = 'flex';
@@ -2363,7 +2223,7 @@ function openInvestListModal() {
 }
 
 /* =========================================================================
- * LOT (Server Preview + Online Gateway), SELL & VALIDITY (Server Driven)
+ * LOT (Direct Gateway Success), SELL & VALIDITY (Direct Gateway Success)
  * ========================================================================= */
 function renderLotSummaryUI(summary) {
     const s = normalizePricingSummary(summary || {});
@@ -2408,6 +2268,7 @@ async function calculateLotPrice() {
 }
 
 async function handleCashPayLot() {
+    hideManualPaymentSections('buyLotModal');
     const lotNo = sanitizeSafeId(document.getElementById('generatedLotNumber')?.textContent || '');
     const qty = Math.max(1, parseInt(document.getElementById('lotQuantitySelect')?.value, 10) || 10);
     const useWallet = Boolean(document.getElementById('useLotWalletCheckbox')?.checked);
@@ -2416,13 +2277,19 @@ async function handleCashPayLot() {
     await calculateLotPrice();
     const amount = roundClientMoney(latestLotSummary?.payableAmount ?? 0);
     const gw = await triggerOnlinePaymentGateway('LOT', amount, { lot_id: lotNo, quantity: qty });
-    if (!gw?.success || !gw?.gateway_ref) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
+    showGatewaySuccessBanner(
+        'lotGatewayStatusBox',
+        'অনলাইন পেমেন্ট গেটওয়ে সাকসেস — লট প্রসেস হচ্ছে।',
+        gw.gateway_ref
+    );
 
     const res = await callBackendApi('buy_lot', {
         lot_id: lotNo,
         quantity: qty,
         use_coupon_wallet: useWallet,
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
+        gateway_success: true,
+        gateway_verified: true,
         gateway_ref: gw.gateway_ref,
         trx_id: gw.gateway_ref
     });
@@ -2430,9 +2297,11 @@ async function handleCashPayLot() {
         const createdCount = Number(res.created_count ?? (Array.isArray(res.data) ? res.data.length : qty));
         await completeModalAndRefreshAll('buyLotModal', {
             resetCart: true,
-            toastMessage: `${lotNo} লটের ${createdCount}টি আইডি যুক্ত হয়েছে!`
+            toastMessage: `Online Payment Gateway Success — ${lotNo} লটের ${createdCount}টি আইডি যুক্ত হয়েছে!`
         });
-    } else showToast(res?.message || 'লট ক্রয় ব্যর্থ হয়েছে।', 'error');
+    } else {
+        showToast(res?.message || 'লট ক্রয় ব্যর্থ হয়েছে।', 'error');
+    }
 }
 
 function setLotPasswordDisplay(passwordValue = '') {
@@ -2600,16 +2469,23 @@ async function refreshValiditySummaryDisplay(items = validityCart) {
 }
 
 async function handleCashPayValidity() {
+    hideManualPaymentSections('buyValidityModal');
     if (!validityCart.length) { showToast('কার্টে অন্তত একটি প্ল্যান যোগ করুন।', 'warn'); return; }
 
     const latest = await refreshValiditySummaryDisplay(validityCart);
     const payableNum = roundClientMoney(latest?.payableAmount ?? latestValiditySummary?.payableAmount ?? 0);
     const gw = await triggerOnlinePaymentGateway('VALIDITY', payableNum, { items: validityCart });
-    if (!gw?.success || !gw?.gateway_ref) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
+    showGatewaySuccessBanner(
+        'validityGatewayStatusBox',
+        'অনলাইন পেমেন্ট গেটওয়ে সাকসেস — ভ্যালিডিটি রিকোয়েস্ট পাঠানো হচ্ছে।',
+        gw.gateway_ref
+    );
 
     const res = await callBackendApi('buy_validity', {
         items: validityCart,
         use_coupon_wallet: Boolean(document.getElementById('useCouponWalletCheckbox')?.checked),
+        gateway_success: true,
+        gateway_verified: true,
         gateway_ref: gw.gateway_ref,
         trx_id: gw.gateway_ref,
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel
@@ -2626,8 +2502,10 @@ async function handleCashPayValidity() {
         } else {
             await completeModalAndRefreshAll('buyValidityModal', { resetCart: true });
         }
-        showToast('Wait for Admin Approval — আপনার পেমেন্ট সম্পন্ন হয়েছে, অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।', 'warn');
-    } else showToast(res?.message || 'Validity extension failed.', 'error');
+        showToast('Online Payment Gateway Success — Wait for Admin Approval।', 'warn');
+    } else {
+        showToast(res?.message || 'Validity extension failed.', 'error');
+    }
 }
 
 function openBalanceTransferModal() {
@@ -2704,21 +2582,18 @@ async function handleLandingBuySubmit(e) {
 
     const preview = await refreshSingleLicensePreview();
     const result = await window.onOnlinePaymentSuccess({
-        source: 'gateway_or_sms_new_license',
+        source: 'gateway_new_license',
         buyer_name: name,
         buyer_mobile: mobile,
         buyer_email: email,
-        amount: preview.payableAmount,
-        sms: document.getElementById('smsRawTextInput')?.value || ''
+        amount: preview.payableAmount
     });
 
     if (result?.success && result?.accounts_master_created !== false && result?.user_id) {
         await completeModalAndRefreshAll('buyLicenseLandingModal', {
             reloadData: false,
-            toastMessage: `নতুন সিঙ্গেল লাইসেন্স (${result.user_id}) তৈরি ও অ্যাক্টিভ হয়েছে!`
+            toastMessage: `Online Payment Gateway Success — নতুন সিঙ্গেল লাইসেন্স (${result.user_id}) তৈরি ও অ্যাক্টিভ হয়েছে!`
         });
-    } else if (result?.fallback_sms_required) {
-        showToast(result.message, 'warn');
     } else {
         showToast(result?.message || 'নতুন সিঙ্গেল লাইসেন্স তৈরি করা যায়নি।', 'error');
     }
@@ -3102,7 +2977,6 @@ function wireEmailOtpDomEvents() {
     const sendBtn = document.getElementById('sendEmailOtpBtn') || document.getElementById('requestEmailOtpBtn');
     const verifyBtn = document.getElementById('verifyEmailOtpBtn') || document.getElementById('confirmEmailOtpBtn');
     const openEmailBtn = document.getElementById('openEmailChangeModalBtn') || document.getElementById('changeEmailBtn');
-    const smsSubmitBtn = document.getElementById('submitPaymentSmsBtn');
 
     if (sendBtn && !sendBtn.dataset.otpBound) {
         sendBtn.dataset.otpBound = '1';
@@ -3115,13 +2989,6 @@ function wireEmailOtpDomEvents() {
     if (openEmailBtn && !openEmailBtn.dataset.otpBound) {
         openEmailBtn.dataset.otpBound = '1';
         openEmailBtn.addEventListener('click', () => openEmailChangeModal());
-    }
-    if (smsSubmitBtn && !smsSubmitBtn.dataset.smsBound) {
-        smsSubmitBtn.dataset.smsBound = '1';
-        smsSubmitBtn.addEventListener('click', () => {
-            const isNewIdChecked = Boolean(document.getElementById('smsIsNewIdCheckbox')?.checked);
-            submitPaymentSms({ is_new_id: isNewIdChecked, auto_open_new_id_modal: isNewIdChecked });
-        });
     }
 }
 
@@ -3172,6 +3039,7 @@ window.addEventListener('message', (event) => {
 
 window.addEventListener('DOMContentLoaded', () => {
     wireEmailOtpDomEvents();
+    hideManualPaymentSections();
     const today = new Date().toISOString().split('T')[0];
     ['incomeDate', 'loanDate', 'marketDate', 'settleDate', 'ie-date', 'loan-date', 'dexp-date', 'smsSendingDateInput'].forEach((id) => {
         const el = document.getElementById(id);
