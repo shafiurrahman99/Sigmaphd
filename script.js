@@ -45,6 +45,8 @@ let memoCart = [];
 let currentMemoNumber = "";
 let validityCart = [];
 let latestLotSummary = null;
+let latestValiditySummary = null;
+let latestSingleSummary = null;
 let latestVerifiedSmsPayment = null;
 let pendingGatewayFallbackPayment = null;
 
@@ -54,6 +56,77 @@ let privateMessagesMap = {};
 
 const expandedSummaryYears = {};
 const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/* =========================================================================
+ * PRICING NORMALIZATION & CALCULATION HELPERS (AFTER_WALLET VAT)
+ * ========================================================================= */
+function roundClientMoney(val) {
+    const num = Number(val);
+    return Number.isFinite(num) ? Number(num.toFixed(2)) : 0;
+}
+
+function normalizePricingSummary(raw = {}, fallbackWallet = currentWalletBalance, fallbackVatPct = activePricingConfig?.vatPct || 0) {
+    const s = raw || {};
+    const walletBalance = roundClientMoney(s.walletBalance ?? fallbackWallet ?? 0);
+    const baseTotal = Math.max(0, roundClientMoney(s.baseTotal ?? s.subtotal ?? 0));
+    const discountPct = Math.min(100, Math.max(0, roundClientMoney(s.discountPct ?? 0)));
+    const discountTotal = Math.max(0, roundClientMoney(s.discountTotal ?? (baseTotal * discountPct) / 100));
+    const subtotal = Math.max(0, roundClientMoney(s.subtotal ?? (baseTotal - discountTotal)));
+    const walletDeducted = Math.max(0, roundClientMoney(s.walletDeducted ?? 0));
+    const afterWalletAmount = Math.max(0, roundClientMoney(s.afterWalletAmount ?? (subtotal - walletDeducted)));
+    const vatPct = Math.min(100, Math.max(0, roundClientMoney(s.vatPct ?? fallbackVatPct ?? 0)));
+    const vatAmount = Math.max(0, roundClientMoney(s.vatAmount ?? (afterWalletAmount * vatPct) / 100));
+    const payableAmount = Math.max(0, roundClientMoney(s.payableAmount ?? (afterWalletAmount + vatAmount)));
+
+    return {
+        ...s,
+        quantity: Number(s.quantity ?? 1) || 1,
+        unitPrice: roundClientMoney(s.unitPrice ?? 0),
+        totalDays: Number(s.totalDays ?? 0) || 0,
+        walletBalance,
+        baseTotal,
+        discountPct,
+        discountTotal,
+        subtotal,
+        walletDeducted,
+        afterWalletAmount,
+        vatPct,
+        vatAmount,
+        payableAmount,
+        calcMode: 'AFTER_WALLET'
+    };
+}
+
+function computeFallbackLotSummary(qty = 10, useWallet = false) {
+    const cleanQty = Math.max(1, parseInt(qty, 10) || 1);
+    const slabs = [...(activePricingConfig?.lotRules || [])]
+        .sort((a, b) => Number(b.target_value ?? 0) - Number(a.target_value ?? 0));
+    const matched = slabs.find((r) => cleanQty >= Number(r.target_value ?? 0)) || null;
+    const unitPrice = roundClientMoney(matched?.base_amount > 0 ? matched.base_amount : 100);
+    const discountPct = Math.min(100, Math.max(0, roundClientMoney(matched?.rate_pct ?? 0)));
+    const baseTotal = roundClientMoney(cleanQty * unitPrice);
+    const discountTotal = roundClientMoney((baseTotal * discountPct) / 100);
+    const subtotal = Math.max(0, roundClientMoney(baseTotal - discountTotal));
+    const walletDeducted = useWallet ? roundClientMoney(Math.min(Math.max(0, currentWalletBalance), subtotal)) : 0;
+    const afterWalletAmount = Math.max(0, roundClientMoney(subtotal - walletDeducted));
+    const vatPct = Math.min(100, Math.max(0, roundClientMoney(activePricingConfig?.vatPct ?? 0)));
+    const vatAmount = roundClientMoney((afterWalletAmount * vatPct) / 100);
+    const payableAmount = roundClientMoney(afterWalletAmount + vatAmount);
+
+    return normalizePricingSummary({
+        quantity: cleanQty,
+        unitPrice,
+        discountPct,
+        baseTotal,
+        discountTotal,
+        subtotal,
+        walletDeducted,
+        afterWalletAmount,
+        vatPct,
+        vatAmount,
+        payableAmount
+    });
+}
 
 /* =========================================================================
  * FRONTEND CALCULATOR CASH MEMO NUMBER GENERATOR (YYYYMMDD-COMPANY-HHMM)
@@ -659,6 +732,7 @@ async function completeModalAndRefreshAll(modalId, options = {}) {
     if (resetCart) {
         validityCart = [];
         latestLotSummary = null;
+        latestValiditySummary = null;
     }
 
     if (reloadData && !window.__SIGMA_LOCKED_BY_VALIDITY) {
@@ -730,7 +804,7 @@ function populatePricingSelectsFromConfig(config = activePricingConfig) {
         const lRules = Array.isArray(cfg.lotRules) ? cfg.lotRules : [];
         const prevLotVal = lotSelect.value;
         if (!lRules.length) {
-            lotSelect.innerHTML = '<option value="">No Lot Rule in DB</option>';
+            lotSelect.innerHTML = '<option value="10">10 IDs</option>';
         } else {
             const orderedLotRules = [...lRules].sort((a, b) => Number(a.target_value ?? 0) - Number(b.target_value ?? 0));
             lotSelect.innerHTML = orderedLotRules.map((rule) => {
@@ -913,9 +987,18 @@ async function completeSingleLicenseRegistration(meta = {}) {
         meta.password || meta.initial_password || generateStrongPassword8(8)
     ).trim();
 
-    const finalAmount = Number(meta.amount ?? 0) || 0;
-    const finalRef = sanitizeTextInput(meta.gateway_ref || meta.trx_id || `PAY-${Date.now()}`, 64).toUpperCase();
+    const finalAmount = roundClientMoney(meta.amount ?? latestSingleSummary?.payableAmount ?? 0);
+    const finalRef = sanitizeTextInput(meta.gateway_ref || meta.trx_id || '', 64).toUpperCase();
     const paymentMethod = sanitizeTextInput(meta.payment_method || SIGMA_GATEWAY_CONFIG.gatewayLabel, 40);
+
+    if (!finalRef) {
+        return {
+            success: false,
+            verified: false,
+            accounts_master_created: false,
+            message: 'Online Payment Gateway reference প্রয়োজন।'
+        };
+    }
 
     const res = await callBackendApi('register_new_license', {
         company_id: GLOBAL_COMPANY_ID,
@@ -1051,7 +1134,7 @@ async function submitPaymentSms(smsPayload = {}) {
             ...(res || {}),
             trx_id: res?.trx_id || trxId,
             gateway_ref: res?.gateway_ref || trxId,
-            amount: res?.amount ?? amount ?? pendingGatewayFallbackPayment?.amount ?? 0,
+            amount: roundClientMoney(res?.amount ?? amount ?? pendingGatewayFallbackPayment?.amount ?? 0),
             payment_method: res?.payment_method || paymentMethod,
             verified: true
         };
@@ -1106,12 +1189,16 @@ async function submitPaymentSms(smsPayload = {}) {
 window.submitPaymentSms = submitPaymentSms;
 
 async function triggerOnlinePaymentGateway(paymentPurpose = 'ORDER', amount = 0, meta = {}) {
+    const cleanAmount = Math.max(0, roundClientMoney(amount));
+    const nonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()
+        : String(Math.floor(100000 + Math.random() * 900000));
     return {
         success: true,
         gateway_code: SIGMA_GATEWAY_CONFIG.gatewayCode,
         payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
-        gateway_ref: `GW-${paymentPurpose}-${Date.now()}`,
-        amount: Number(amount || 0),
+        gateway_ref: `GW-${paymentPurpose}-${Date.now()}-${nonce}`,
+        amount: cleanAmount,
         meta
     };
 }
@@ -1130,12 +1217,11 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         150
     ).toLowerCase();
 
-    const preview = paymentData.amount && Number(paymentData.amount) > 0
-        ? { payableAmount: Number(paymentData.amount) }
+    const preview = paymentData.amount !== undefined && Number(paymentData.amount) >= 0
+        ? { payableAmount: roundClientMoney(paymentData.amount) }
         : await refreshSingleLicensePreview();
-    const expectedAmount = Number(preview?.payableAmount || 100) || 100;
+    const expectedAmount = roundClientMoney(preview?.payableAmount ?? latestSingleSummary?.payableAmount ?? 100);
 
-    // 1. Online Gateway first -> success হলে সরাসরি register_new_license ও Active
     const gw = paymentData.gateway_success === false
         ? { success: false }
         : await triggerOnlinePaymentGateway('SINGLE_ID', expectedAmount, {
@@ -1150,7 +1236,7 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
             buyer_name: buyerName,
             buyer_mobile: buyerMobile,
             buyer_email: buyerEmail,
-            amount: Number(gw.amount ?? expectedAmount),
+            amount: roundClientMoney(gw.amount ?? expectedAmount),
             gateway_ref: gw.gateway_ref,
             payment_method: gw.payment_method || SIGMA_GATEWAY_CONFIG.gatewayLabel,
             payment_source: 'ONLINE_GATEWAY_SUCCESS',
@@ -1160,7 +1246,6 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         });
     }
 
-    // 2. Online Gateway fail হলে -> SMS verification fallback (verified === true হলে register_new_license)
     pendingGatewayFallbackPayment = {
         buyer_name: buyerName,
         buyer_mobile: buyerMobile,
@@ -1607,6 +1692,8 @@ function handleLogOut() {
     currentMemoNumber = '';
     validityCart = [];
     latestLotSummary = null;
+    latestValiditySummary = null;
+    latestSingleSummary = null;
     latestVerifiedSmsPayment = null;
     pendingGatewayFallbackPayment = null;
     universalMessages = [];
@@ -2279,15 +2366,15 @@ function openInvestListModal() {
  * LOT (Server Preview + Online Gateway), SELL & VALIDITY (Server Driven)
  * ========================================================================= */
 function renderLotSummaryUI(summary) {
-    latestLotSummary = summary || null;
-    const s = summary || {};
-    if (document.getElementById('lotWalletBalanceText')) document.getElementById('lotWalletBalanceText').textContent = formatMoney(s.walletBalance ?? currentWalletBalance);
-    if (document.getElementById('lotSubTotalText')) document.getElementById('lotSubTotalText').textContent = formatMoney(s.baseTotal ?? 0);
-    if (document.getElementById('lotDiscountText')) document.getElementById('lotDiscountText').textContent = '- ' + formatMoney(s.discountTotal ?? 0);
-    if (document.getElementById('lotSubtotalAfterDiscText')) document.getElementById('lotSubtotalAfterDiscText').textContent = formatMoney(s.subtotal ?? 0);
-    if (document.getElementById('lotWalletDeductText')) document.getElementById('lotWalletDeductText').textContent = '- ' + formatMoney(s.walletDeducted ?? 0);
-    if (document.getElementById('lotVatText')) document.getElementById('lotVatText').textContent = `+ ${formatMoney(s.vatAmount ?? 0)} (${s.vatPct ?? 0}%)`;
-    if (document.getElementById('lotNetTotalText')) document.getElementById('lotNetTotalText').textContent = formatMoney(s.payableAmount ?? 0);
+    const s = normalizePricingSummary(summary || {});
+    latestLotSummary = s;
+    if (document.getElementById('lotWalletBalanceText')) document.getElementById('lotWalletBalanceText').textContent = formatMoney(s.walletBalance);
+    if (document.getElementById('lotSubTotalText')) document.getElementById('lotSubTotalText').textContent = formatMoney(s.baseTotal);
+    if (document.getElementById('lotDiscountText')) document.getElementById('lotDiscountText').textContent = `- ${formatMoney(s.discountTotal)} (${s.discountPct}%)`;
+    if (document.getElementById('lotSubtotalAfterDiscText')) document.getElementById('lotSubtotalAfterDiscText').textContent = formatMoney(s.subtotal);
+    if (document.getElementById('lotWalletDeductText')) document.getElementById('lotWalletDeductText').textContent = '- ' + formatMoney(s.walletDeducted);
+    if (document.getElementById('lotVatText')) document.getElementById('lotVatText').textContent = `+ ${formatMoney(s.vatAmount)} (${s.vatPct}%)`;
+    if (document.getElementById('lotNetTotalText')) document.getElementById('lotNetTotalText').textContent = formatMoney(s.payableAmount);
 }
 
 function openBuyLotModal() {
@@ -2306,23 +2393,30 @@ function closeBuyLotModal() {
 }
 
 async function calculateLotPrice() {
-    const qty = parseInt(document.getElementById('lotQuantitySelect')?.value, 10) || 10;
+    const qty = Math.max(1, parseInt(document.getElementById('lotQuantitySelect')?.value, 10) || 10);
     const useWallet = Boolean(document.getElementById('useLotWalletCheckbox')?.checked);
     const res = await callBackendApi('preview_lot_purchase', { quantity: qty, use_coupon_wallet: useWallet });
     if (res?.success && res.summary) {
+        if (res.pricing_config) {
+            activePricingConfig = res.pricing_config;
+            populatePricingSelectsFromConfig(activePricingConfig);
+        }
         renderLotSummaryUI(res.summary);
+    } else {
+        renderLotSummaryUI(computeFallbackLotSummary(qty, useWallet));
     }
 }
 
 async function handleCashPayLot() {
     const lotNo = sanitizeSafeId(document.getElementById('generatedLotNumber')?.textContent || '');
-    const qty = parseInt(document.getElementById('lotQuantitySelect')?.value, 10) || 10;
+    const qty = Math.max(1, parseInt(document.getElementById('lotQuantitySelect')?.value, 10) || 10);
     const useWallet = Boolean(document.getElementById('useLotWalletCheckbox')?.checked);
     if (!lotNo) { showToast('Lot ID পাওয়া যায়নি।', 'warn'); return; }
 
-    const amount = Number(latestLotSummary?.payableAmount ?? 0);
+    await calculateLotPrice();
+    const amount = roundClientMoney(latestLotSummary?.payableAmount ?? 0);
     const gw = await triggerOnlinePaymentGateway('LOT', amount, { lot_id: lotNo, quantity: qty });
-    if (!gw?.success) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
+    if (!gw?.success || !gw?.gateway_ref) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
 
     const res = await callBackendApi('buy_lot', {
         lot_id: lotNo,
@@ -2463,7 +2557,7 @@ async function refreshValiditySummaryDisplay(items = validityCart) {
     const res = await callBackendApi('preview_validity_cart', { items: items || [], use_coupon_wallet: useWallet });
     if (!res?.success) {
         if (!res?.expired) showToast(res?.message || 'হিসাব লোড করা যায়নি।', 'error');
-        return;
+        return null;
     }
 
     if (res.pricing_config) {
@@ -2471,8 +2565,9 @@ async function refreshValiditySummaryDisplay(items = validityCart) {
         populatePricingSelectsFromConfig(activePricingConfig);
     }
 
-    const s = res.summary || {};
-    if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(s.walletBalance ?? 0);
+    const s = normalizePricingSummary(res.summary || {});
+    latestValiditySummary = s;
+    if (document.getElementById('validityWalletBalanceText')) document.getElementById('validityWalletBalanceText').textContent = formatMoney(s.walletBalance);
 
     if (!items?.length) {
         if (box) box.innerHTML = `<p class="text-slate-500 text-center py-2">Cart is empty. Select a plan &amp; click Add.</p>`;
@@ -2480,7 +2575,7 @@ async function refreshValiditySummaryDisplay(items = validityCart) {
             if (document.getElementById(id)) document.getElementById(id).textContent = (id.includes('Discount') || id.includes('Deduct') ? '- ' : '') + formatMoney(0);
         });
         if (document.getElementById('validityTotalDaysText')) document.getElementById('validityTotalDaysText').textContent = '0 Days';
-        return;
+        return s;
     }
 
     if (box && Array.isArray(s.items)) {
@@ -2494,21 +2589,23 @@ async function refreshValiditySummaryDisplay(items = validityCart) {
     }
 
     if (document.getElementById('validityTotalDaysText')) document.getElementById('validityTotalDaysText').textContent = `${s.totalDays || 0} Days`;
-    if (document.getElementById('validityBasePriceText')) document.getElementById('validityBasePriceText').textContent = formatMoney(s.baseTotal || 0);
-    if (document.getElementById('validityDiscountText')) document.getElementById('validityDiscountText').textContent = '- ' + formatMoney(s.discountTotal || 0);
-    if (document.getElementById('validitySubtotalText')) document.getElementById('validitySubtotalText').textContent = formatMoney(s.subtotal || 0);
-    if (document.getElementById('validityWalletDeductText')) document.getElementById('validityWalletDeductText').textContent = '- ' + formatMoney(s.walletDeducted || 0);
-    if (document.getElementById('validityVatText')) document.getElementById('validityVatText').textContent = `+ ${formatMoney(s.vatAmount || 0)} (${s.vatPct || 0}%)`;
-    if (document.getElementById('validityPayableText')) document.getElementById('validityPayableText').textContent = formatMoney(s.payableAmount || 0);
+    if (document.getElementById('validityBasePriceText')) document.getElementById('validityBasePriceText').textContent = formatMoney(s.baseTotal);
+    if (document.getElementById('validityDiscountText')) document.getElementById('validityDiscountText').textContent = '- ' + formatMoney(s.discountTotal);
+    if (document.getElementById('validitySubtotalText')) document.getElementById('validitySubtotalText').textContent = formatMoney(s.subtotal);
+    if (document.getElementById('validityWalletDeductText')) document.getElementById('validityWalletDeductText').textContent = '- ' + formatMoney(s.walletDeducted);
+    if (document.getElementById('validityVatText')) document.getElementById('validityVatText').textContent = `+ ${formatMoney(s.vatAmount)} (${s.vatPct}%)`;
+    if (document.getElementById('validityPayableText')) document.getElementById('validityPayableText').textContent = formatMoney(s.payableAmount);
     syncValidityPendingUI(s.pendingDays || 0, s.approvalStatus || 'NONE');
+    return s;
 }
 
 async function handleCashPayValidity() {
     if (!validityCart.length) { showToast('কার্টে অন্তত একটি প্ল্যান যোগ করুন।', 'warn'); return; }
 
-    const payableNum = Number(String(document.getElementById('validityPayableText')?.textContent || '0').replace(/[^0-9.]/g, '')) || 0;
+    const latest = await refreshValiditySummaryDisplay(validityCart);
+    const payableNum = roundClientMoney(latest?.payableAmount ?? latestValiditySummary?.payableAmount ?? 0);
     const gw = await triggerOnlinePaymentGateway('VALIDITY', payableNum, { items: validityCart });
-    if (!gw?.success) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
+    if (!gw?.success || !gw?.gateway_ref) { showToast('পেমেন্ট গেটওয়ে চালু করা যায়নি।', 'error'); return; }
 
     const res = await callBackendApi('buy_validity', {
         items: validityCart,
@@ -2519,6 +2616,7 @@ async function handleCashPayValidity() {
     });
     if (res?.success) {
         validityCart = [];
+        latestValiditySummary = null;
         const pendingDays = Number(res.summary?.pendingDays || res.request?.days_requested || 0);
         const approvalStatus = res.summary?.approvalStatus || 'Admin Approval';
         syncValidityPendingUI(pendingDays, approvalStatus);
@@ -2561,7 +2659,10 @@ async function handleBalanceTransferSubmit(e) {
 
 async function refreshSingleLicensePreview() {
     const res = await callBackendApi('preview_single_license', {});
-    const s = res?.summary || {
+    if (res?.pricing_config) {
+        activePricingConfig = res.pricing_config;
+    }
+    const s = normalizePricingSummary(res?.summary || {
         baseTotal: 100,
         discountTotal: 0,
         discountPct: 0,
@@ -2569,7 +2670,8 @@ async function refreshSingleLicensePreview() {
         vatAmount: 0,
         vatPct: 0,
         payableAmount: 100
-    };
+    }, 0);
+    latestSingleSummary = s;
     if (document.getElementById('singleBasePriceText')) document.getElementById('singleBasePriceText').textContent = formatMoney(s.baseTotal);
     if (document.getElementById('singleDiscountText')) document.getElementById('singleDiscountText').textContent = `- ${formatMoney(s.discountTotal)} (${s.discountPct}%)`;
     if (document.getElementById('singleSubtotalText')) document.getElementById('singleSubtotalText').textContent = formatMoney(s.subtotal);
