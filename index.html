@@ -6,7 +6,7 @@
     <meta http-equiv="X-Content-Type-Options" content="nosniff">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self'; object-src 'none'; base-uri 'self';">
-    <title>User Account &amp; Devices</title>
+    <title>Sigma PhD — User Account &amp; Devices</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -47,7 +47,7 @@
         ::-webkit-scrollbar-thumb { background: #1f293d; border-radius: 10px; }
     </style>
 </head>
-<body class="min-h-0 bg-[#07090d] text-slate-100 antialiased">
+<body class="min-h-0 bg-[#07090d] text-slate-100 antialiased" data-page="dashboard">
     <div id="accounts-module-shell" class="w-full space-y-3 p-1">
         <!-- Accounts Toggle Button Bar -->
         <div class="bg-[#131822] border border-slate-800/80 rounded-2xl p-2.5 shadow-xl flex items-center justify-between">
@@ -660,11 +660,12 @@
         })();
     </script>
 
-    <!-- Merged SigmaMobileBankingModal -->
+    <!-- Fresh mobile-banking-sms-modal.js modal -->
     <script>
         (function (global) {
             const MODAL_ID = 'sigmaphd-mfs-sms-modal';
             const STYLE_ID = 'sigmaphd-mfs-sms-style';
+            const DEFAULT_SUBMIT_ENDPOINT = '/api/submit-payment-sms';
 
             function ensureStyles() {
                 if (document.getElementById(STYLE_ID)) return;
@@ -704,12 +705,21 @@
                         width: 100%; padding: 11px; border: none; border-radius: 9px;
                         background: #059669; color: #fff; font-weight: 600; font-size: 15px; cursor: pointer;
                     }
+                    #${MODAL_ID} .mfs-submit:disabled { opacity: 0.65; cursor: not-allowed; }
                     #${MODAL_ID} .mfs-err { color: #b91c1c; font-size: 12px; min-height: 16px; }
                 `;
                 document.head.appendChild(style);
             }
 
             let activeConfig = null;
+
+            function setIsolation(isOpen) {
+                if (typeof global.setModalIsolationState === 'function') {
+                    try {
+                        global.setModalIsolationState(Boolean(isOpen));
+                    } catch (_) {}
+                }
+            }
 
             function ensureModal() {
                 ensureStyles();
@@ -760,9 +770,7 @@
                 const close = () => {
                     el.classList.remove('open');
                     activeConfig = null;
-                    if (typeof global.setModalIsolationState === 'function') {
-                        global.setModalIsolationState(false);
-                    }
+                    setIsolation(false);
                 };
 
                 el.querySelector('.mfs-close').addEventListener('click', close);
@@ -804,7 +812,7 @@
                         if (typeof activeConfig.onSubmit === 'function') {
                             await activeConfig.onSubmit(payload);
                         } else {
-                            const res = await fetch('/api/submit-payment-sms', {
+                            const res = await fetch(DEFAULT_SUBMIT_ENDPOINT, {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify(payload)
@@ -833,20 +841,21 @@
 
                     document.getElementById('sigmaphd-mfs-net').textContent = `৳${amount.toFixed(2)}`;
                     const senderInput = document.getElementById('sigmaphd-mfs-sender');
-                    const fallbackSender =
-                        senderMobile ||
-                        document.getElementById('currentLoggedInUser')?.textContent?.trim() ||
-                        localStorage.getItem('user_mobile') ||
-                        '';
-                    if (senderInput) senderInput.value = fallbackSender;
+                    if (senderInput && senderMobile) {
+                        senderInput.value = String(senderMobile).trim();
+                    }
                     document.getElementById('sigmaphd-mfs-trx').value = '';
                     document.getElementById('sigmaphd-mfs-sms').value = '';
                     document.getElementById('sigmaphd-mfs-err').textContent = '';
 
-                    if (typeof global.setModalIsolationState === 'function') {
-                        global.setModalIsolationState(true);
-                    }
+                    setIsolation(true);
                     modal.classList.add('open');
+                },
+                close() {
+                    const el = document.getElementById(MODAL_ID);
+                    if (el) el.classList.remove('open');
+                    activeConfig = null;
+                    setIsolation(false);
                 }
             };
         })(window);
@@ -890,8 +899,7 @@
 
             function parseAmountText(id) {
                 const raw = document.getElementById(id)?.textContent || '0';
-                const cleaned = raw.replace(/[^0-9.]/g, '');
-                const num = Number(cleaned);
+                const num = Number(raw.replace(/[^0-9.]/g, ''));
                 return Number.isFinite(num) ? num : 0;
             }
 
@@ -901,6 +909,11 @@
                     ? parseAmountText('lotNetTotalText')
                     : parseAmountText('validityPayableText');
 
+                const senderMobile =
+                    document.getElementById('currentLoggedInUser')?.textContent?.trim() ||
+                    localStorage.getItem('user_mobile') ||
+                    '';
+
                 const meta = isLot
                     ? { lot_number: document.getElementById('generatedLotNumber')?.textContent?.trim() || '' }
                     : { total_days: document.getElementById('validityTotalDaysText')?.textContent?.trim() || '' };
@@ -908,19 +921,9 @@
                 window.SigmaMobileBankingModal.open({
                     contextType: isLot ? 'lot' : 'validity',
                     netPayable,
+                    senderMobile,
                     meta,
-                    onSubmit: customSubmit || (async (payload) => {
-                        const res = await fetch('/api/submit-payment-sms', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(payload)
-                        });
-                        const data = await res.json().catch(() => ({}));
-                        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-                        if (typeof window.loadAllDatabaseRecords === 'function') {
-                            window.loadAllDatabaseRecords();
-                        }
-                    })
+                    onSubmit: customSubmit
                 });
             };
 
