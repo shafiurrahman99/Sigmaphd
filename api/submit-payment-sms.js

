@@ -53,6 +53,14 @@
         return /^(?:\+?880|0)1\d{9}$/.test(clean);
     }
 
+    function extractFailureMessage(data, status) {
+        const nested = data?.result || data?.data || null;
+        if (data?.ok === false || nested?.ok === false) {
+            return nested?.error || nested?.message || data?.error || data?.message || `HTTP ${status}`;
+        }
+        return null;
+    }
+
     async function postPaymentSms(payload) {
         let res = await fetch(PRIMARY_ENDPOINT, {
             method: 'POST',
@@ -69,8 +77,9 @@
         }
 
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || data?.ok === false) {
-            throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
+        const failMsg = extractFailureMessage(data, res.status);
+        if (!res.ok || failMsg) {
+            throw new Error(failMsg || `HTTP ${res.status}`);
         }
         return data;
     }
@@ -172,7 +181,7 @@
             submitBtn.disabled = true;
             try {
                 if (typeof activeConfig.onSubmit === 'function') {
-                    await activeConfig.onSubmit(payload);
+                    await activeConfig.onSubmit(payload, postPaymentSms);
                 } else {
                     await postPaymentSms(payload);
                 }
@@ -188,6 +197,7 @@
     }
 
     global.SigmaMobileBankingModal = {
+        submit: postPaymentSms,
         open({ contextType, netPayable, senderMobile = '', meta = {}, onSubmit }) {
             const modal = ensureModal();
             const amount = Number(netPayable || 0);
