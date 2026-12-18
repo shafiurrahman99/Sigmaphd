@@ -1842,9 +1842,10 @@ export default async function handler(req, res) {
                 );
                 return res.status(200).json({
                     success: true,
+                    pricing_config: pricing,
                     summary: {
                         ...summary,
-                        walletBalance: Number(actor.wallet_balance || 0),
+                        walletBalance: roundMoney(actor.wallet_balance || 0),
                         payment_method: 'Online Payment Gateway'
                     }
                 });
@@ -1855,6 +1856,11 @@ export default async function handler(req, res) {
                 const lotId = String(srcPayload.lot_id || '').trim();
                 if (!lotId) return res.status(400).json({ success: false, message: 'Lot ID প্রয়োজন।' });
 
+                const incomingRef = String(srcPayload.gateway_ref || srcPayload.trx_id || '').trim();
+                if (!incomingRef) {
+                    return res.status(400).json({ success: false, message: 'Online Payment Gateway reference প্রয়োজন।' });
+                }
+
                 const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
                 const useWallet = Boolean(srcPayload.use_coupon_wallet);
@@ -1863,7 +1869,7 @@ export default async function handler(req, res) {
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
                     supabaseServer,
-                    gatewayRef: srcPayload.gateway_ref,
+                    gatewayRef: incomingRef,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
                     compositeUserId: compUserId,
@@ -2022,6 +2028,7 @@ export default async function handler(req, res) {
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
                 return res.status(200).json({
                     success: true,
+                    pricing_config: pricing,
                     summary: {
                         ...summary,
                         payment_method: 'Online Payment Gateway'
@@ -2041,13 +2048,18 @@ export default async function handler(req, res) {
                     });
                 }
 
+                const incomingRef = String(srcPayload.gateway_ref || srcPayload.trx_id || '').trim();
+                if (!incomingRef) {
+                    return res.status(400).json({ success: false, message: 'Online Payment Gateway reference প্রয়োজন।' });
+                }
+
                 const cid = String(company_id || '101');
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
                     supabaseServer,
-                    gatewayRef: srcPayload.gateway_ref,
+                    gatewayRef: incomingRef,
                     expectedAmount: summary.payableAmount,
                     companyId: cid,
                     compositeUserId: null,
@@ -2129,7 +2141,7 @@ export default async function handler(req, res) {
                     pricing_config: pricing,
                     summary: {
                         ...summary,
-                        walletBalance,
+                        walletBalance: roundMoney(walletBalance),
                         pendingDays: Number(actor.pending_validity_days || 0),
                         approvalStatus: actor.validity_approval_status || 'NONE',
                         payment_method: 'Online Payment Gateway'
@@ -2147,9 +2159,14 @@ export default async function handler(req, res) {
                     return res.status(400).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
 
+                const incomingRef = String(srcPayload.gateway_ref || srcPayload.trx_id || '').trim();
+                if (!incomingRef) {
+                    return res.status(400).json({ success: false, message: 'Online Payment Gateway reference প্রয়োজন।' });
+                }
+
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
                     supabaseServer,
-                    gatewayRef: srcPayload.gateway_ref || srcPayload.trx_id,
+                    gatewayRef: incomingRef,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
                     compositeUserId: compUserId,
@@ -2159,7 +2176,7 @@ export default async function handler(req, res) {
                     return res.status(400).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
                 }
 
-                let nextWalletBal = walletBalance;
+                let nextWalletBal = roundMoney(walletBalance);
                 if (useWallet && calc.walletDeducted > 0) {
                     const { data: dedRes, error: wErr } = await supabaseServer.rpc('deduct_wallet_balance_atomic', {
                         p_account_id: actor.id,
