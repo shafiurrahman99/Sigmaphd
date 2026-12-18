@@ -112,6 +112,19 @@ function verifyPassword(plainPassword, storedPassword) {
     return crypto.timingSafeEqual(derivedBuf, originalBuf);
 }
 
+function verifySuperAdminCredential(plainPassword, storedPassword) {
+    const plain = String(plainPassword ?? '').trim();
+    const stored = String(storedPassword ?? '').trim();
+    if (!plain || !stored) return false;
+    if (stored.startsWith('scrypt:')) {
+        return verifyPassword(plain, stored);
+    }
+    const a = Buffer.from(plain, 'utf8');
+    const b = Buffer.from(stored, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+}
+
 async function safeSendEmail(fn, params, label) {
     try {
         const targetEmail = String(params?.toEmail || '').trim();
@@ -552,7 +565,7 @@ async function loadPricingRules(companyId = '101') {
 
 function finalizePricingTotals(subtotalRaw, pricing = {}, useCouponWallet = false, walletBalance = 0) {
     const subtotal = Math.max(0, roundMoney(subtotalRaw));
-    const safeWallet = Math.max(0, toSafeNumber(walletBalance, 0));
+    const safeWallet = Math.max(0, roundMoney(walletBalance));
     const walletDeducted = useCouponWallet ? roundMoney(Math.min(safeWallet, subtotal)) : 0;
     const afterWalletAmount = Math.max(0, roundMoney(subtotal - walletDeducted));
     const vatPct = Math.min(100, Math.max(0, toSafeNumber(pricing.vatPct, 0)));
@@ -571,15 +584,15 @@ function finalizePricingTotals(subtotalRaw, pricing = {}, useCouponWallet = fals
 }
 
 function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWallet = false, walletBalance = 0) {
-    const ruleMap = {};
+    const ruleMap = new Map();
     for (const r of (pricing.validityRules || [])) {
-        const key = Math.max(0, toSafeNumber(r.target_value, 0));
+        const key = Math.max(0, parseInt(r.target_value, 10) || 0);
         if (key > 0) {
-            ruleMap[key] = {
+            ruleMap.set(key, {
                 discountPct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))),
                 baseAmount: Math.max(0, toSafeNumber(r.base_amount, 0)),
                 label: String(r.label || '').trim()
-            };
+            });
         }
     }
 
@@ -594,7 +607,12 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
         const unitDays = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : months * 30;
         const days = unitDays * qty;
 
-        const matchedRule = ruleMap[unitDays] || ruleMap[days] || ruleMap[months * 30] || null;
+        const matchedRule =
+            ruleMap.get(unitDays) ||
+            ruleMap.get(months * 30) ||
+            ruleMap.get(days) ||
+            null;
+
         const discountPct = matchedRule ? matchedRule.discountPct : 0;
         const unitBase = matchedRule && matchedRule.baseAmount > 0
             ? matchedRule.baseAmount
@@ -622,7 +640,12 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
 
     const cleanBaseTotal = roundMoney(baseTotal);
     const cleanDiscountTotal = roundMoney(discountTotal);
-    const totals = finalizePricingTotals(cleanBaseTotal - cleanDiscountTotal, pricing, useCouponWallet, walletBalance);
+    const totals = finalizePricingTotals(
+        Math.max(0, cleanBaseTotal - cleanDiscountTotal),
+        pricing,
+        useCouponWallet,
+        walletBalance
+    );
 
     return {
         items,
@@ -646,7 +669,12 @@ function calculateLotWithRules(quantity = 10, pricing = {}, useCouponWallet = fa
 
     const baseTotal = roundMoney(qty * unitPrice);
     const discountTotal = roundMoney((baseTotal * discountPct) / 100);
-    const totals = finalizePricingTotals(baseTotal - discountTotal, pricing, useCouponWallet, walletBalance);
+    const totals = finalizePricingTotals(
+        Math.max(0, baseTotal - discountTotal),
+        pricing,
+        useCouponWallet,
+        walletBalance
+    );
 
     return {
         quantity: qty,
@@ -666,7 +694,12 @@ function calculateSingleIdWithRules(pricing = {}, useCouponWallet = false, walle
 
     const baseTotal = roundMoney(unitPrice);
     const discountTotal = roundMoney((baseTotal * discountPct) / 100);
-    const totals = finalizePricingTotals(baseTotal - discountTotal, pricing, useCouponWallet, walletBalance);
+    const totals = finalizePricingTotals(
+        Math.max(0, baseTotal - discountTotal),
+        pricing,
+        useCouponWallet,
+        walletBalance
+    );
 
     return {
         quantity: 1,
@@ -1260,8 +1293,8 @@ export default async function handler(req, res) {
             }
 
             case 'auth_login': {
-                const username = String(payload.username || payload.user_name || '').trim();
-                const password = String(payload.password || '').trim();
+                const username = String(srcPayload.username || srcPayload.user_name || '').trim();
+                const password = String(srcPayload.password || '').trim();
                 if (!username || !password) {
                     return res.status(400).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড দিন।' });
                 }
@@ -1272,16 +1305,22 @@ export default async function handler(req, res) {
                     .eq('admin_id', username)
                     .maybeSingle();
 
-                const isSuperAdmin = Boolean(vaultRow && verifyPassword(password, String(vaultRow.password).trim()));
+                const isVaultAdmin = Boolean(vaultRow && verifySuperAdminCredential(password, vaultRow.password));
+                const isBootstrapAdmin =
+                    !vaultRow &&
+                    username === 'sigmaphd' &&
+                    String(process.env.ALLOW_BOOTSTRAP_ADMIN_LOGIN || 'false').toLowerCase() === 'true' &&
+                    password === String(process.env.BOOTSTRAP_ADMIN_PASS || '').trim();
 
-                if (!isSuperAdmin) {
+                if (!isVaultAdmin && !isBootstrapAdmin) {
                     return res.status(401).json({ success: false, message: 'ভুল এডমিন আইডি বা পাসওয়ার্ড!' });
                 }
 
+                const scopedCid = String(vaultRow?.company_id || srcPayload.company_id || company_id || '101').trim() || '101';
                 const sessionToken = signSessionToken({
                     composite_user_id: username,
-                    user_id: username,
-                    company_id: String(company_id || '101'),
+                    user_id: vaultRow?.user_id || username,
+                    company_id: scopedCid,
                     role: 'SuperAdmin',
                     iat: Date.now(),
                     exp: Date.now() + 24 * 60 * 60 * 1000
@@ -1290,7 +1329,8 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     session_token: sessionToken,
-                    role: 'SuperAdmin'
+                    role: 'SuperAdmin',
+                    company_id: scopedCid
                 });
             }
 
@@ -1299,11 +1339,11 @@ export default async function handler(req, res) {
                 const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
                 const meta = authCtx?.meta || getValidityStateMeta(actor);
-                const initialItems = Array.isArray(payload.items) ? payload.items : [];
+                const initialItems = Array.isArray(srcPayload.items) ? srcPayload.items : [];
                 const cartPreview = calculateValidityWithRules(
                     initialItems,
                     pricing,
-                    Boolean(payload.use_coupon_wallet),
+                    Boolean(srcPayload.use_coupon_wallet),
                     Number(actor.wallet_balance || 0)
                 );
 
@@ -1324,7 +1364,7 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_pending_approvals': {
-                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
+                const targetCid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
                 const scopeCheck = assertAdminScope(actor, targetCid);
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
@@ -1340,7 +1380,7 @@ export default async function handler(req, res) {
                     supabaseServer
                         .from('validity_extension_requests')
                         .select('*')
-                        .eq('company_id', targetCid)
+                        .eq('company_id', Number(targetCid) || targetCid)
                         .eq('status', 'Admin Approval')
                         .order('id', { ascending: true })
                 ]);
@@ -1356,7 +1396,7 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_supervisors_and_accounts': {
-                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
+                const targetCid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
                 const scopeCheck = assertAdminScope(actor, targetCid);
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
@@ -1373,17 +1413,17 @@ export default async function handler(req, res) {
             }
 
             case 'decide_pending_approval': {
-                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
+                const targetCid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
                 const scopeCheck = assertAdminScope(actor, targetCid);
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
 
                 const isSuper = actor.role === 'SuperAdmin';
-                const approvalType = String(payload.approval_type || '').trim();
-                const decision = String(payload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
-                const requestId = toPositiveInt(payload.request_id);
-                const compUid = String(payload.composite_user_id || '').trim();
+                const approvalType = String(srcPayload.approval_type || '').trim();
+                const decision = String(srcPayload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
+                const requestId = toPositiveInt(srcPayload.request_id);
+                const compUid = String(srcPayload.composite_user_id || '').trim();
 
                 if (approvalType === 'validity') {
                     if (!requestId) {
@@ -1395,7 +1435,7 @@ export default async function handler(req, res) {
                             .from('validity_extension_requests')
                             .update({ status: 'Rejected' })
                             .eq('id', requestId);
-                        if (!isSuper) rejQuery = rejQuery.eq('company_id', targetCid);
+                        if (!isSuper) rejQuery = rejQuery.eq('company_id', Number(targetCid) || targetCid);
 
                         const { data: reqRow, error: rejErr } = await rejQuery.select().single();
                         if (rejErr || !reqRow) {
@@ -1413,7 +1453,7 @@ export default async function handler(req, res) {
 
                     const { data, error } = await supabaseServer.rpc('approve_validity_extension', {
                         p_request_id: requestId,
-                        p_company_id: targetCid,
+                        p_company_id: Number(targetCid) || targetCid,
                         p_is_super_admin: isSuper
                     });
                     if (error) {
@@ -1433,8 +1473,8 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_chats': {
-                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
-                const channel = sanitizeChatChannel(payload.channel);
+                const targetCid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
+                const channel = sanitizeChatChannel(srcPayload.channel);
 
                 const { data, error } = await supabaseServer
                     .from('forum_chat')
@@ -1448,8 +1488,8 @@ export default async function handler(req, res) {
             }
 
             case 'authenticate_user': {
-                const userName = String(payload.user_name || '').trim();
-                const password = String(payload.password || '').trim();
+                const userName = String(srcPayload.user_name || '').trim();
+                const password = String(srcPayload.password || '').trim();
                 if (!userName || !password) {
                     return res.status(400).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড উভয়ই দিন।' });
                 }
@@ -1503,7 +1543,7 @@ export default async function handler(req, res) {
             }
 
             case 'fetch_dashboard_data': {
-                const activeCid = resolveCompanyScope(actor, payload.company_id, company_id);
+                const activeCid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
                 const privileged = isAdminRole(actor?.role);
 
                 const accountSelectCols = privileged
@@ -1571,9 +1611,9 @@ export default async function handler(req, res) {
             }
 
             case 'user_password_change': {
-                const oldPass = String(payload.old_password || '');
-                const newPass = String(payload.new_password || '');
-                const newUserName = String(payload.new_username || actor.user_name).trim();
+                const oldPass = String(srcPayload.old_password || '');
+                const newPass = String(srcPayload.new_password || '');
+                const newUserName = String(srcPayload.new_username || actor.user_name).trim();
 
                 if (!oldPass || !newPass || newPass.length < 6) {
                     return res.status(400).json({ success: false, message: 'সঠিক পুরাতন ও কমপক্ষে ৬ অক্ষরের নতুন পাসওয়ার্ড দিন।' });
@@ -1614,7 +1654,7 @@ export default async function handler(req, res) {
 
             case 'save_income_expense':
             case 'insert_income_expense': {
-                const rec = payload.record || payload;
+                const rec = srcPayload.record || srcPayload;
                 const amount = roundMoney(Number(rec.amount ?? rec.income_expense_amount ?? 0));
                 const desc = String(rec.desc ?? rec.description ?? rec.income_expense_description ?? '').trim();
                 if (!desc || !(amount > 0)) {
@@ -1643,8 +1683,8 @@ export default async function handler(req, res) {
             }
 
             case 'update_income_expense_status': {
-                const id = toPositiveInt(body.id ?? payload.id);
-                const status = String(body.status ?? payload.status ?? 'Paid').trim().toLowerCase() === 'due' ? 'Due' : 'Paid';
+                const id = toPositiveInt(body.id ?? srcPayload.id);
+                const status = String(body.status ?? srcPayload.status ?? 'Paid').trim().toLowerCase() === 'due' ? 'Due' : 'Paid';
                 if (!id) return res.status(400).json({ success: false, message: 'Valid id is required.' });
 
                 const { data: updated, error } = await supabaseServer
@@ -1671,7 +1711,7 @@ export default async function handler(req, res) {
             case 'delete_income_entries':
             case 'delete_invest_entries':
             case 'delete_market_expenses': {
-                const ids = extractDeleteIds(body, payload);
+                const ids = extractDeleteIds(body, srcPayload);
                 if (!ids.length) return res.status(400).json({ success: false, message: 'Valid ids array is required.' });
 
                 let q = supabaseServer.from('income_expense').delete().in('id', ids).eq('composite_user_id', compUserId);
@@ -1685,7 +1725,7 @@ export default async function handler(req, res) {
 
             case 'save_loan':
             case 'insert_loan_record': {
-                const rec = payload.record || payload;
+                const rec = srcPayload.record || srcPayload;
                 const amount = roundMoney(Number(rec.amount ?? rec.loan_records_amount ?? 0));
                 const desc = String(rec.description ?? rec.person_name ?? rec.loan_records_description ?? '').trim();
                 if (!desc || !(amount > 0)) {
@@ -1719,7 +1759,7 @@ export default async function handler(req, res) {
 
             case 'settle_loan':
             case 'settle_loan_record': {
-                const rec = payload.record || payload;
+                const rec = srcPayload.record || srcPayload;
                 const recId = toPositiveInt(rec.id);
                 if (!recId) return res.status(400).json({ success: false, message: 'Valid id is required.' });
 
@@ -1743,7 +1783,7 @@ export default async function handler(req, res) {
             case 'delete_loan_records':
             case 'delete_loan_entries':
             case 'delete_loans': {
-                const ids = extractDeleteIds(body, payload);
+                const ids = extractDeleteIds(body, srcPayload);
                 if (!ids.length) return res.status(400).json({ success: false, message: 'Valid ids array is required.' });
                 const { data, error } = await supabaseServer.from('loan_records').delete().in('id', ids).eq('composite_user_id', compUserId).select('id');
                 if (error) throw error;
@@ -1751,14 +1791,14 @@ export default async function handler(req, res) {
             }
 
             case 'save_market_expense': {
-                const amount = roundMoney(Number(payload.amount ?? 0));
-                const desc = String(payload.description ?? payload.desc ?? '').trim();
+                const amount = roundMoney(Number(srcPayload.amount ?? 0));
+                const desc = String(srcPayload.description ?? srcPayload.desc ?? '').trim();
                 if (!desc || !(amount > 0)) {
                     return res.status(400).json({ success: false, message: 'সঠিক Description ও Amount দিন।' });
                 }
 
-                const cleanStatus = String(payload.status || 'Paid').trim().toLowerCase() === 'due' ? 'Due' : 'Paid';
-                const expDate = payload.expense_date || payload.date || new Date().toISOString().slice(0, 10);
+                const cleanStatus = String(srcPayload.status || 'Paid').trim().toLowerCase() === 'due' ? 'Due' : 'Paid';
+                const expDate = srcPayload.expense_date || srcPayload.date || new Date().toISOString().slice(0, 10);
 
                 const { data: insertedExp, error } = await supabaseServer
                     .from('income_expense')
@@ -1795,9 +1835,9 @@ export default async function handler(req, res) {
                 const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateLotWithRules(
-                    payload.quantity,
+                    srcPayload.quantity,
                     pricing,
-                    Boolean(payload.use_coupon_wallet),
+                    Boolean(srcPayload.use_coupon_wallet),
                     Number(actor.wallet_balance || 0)
                 );
                 return res.status(200).json({
@@ -1811,19 +1851,19 @@ export default async function handler(req, res) {
             }
 
             case 'buy_lot': {
-                const qty = Math.min(2000, Math.max(1, parseInt(payload.quantity, 10) || 1));
-                const lotId = String(payload.lot_id || '').trim();
+                const qty = Math.min(2000, Math.max(1, parseInt(srcPayload.quantity, 10) || 1));
+                const lotId = String(srcPayload.lot_id || '').trim();
                 if (!lotId) return res.status(400).json({ success: false, message: 'Lot ID প্রয়োজন।' });
 
                 const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
-                const useWallet = Boolean(payload.use_coupon_wallet);
+                const useWallet = Boolean(srcPayload.use_coupon_wallet);
                 const currentWallet = Number(actor.wallet_balance || 0);
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
                     supabaseServer,
-                    gatewayRef: payload.gateway_ref,
+                    gatewayRef: srcPayload.gateway_ref,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
                     compositeUserId: compUserId,
@@ -1863,7 +1903,7 @@ export default async function handler(req, res) {
                         password: hashPassword(uniquePassword),
                         coupon_code: computeFixedCouponCode(generatedUserId),
                         role: 'User',
-                        status: 'In_Stock',
+                        status: 'Lot_Pending',
                         request_type: 'Lot',
                         lot_id: lotId,
                         owner_id: compUserId,
@@ -1887,7 +1927,7 @@ export default async function handler(req, res) {
                     ...cred,
                     lot_id: lotId
                 }));
-                const buyerMail = resolveVerifiedEmail(actor.buyer_email, payload.buyer_email);
+                const buyerMail = resolveVerifiedEmail(actor.buyer_email, srcPayload.buyer_email);
 
                 await safeSendEmail(
                     sendNewLotEmail,
@@ -1901,7 +1941,7 @@ export default async function handler(req, res) {
 
                 return res.status(200).json({
                     success: true,
-                    message: 'Lot purchased successfully via Online Payment Gateway.',
+                    message: 'Lot submitted for admin approval via Online Payment Gateway.',
                     summary: calc,
                     gateway: gatewayInfo,
                     created_count: finalSubAccounts.length,
@@ -1910,8 +1950,8 @@ export default async function handler(req, res) {
             }
 
             case 'process_id_sale_cashback': {
-                const soldItemId = toPositiveInt(payload.sold_item_id);
-                const { buyer_name, buyer_mobile, buyer_email } = payload;
+                const soldItemId = toPositiveInt(srcPayload.sold_item_id);
+                const { buyer_name, buyer_mobile, buyer_email } = srcPayload;
                 if (!soldItemId) return res.status(400).json({ success: false, message: 'Valid sold item required.' });
 
                 const { data: soldItem, error: soldErr } = await supabaseServer
@@ -1990,9 +2030,9 @@ export default async function handler(req, res) {
             }
 
             case 'register_new_license': {
-                const name = String(payload.name || '').trim();
-                const mobile = String(payload.mobile || '').trim();
-                const email = String(payload.email || '').trim();
+                const name = String(srcPayload.name || '').trim();
+                const mobile = String(srcPayload.mobile || '').trim();
+                const email = String(srcPayload.email || '').trim();
 
                 if (!name || !isValidPhoneFormat(mobile) || (email && !isValidEmailFormat(email))) {
                     return res.status(400).json({
@@ -2007,7 +2047,7 @@ export default async function handler(req, res) {
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
                     supabaseServer,
-                    gatewayRef: payload.gateway_ref,
+                    gatewayRef: srcPayload.gateway_ref,
                     expectedAmount: summary.payableAmount,
                     companyId: cid,
                     compositeUserId: null,
@@ -2020,7 +2060,7 @@ export default async function handler(req, res) {
                 const adminId = `${cid}_admin`;
                 const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
                 const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
-                const requestedPw = String(payload.password || payload.initial_password || '').trim();
+                const requestedPw = String(srcPayload.password || srcPayload.initial_password || '').trim();
                 const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
                 const hashedPassword = hashPassword(generatedPassword);
                 const couponCode = computeFixedCouponCode(generatedUserId, mobile);
@@ -2083,7 +2123,7 @@ export default async function handler(req, res) {
                 const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
                 const walletBalance = Number(actor.wallet_balance || 0);
-                const summary = calculateValidityWithRules(payload.items || [], pricing, Boolean(payload.use_coupon_wallet), walletBalance);
+                const summary = calculateValidityWithRules(srcPayload.items || [], pricing, Boolean(srcPayload.use_coupon_wallet), walletBalance);
                 return res.status(200).json({
                     success: true,
                     pricing_config: pricing,
@@ -2100,16 +2140,16 @@ export default async function handler(req, res) {
             case 'buy_validity': {
                 const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
-                const useWallet = Boolean(payload.use_coupon_wallet);
+                const useWallet = Boolean(srcPayload.use_coupon_wallet);
                 const walletBalance = Number(actor.wallet_balance || 0);
-                const calc = calculateValidityWithRules(payload.items || [], pricing, useWallet, walletBalance);
+                const calc = calculateValidityWithRules(srcPayload.items || [], pricing, useWallet, walletBalance);
                 if (calc.totalDays <= 0) {
                     return res.status(400).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
                 }
 
                 const gatewayInfo = await verifyAndConsumeGatewayPayment({
                     supabaseServer,
-                    gatewayRef: payload.gateway_ref || payload.trx_id,
+                    gatewayRef: srcPayload.gateway_ref || srcPayload.trx_id,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
                     compositeUserId: compUserId,
@@ -2137,7 +2177,7 @@ export default async function handler(req, res) {
                     .from('validity_extension_requests')
                     .insert({
                         account_id: actor.id,
-                        company_id: actor.company_id ?? null,
+                        company_id: Number(actor.company_id) || null,
                         user_id: actor.user_id ?? null,
                         composite_user_id: actor.composite_user_id ?? null,
                         days_requested: calc.totalDays,
@@ -2178,18 +2218,18 @@ export default async function handler(req, res) {
             }
 
             case 'approve_validity_request': {
-                const targetCid = resolveCompanyScope(actor, payload.company_id, company_id);
+                const targetCid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
                 const scopeCheck = assertAdminScope(actor, targetCid);
                 if (!scopeCheck.ok) {
                     return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
                 }
                 const isSuper = actor.role === 'SuperAdmin';
-                const requestId = toPositiveInt(payload.request_id);
+                const requestId = toPositiveInt(srcPayload.request_id);
                 if (!requestId) return res.status(400).json({ success: false, message: 'Valid Request ID প্রয়োজন।' });
 
                 const { data, error } = await supabaseServer.rpc('approve_validity_extension', {
                     p_request_id: requestId,
-                    p_company_id: targetCid,
+                    p_company_id: Number(targetCid) || targetCid,
                     p_is_super_admin: isSuper
                 });
                 if (error) {
@@ -2201,8 +2241,8 @@ export default async function handler(req, res) {
             }
 
             case 'balance_transfer': {
-                const amount = roundMoney(Number(payload.amount || 0));
-                const recipientId = String(payload.recipient_id || '').trim().replace(/[^a-zA-Z0-9_@.-]/g, '');
+                const amount = roundMoney(Number(srcPayload.amount || 0));
+                const recipientId = String(srcPayload.recipient_id || '').trim().replace(/[^a-zA-Z0-9_@.-]/g, '');
                 if (!(amount > 0) || !recipientId) {
                     return res.status(400).json({ success: false, message: 'সঠিক প্রাপক এবং অ্যামাউন্ট দিন।' });
                 }
@@ -2232,8 +2272,8 @@ export default async function handler(req, res) {
             }
 
             case 'send_chat': {
-                const message = sanitizeChatMessage(payload.message);
-                const channel = sanitizeChatChannel(payload.channel);
+                const message = sanitizeChatMessage(srcPayload.message);
+                const channel = sanitizeChatChannel(srcPayload.channel);
                 if (!message || message.length > MAX_CHAT_LENGTH) {
                     return res.status(400).json({
                         success: false,
