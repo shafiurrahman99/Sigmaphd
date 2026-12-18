@@ -214,7 +214,7 @@
                 </div>
                 <h3 class="text-lg font-extrabold text-amber-400">Wait for Admin Approval</h3>
                 <p class="text-xs text-slate-300 leading-relaxed">
-                    আপনার অনলাইন গেটওয়ে পেমেন্ট সম্পন্ন হয়েছে। অ্যাডমিন ভ্যালিডিটি অনুমোদন না করা পর্যন্ত অ্যাকাউন্ট লক থাকবে।
+                    আপনার পেমেন্ট যাচাইয়ের অপেক্ষায় আছে। অ্যাডমিন ভ্যালিডিটি অনুমোদন না করা পর্যন্ত অ্যাকাউন্ট লক থাকবে।
                 </p>
                 <div id="waitApprovalMetaText" class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 text-[11px] font-mono text-amber-300"></div>
                 <div class="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
@@ -670,7 +670,7 @@
     </script>
 
     <script>
-        (function initGatewayBelowFlow() {
+        (function initMobileBankingSmsFlow() {
             let selectedSourceKey = null;
             let loadedAccountsByChannel = {
                 nagad: null,
@@ -678,9 +678,6 @@
                 rocket: null
             };
 
-            let gatewayWaitTimer = null;
-            let gatewayCountdownInterval = null;
-            let gatewayOpenedOrCompleted = false;
             let activeContext = 'validity';
 
             let fadeEraseTimer = null;
@@ -723,21 +720,11 @@
                 if (passModal) obs.observe(passModal, { attributes: true, attributeFilter: ['style'] });
             }
 
-            // Initially only Online Payment Gateway button sits below the cart/bill/wallet section;
-            // everything under it stays hidden until timeout occurs.
+            // Direct Mobile Banking (Nagad / bKash / Rocket) + SMS submission flow without Online Payment Gateway button
             function buildPaymentFlowTemplate(ctx) {
                 return `
                     <div class="space-y-2.5 text-xs">
-                        <div data-role="gateway-actions-wrap" class="space-y-2">
-                            <button type="button" id="${ctx === 'lot' ? 'lotOnlinePayBtn' : 'validityOnlinePayBtn'}" onclick="triggerOnlineGatewayWithTenSecFallback('${ctx}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
-                                <i class="fa-solid fa-credit-card"></i>
-                                <span id="${ctx === 'lot' ? 'lotOnlinePayBtnText' : 'validityOnlinePayBtnText'}">Online Payment Gateway</span>
-                            </button>
-                            <p data-role="gateway-countdown" class="text-[11px] text-amber-300 text-center min-h-[16px]"></p>
-                        </div>
-
-                        <!-- Shown ONLY under Online Payment Gateway after timeout -->
-                        <div data-role="post-timeout-stage" class="hidden space-y-2.5">
+                        <div data-role="post-timeout-stage" class="space-y-2.5">
                             <div data-role="source-selector-card" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
                                 <div class="flex items-center justify-between">
                                     <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
@@ -983,13 +970,6 @@
                 } catch (_) {}
             };
 
-            function clearGatewayTimers() {
-                clearTimeout(gatewayWaitTimer);
-                clearInterval(gatewayCountdownInterval);
-                gatewayWaitTimer = null;
-                gatewayCountdownInterval = null;
-            }
-
             function clearSmsTransitionTimers() {
                 clearTimeout(fadeEraseTimer);
                 clearTimeout(submitRevealTimer);
@@ -1019,22 +999,17 @@
                 textareaEl.style.color = '#ffffff';
             }
 
-            window.markOnlineGatewayOpened = function () {
-                gatewayOpenedOrCompleted = true;
-                clearGatewayTimers();
-                qsaActive('[data-role="gateway-countdown"]').forEach((el) => {
-                    el.textContent = '';
-                });
-            };
-
-            // Resets post-timeout UI below Online Payment Gateway while keeping cart/bill/wallet intact
+            // Resets SMS box and restores channel selector + Submit Payment button
             window.hidePaymentSmsFallbackBox = function () {
-                clearGatewayTimers();
                 clearSmsTransitionTimers();
                 clearCrossCheckTimers();
 
                 document.querySelectorAll('[data-role="post-timeout-stage"]').forEach((stage) => {
-                    stage.classList.add('hidden');
+                    stage.classList.remove('hidden');
+                    const sourceCard = stage.querySelector('[data-role="source-selector-card"]');
+                    const openSmsBtn = stage.querySelector('[data-role="open-sms-step-btn"]');
+                    if (sourceCard) sourceCard.classList.remove('hidden');
+                    if (openSmsBtn) openSmsBtn.classList.remove('hidden');
                 });
 
                 document.querySelectorAll('[data-role="sms-box-wrap"]').forEach((wrap) => {
@@ -1059,9 +1034,6 @@
                     if (sr) sr.textContent = '';
                 });
 
-                qsaActive('[data-role="gateway-countdown"]').forEach((el) => {
-                    el.textContent = '';
-                });
                 extractedPayload = null;
                 isSubmittingSms = false;
                 if (typeof window.notifyParentFrameHeight === 'function') {
@@ -1071,7 +1043,6 @@
 
             window.openSmsSubmitBoxAfterPayment = function (ctx) {
                 if (ctx) activeContext = ctx;
-                clearGatewayTimers();
                 clearSmsTransitionTimers();
 
                 const container = getActiveContainer();
@@ -1080,7 +1051,6 @@
                 const openSmsBtn = container.querySelector('[data-role="open-sms-step-btn"]');
                 const wrap = container.querySelector('[data-role="sms-box-wrap"]');
 
-                // Keep top cart/bill/wallet section untouched; hide source/submit step above SMS box
                 if (postStage) postStage.classList.remove('hidden');
                 if (sourceCard) sourceCard.classList.add('hidden');
                 if (openSmsBtn) openSmsBtn.classList.add('hidden');
@@ -1110,74 +1080,6 @@
 
                 if (typeof window.notifyParentFrameHeight === 'function') {
                     window.notifyParentFrameHeight();
-                }
-            };
-
-            function revealAfterGatewayTimeout() {
-                if (gatewayOpenedOrCompleted) return;
-                clearGatewayTimers();
-
-                const container = getActiveContainer();
-                const postStage = container.querySelector('[data-role="post-timeout-stage"]');
-                const sourceCard = container.querySelector('[data-role="source-selector-card"]');
-                const openSmsBtn = container.querySelector('[data-role="open-sms-step-btn"]');
-                const smsWrap = container.querySelector('[data-role="sms-box-wrap"]');
-
-                // Cart/bill/wallet above Online Payment Gateway stays visible;
-                // post-timeout controls appear right beneath Online Payment Gateway.
-                if (postStage) postStage.classList.remove('hidden');
-                if (sourceCard) sourceCard.classList.remove('hidden');
-                if (openSmsBtn) openSmsBtn.classList.remove('hidden');
-                if (smsWrap) smsWrap.classList.add('hidden');
-
-                if (!selectedSourceKey) {
-                    window.selectPaymentSource('nagad');
-                }
-
-                if (typeof window.notifyParentFrameHeight === 'function') {
-                    window.notifyParentFrameHeight();
-                }
-            }
-
-            window.triggerOnlineGatewayWithTenSecFallback = async function (contextType = 'validity') {
-                activeContext = contextType;
-                gatewayOpenedOrCompleted = false;
-                clearGatewayTimers();
-
-                const respEl = qsActive('[data-role="server-response"]');
-                if (respEl) respEl.textContent = '';
-
-                let secLeft = 10;
-                const cdEl = qsActive('[data-role="gateway-countdown"]');
-                if (cdEl) {
-                    cdEl.textContent = `অনলাইন পেমেন্ট গেটওয়ে চেক করা হচ্ছে... ${secLeft} সেকেন্ড`;
-                }
-
-                gatewayCountdownInterval = setInterval(() => {
-                    secLeft -= 1;
-                    const activeCd = qsActive('[data-role="gateway-countdown"]');
-                    if (secLeft > 0 && activeCd && !gatewayOpenedOrCompleted) {
-                        activeCd.textContent = `অনলাইন পেমেন্ট গেটওয়ে চেক করা হচ্ছে... ${secLeft} সেকেন্ড`;
-                    }
-                }, 1000);
-
-                gatewayWaitTimer = setTimeout(() => {
-                    revealAfterGatewayTimeout();
-                }, 10000);
-
-                try {
-                    const legacyFn =
-                        contextType === 'lot' ? window.handleCashPayLot : window.handleCashPayValidity;
-                    if (typeof legacyFn === 'function') {
-                        const maybePromise = legacyFn();
-                        if (maybePromise && typeof maybePromise.then === 'function') {
-                            maybePromise.catch(() => {
-                                revealAfterGatewayTimeout();
-                            });
-                        }
-                    }
-                } catch (_) {
-                    revealAfterGatewayTimeout();
                 }
             };
 
@@ -1462,15 +1364,16 @@
                 }
             });
 
-            window.addEventListener('message', (event) => {
-                if (!event.origin || event.origin !== window.location.origin) return;
-                const d = event.data;
-                if (!d || typeof d !== 'object') return;
-                const rawMsg = String(d.message || d.toast || '').toLowerCase();
-                if (rawMsg.includes('টাইমআউট') || rawMsg.includes('timeout')) {
-                    revealAfterGatewayTimeout();
-                }
-            });
+            // Default-select Nagad account info when modals open
+            const openBuyLotOrig = window.openBuyLotModal;
+            if (typeof openBuyLotOrig === 'function') {
+                window.openBuyLotModal = function () {
+                    activeContext = 'lot';
+                    const res = openBuyLotOrig.apply(this, arguments);
+                    if (!selectedSourceKey) window.selectPaymentSource('nagad');
+                    return res;
+                };
+            }
         })();
     </script>
     <script src="script.js"></script>
