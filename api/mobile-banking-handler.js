@@ -14,7 +14,6 @@ export function parseMobileBankingSms(smsText = '') {
 
     const amountMatch = text.match(/amount\s*[:\-]?\s*(?:tk|bdt)?\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
     const txnMatch = text.match(/(?:txnid|trxid|txn\s*id|trx\s*id)\s*[:\-]?\s*([A-Z0-9_-]+)/i);
-    const balanceMatch = text.match(/balance\s*[:\-]?\s*(?:tk|bdt)?\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
     const dtMatch = text.match(/(\d{1,2}\/\d{1,2}\/\d{4})\s+(\d{1,2}:\d{2})/);
 
     let direction = 'unknown';
@@ -30,7 +29,6 @@ export function parseMobileBankingSms(smsText = '') {
     }
 
     const amount = amountMatch ? Number(amountMatch[1]) : null;
-    const balance = balanceMatch ? Number(balanceMatch[1]) : null;
     const txnId = txnMatch ? txnMatch[1].trim().toUpperCase() : '';
     const dateStr = dtMatch ? dtMatch[1] : '';
     const timeStr = dtMatch ? dtMatch[2] : '';
@@ -41,7 +39,6 @@ export function parseMobileBankingSms(smsText = '') {
         receiver_account: receiverAccount,
         amount: Number.isFinite(amount) ? amount : null,
         txn_id: txnId,
-        balance: Number.isFinite(balance) ? balance : null,
         date: dateStr,
         time: timeStr,
         datetime: dateStr && timeStr ? `${dateStr} ${timeStr}` : '',
@@ -81,7 +78,6 @@ export function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expe
             receiver_account: outParsed.receiver_account || inParsed.receiver_account || '',
             amount: inParsed.amount ?? outParsed.amount ?? null,
             txn_id: inParsed.txn_id || outParsed.txn_id || '',
-            balance: inParsed.balance ?? outParsed.balance ?? null,
             datetime: inParsed.datetime || outParsed.datetime || ''
         },
         outgoing: outParsed,
