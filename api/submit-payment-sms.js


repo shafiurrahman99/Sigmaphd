@@ -1,228 +1,125 @@
-(function (global) {
-    const MODAL_ID = 'sigmaphd-mfs-sms-modal';
-    const STYLE_ID = 'sigmaphd-mfs-sms-style';
-    const PRIMARY_ENDPOINT = '/api/submit-payment-sms';
-    const FALLBACK_PROXY = '/api/root-proxy';
+import crypto from 'crypto';
+import { createClient } from '@supabase/supabase-js';
+import { consumeMobileBankingSmsPayment } from './mobile-banking-handler.js';
 
-    function ensureStyles() {
-        if (document.getElementById(STYLE_ID)) return;
-        const style = document.createElement('style');
-        style.id = STYLE_ID;
-        style.textContent = `
-            #${MODAL_ID} {
-                position: fixed; inset: 0; z-index: 99999;
-                display: none; align-items: center; justify-content: center;
-                background: rgba(15, 23, 42, 0.65); padding: 16px; font-family: system-ui, sans-serif;
-            }
-            #${MODAL_ID}.open { display: flex; }
-            #${MODAL_ID} .mfs-box {
-                width: 100%; max-width: 440px; background: #fff; border-radius: 14px;
-                box-shadow: 0 20px 50px rgba(0,0,0,0.28); overflow: hidden; color: #0f172a;
-            }
-            #${MODAL_ID} .mfs-head {
-                display: flex; align-items: center; justify-content: space-between;
-                padding: 14px 18px; background: #0f172a; color: #fff; font-weight: 600;
-            }
-            #${MODAL_ID} .mfs-close {
-                background: transparent; border: none; color: #fff; font-size: 20px; cursor: pointer;
-            }
-            #${MODAL_ID} .mfs-body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
-            #${MODAL_ID} .mfs-net {
-                background: #ecfdf5; border: 1px solid #10b981; border-radius: 10px;
-                padding: 12px 14px; display: flex; justify-content: space-between; align-items: center;
-            }
-            #${MODAL_ID} .mfs-net-label { font-size: 13px; color: #065f46; font-weight: 600; }
-            #${MODAL_ID} .mfs-net-val { font-size: 20px; font-weight: 700; color: #047857; }
-            #${MODAL_ID} label { font-size: 12px; font-weight: 600; color: #334155; display: block; margin-bottom: 4px; }
-            #${MODAL_ID} input, #${MODAL_ID} select, #${MODAL_ID} textarea {
-                width: 100%; box-sizing: border-box; padding: 9px 11px; border: 1px solid #cbd5e1;
-                border-radius: 8px; font-size: 14px; color: #0f172a; background: #fff;
-            }
-            #${MODAL_ID} .mfs-submit {
-                width: 100%; padding: 11px; border: none; border-radius: 9px;
-                background: #059669; color: #fff; font-weight: 600; font-size: 15px; cursor: pointer;
-            }
-            #${MODAL_ID} .mfs-submit:disabled { opacity: 0.65; cursor: not-allowed; }
-            #${MODAL_ID} .mfs-err { color: #b91c1c; font-size: 12px; min-height: 16px; }
-        `;
-        document.head.appendChild(style);
-    }
+const supabaseUrl = process.env.SIGMAPHD_URL || process.env.SUPABASE_URL;
+const supabaseServiceKey = process.env.SIGMAPHD_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+const SESSION_SECRET = String(process.env.SESSION_SECRET || '').trim();
 
-    function looksLikeMobile(val) {
-        const clean = String(val || '').replace(/[^\d+]/g, '');
-        return /^(?:\+?880|0)1\d{9}$/.test(clean);
-    }
+const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '', {
+    auth: { persistSession: false, autoRefreshToken: false }
+});
 
-    function extractFailureMessage(data, status) {
-        const nested = data?.result || data?.data || null;
-        if (data?.ok === false || nested?.ok === false) {
-            return nested?.error || nested?.message || data?.error || data?.message || `HTTP ${status}`;
-        }
+function verifyBearerSession(req) {
+    const authHeader = req.headers?.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token || !token.includes('.') || !SESSION_SECRET || SESSION_SECRET.length < 32) {
         return null;
     }
+    const [data, sig] = token.split('.');
+    if (!data || !sig) return null;
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    try {
+        const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+        if (!parsed?.exp || Date.now() > Number(parsed.exp)) return null;
+        return parsed;
+    } catch (_) {
+        return null;
+    }
+}
 
-    async function postPaymentSms(payload) {
-        let res = await fetch(PRIMARY_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
+function toMoney(val) {
+    const n = Number(val);
+    return Number.isFinite(n) ? Number(n.toFixed(2)) : 0;
+}
 
-        if (res.status === 404) {
-            res = await fetch(FALLBACK_PROXY, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'submit_payment_sms', ...payload })
-            });
-        }
-
-        const data = await res.json().catch(() => ({}));
-        const failMsg = extractFailureMessage(data, res.status);
-        if (!res.ok || failMsg) {
-            throw new Error(failMsg || `HTTP ${res.status}`);
-        }
-        return data;
+export default async function handler(req, res) {
+    if (req.method !== 'POST') {
+        res.setHeader('Allow', ['POST']);
+        return res.status(405).json({ ok: false, success: false, message: `Method ${req.method} Not Allowed` });
     }
 
-    let activeConfig = null;
-
-    function setIsolation(isOpen) {
-        if (typeof global.setModalIsolationState === 'function') {
-            try { global.setModalIsolationState(Boolean(isOpen)); } catch (_) {}
-        }
+    if (!supabaseUrl || !supabaseServiceKey) {
+        return res.status(500).json({ ok: false, success: false, message: 'Server database configuration missing.' });
     }
 
-    function ensureModal() {
-        ensureStyles();
-        let el = document.getElementById(MODAL_ID);
-        if (el) return el;
+    try {
+        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        const payload = (body.payload && typeof body.payload === 'object') ? body.payload : body;
+        const session = verifyBearerSession(req);
 
-        el = document.createElement('div');
-        el.id = MODAL_ID;
-        el.innerHTML = `
-            <div class="mfs-box" role="dialog" aria-modal="true">
-                <div class="mfs-head">
-                    <span>Payment by Mobile Banking</span>
-                    <button type="button" class="mfs-close" aria-label="Close">&times;</button>
-                </div>
-                <form class="mfs-body" id="sigmaphd-mfs-form">
-                    <div class="mfs-net">
-                        <span class="mfs-net-label">Net Payable</span>
-                        <span class="mfs-net-val" id="sigmaphd-mfs-net">৳0.00</span>
-                    </div>
-                    <div>
-                        <label for="sigmaphd-mfs-provider">Mobile Banking Channel</label>
-                        <select id="sigmaphd-mfs-provider" required>
-                            <option value="bKash">bKash</option>
-                            <option value="Nagad">Nagad</option>
-                            <option value="Rocket">Rocket</option>
-                            <option value="Upay">Upay</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label for="sigmaphd-mfs-sender">Sender Mobile Number</label>
-                        <input id="sigmaphd-mfs-sender" type="tel" placeholder="01XXXXXXXXX" required />
-                    </div>
-                    <div>
-                        <label for="sigmaphd-mfs-trx">Transaction ID (TrxID)</label>
-                        <input id="sigmaphd-mfs-trx" type="text" placeholder="e.g. 9ABC12XY" required />
-                    </div>
-                    <div>
-                        <label for="sigmaphd-mfs-sms">SMS Text (Optional)</label>
-                        <textarea id="sigmaphd-mfs-sms" rows="2" placeholder="Paste mobile banking SMS"></textarea>
-                    </div>
-                    <div class="mfs-err" id="sigmaphd-mfs-err"></div>
-                    <button type="submit" class="mfs-submit">Submit Mobile Banking SMS</button>
-                </form>
-            </div>
-        `;
-        document.body.appendChild(el);
+        const companyId = String(
+            payload.company_id || body.company_id || session?.company_id || '101'
+        ).trim() || '101';
 
-        const close = () => {
-            el.classList.remove('open');
-            activeConfig = null;
-            setIsolation(false);
-        };
+        const compositeUserId = String(
+            payload.composite_user_id || body.composite_user_id || session?.composite_user_id || ''
+        ).trim() || null;
 
-        el.querySelector('.mfs-close').addEventListener('click', close);
-        el.addEventListener('click', (e) => {
-            if (e.target === el) close();
-        });
+        const expectedAmount = toMoney(
+            payload.net_payable ?? payload.payable_amount ?? payload.amount ?? body.net_payable ?? body.amount ?? 0
+        );
 
-        el.querySelector('#sigmaphd-mfs-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            if (!activeConfig) return;
+        const trxId = String(
+            payload.trx_id || payload.gateway_ref || payload.transaction_id || ''
+        ).trim();
 
-            const errEl = document.getElementById('sigmaphd-mfs-err');
-            const submitBtn = el.querySelector('.mfs-submit');
-            errEl.textContent = '';
+        const senderMobile = String(
+            payload.sender_mobile || payload.sender_account || payload.mobile || ''
+        ).trim();
 
-            const mfsChannel = document.getElementById('sigmaphd-mfs-provider').value;
-            const senderMobile = document.getElementById('sigmaphd-mfs-sender').value.trim();
-            const trxId = document.getElementById('sigmaphd-mfs-trx').value.trim().toUpperCase();
-            const smsText = document.getElementById('sigmaphd-mfs-sms').value.trim();
+        const mfsChannel = String(
+            payload.mfs_channel || payload.mobile_banking || payload.channel || 'bKash'
+        ).trim();
 
-            if (!looksLikeMobile(senderMobile) || !trxId) {
-                errEl.textContent = 'সঠিক Sender mobile (01XXXXXXXXX) এবং TrxID দিন।';
-                return;
-            }
+        const smsText = String(payload.sms_text || payload.sms || '').trim();
 
-            const payload = {
-                context_type: activeConfig.contextType,
-                net_payable: activeConfig.netPayable,
+        if (!(expectedAmount > 0)) {
+            return res.status(400).json({ ok: false, success: false, message: 'সঠিক Net Payable অ্যামাউন্ট প্রয়োজন।' });
+        }
+        if (!trxId && !smsText) {
+            return res.status(400).json({ ok: false, success: false, message: 'Transaction ID (TrxID) অথবা SMS Text দিন।' });
+        }
+
+        const mfsInfo = await consumeMobileBankingSmsPayment({
+            supabaseServer,
+            payload: {
+                ...payload,
                 payment_method: 'Payment by Mobile Banking',
                 mfs_channel: mfsChannel,
                 sender_mobile: senderMobile,
                 trx_id: trxId,
-                sms_text: smsText,
-                meta: activeConfig.meta || {}
-            };
-
-            submitBtn.disabled = true;
-            try {
-                if (typeof activeConfig.onSubmit === 'function') {
-                    await activeConfig.onSubmit(payload, postPaymentSms);
-                } else {
-                    await postPaymentSms(payload);
-                }
-                close();
-            } catch (err) {
-                errEl.textContent = err?.message || 'সাবমিট করা যায়নি।';
-            } finally {
-                submitBtn.disabled = false;
-            }
+                gateway_ref: trxId,
+                sms_text: smsText
+            },
+            expectedAmount,
+            companyId,
+            compositeUserId
         });
 
-        return el;
-    }
-
-    global.SigmaMobileBankingModal = {
-        submit: postPaymentSms,
-        open({ contextType, netPayable, senderMobile = '', meta = {}, onSubmit }) {
-            const modal = ensureModal();
-            const amount = Number(netPayable || 0);
-            activeConfig = { contextType, netPayable: amount, meta, onSubmit };
-
-            document.getElementById('sigmaphd-mfs-net').textContent = `৳${amount.toFixed(2)}`;
-            const senderInput = document.getElementById('sigmaphd-mfs-sender');
-            const savedMobile = localStorage.getItem('user_mobile') || '';
-            const initialMobile = looksLikeMobile(senderMobile)
-                ? senderMobile
-                : looksLikeMobile(savedMobile) ? savedMobile : '';
-            if (senderInput) senderInput.value = initialMobile;
-
-            document.getElementById('sigmaphd-mfs-trx').value = '';
-            document.getElementById('sigmaphd-mfs-sms').value = '';
-            document.getElementById('sigmaphd-mfs-err').textContent = '';
-
-            setIsolation(true);
-            modal.classList.add('open');
-        },
-        close() {
-            const el = document.getElementById(MODAL_ID);
-            if (el) el.classList.remove('open');
-            activeConfig = null;
-            setIsolation(false);
+        if (!mfsInfo?.verified) {
+            return res.status(400).json({
+                ok: false,
+                success: false,
+                message: mfsInfo?.message || 'Mobile Banking SMS যাচাই করা যায়নি।'
+            });
         }
-    };
-})(window);
+
+        return res.status(200).json({
+            ok: true,
+            success: true,
+            payment_method: 'Payment by Mobile Banking',
+            gateway_ref: mfsInfo.gateway_ref || trxId,
+            trx_id: mfsInfo.trx_id || trxId,
+            status: mfsInfo.status || 'wait_for_admin_approval',
+            message: 'Mobile Banking SMS সাবমিট হয়েছে — Wait for Admin Approval।',
+            gateway: mfsInfo
+        });
+    } catch (err) {
+        console.error('[SUBMIT PAYMENT SMS ERROR]:', err);
+        return res.status(500).json({ ok: false, success: false, message: 'Internal server error.' });
+    }
+}
