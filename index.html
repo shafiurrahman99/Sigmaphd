@@ -719,7 +719,8 @@
         </div>
     </div>
 
-    <!-- Load main application script first so all global handlers exist -->
+    <!-- Load SMS modal module before main application script so global handlers exist -->
+    <script src="mobile-banking-sms-modal.js"></script>
     <script src="script.js"></script>
 
     <!-- Buy New ID Modal Payment Flow Controller -->
@@ -1224,7 +1225,6 @@
                 throw lastError || new Error('All payment SMS routes failed');
             }
 
-            // Payment Gateway-এর মতো Buy User ID ফাংশনের মাধ্যমে Email Sender সক্রিয় করা
             async function activateBuyUserIdEmailSender(verificationResult) {
                 const buyerName =
                     verificationResult?.buyer_name ||
