@@ -1,141 +1,90 @@
-const ALLOWED_MFS_METHODS = new Set(['bkash', 'nagad', 'rocket']);
-const ALLOWED_STATUSES = new Set([
-    'wait_for_admin_approval',
-    'wait_for_user_message',
-    'verified',
-    'not_matched',
-    'duplicate'
-]);
-
-function normalizeMfsChannel(raw) {
-    const clean = String(raw || '').trim().toLowerCase();
-    if (clean.includes('bkash')) return 'bkash';
-    if (clean.includes('rocket') || clean.includes('nexus')) return 'rocket';
-    return 'nagad';
+export function normalizeMobileDigits(raw = '') {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.startsWith('880') && digits.length > 10) return digits.slice(3);
+    if (digits.startsWith('0') && digits.length === 11) return digits.slice(1);
+    return digits;
 }
 
-function normalizeStatus(raw, fallback = 'wait_for_admin_approval') {
-    const clean = String(raw || '').trim().toLowerCase();
-    return ALLOWED_STATUSES.has(clean) ? clean : fallback;
-}
+export function parseMobileBankingSms(smsText = '') {
+    const text = String(smsText || '').trim();
+    if (!text) return { direction: 'unknown', valid: false };
 
-export async function consumeMobileBankingSmsPayment({
-    supabaseServer,
-    payload = {},
-    expectedAmount = 0,
-    companyId = '101',
-    compositeUserId = null
-}) {
-    const cid = String(companyId || payload.company_id || '101').trim() || '101';
-    const paymentMethod = normalizeMfsChannel(
-        payload.mfs_channel || payload.mobile_banking || payload.payment_method || 'nagad'
-    );
-    const senderMobile = String(payload.sender_mobile || payload.sender_account || '').trim() || null;
-    const receiverAccount = String(payload.receiver_account || '').trim() || null;
-    const trxId = String(payload.trx_id || payload.gateway_ref || '').trim().toUpperCase() || null;
-    const smsText = String(payload.sms_text || payload.message || '').trim() || null;
-    const amount = Number(Number(expectedAmount ?? payload.amount ?? 0).toFixed(2));
-    const status = normalizeStatus(payload.status, 'wait_for_admin_approval');
+    const receivedMatch = text.match(/received\s+from\s+['"]?([0-9+\-\s]{7,20})/i);
+    const paymentToMatch = text.match(/payment\s+to\s+['"]?([0-9+\-\s]{7,20})/i);
 
-    if (!(amount > 0)) {
-        return { verified: false, message: 'Amount অবশ্যই 0-এর বেশি হতে হবে।' };
-    }
-    if (!trxId && !smsText) {
-        return { verified: false, message: 'Transaction ID (TrxID) অথবা SMS Text প্রয়োজন।' };
+    const amountMatch = text.match(/amount\s*[:\-]?\s*(?:tk|bdt)?\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
+    const txnMatch = text.match(/(?:txnid|trxid|txn\s*id|trx\s*id)\s*[:\-]?\s*([A-Z0-9_-]+)/i);
+    const balanceMatch = text.match(/balance\s*[:\-]?\s*(?:tk|bdt)?\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
+    const dtMatch = text.match(/(\d{1,2}\/\d{1,2}\/\d{4})\s+(\d{1,2}:\d{2})/);
+
+    let direction = 'unknown';
+    let senderAccount = '';
+    let receiverAccount = '';
+
+    if (receivedMatch) {
+        direction = 'incoming';
+        senderAccount = normalizeMobileDigits(receivedMatch[1]);
+    } else if (paymentToMatch) {
+        direction = 'outgoing';
+        receiverAccount = normalizeMobileDigits(paymentToMatch[1]);
     }
 
-    const gatewayRef = trxId || `SMS-${Date.now()}`;
-
-    // ১. mobile_banking_sms_logs-এ লগ সংরক্ষণ
-    const { data: smsLog, error: smsErr } = await supabaseServer
-        .from('mobile_banking_sms_logs')
-        .insert([{
-            company_id: cid,
-            composite_user_id: compositeUserId || null,
-            mfs_channel: paymentMethod,
-            sender_mobile: senderMobile,
-            receiver_account: receiverAccount,
-            trx_id: trxId,
-            gateway_ref: gatewayRef,
-            sms_text: smsText,
-            payment_time: payload.payment_time || null,
-            payment_date: payload.payment_date || null,
-            expected_amount: amount,
-            status,
-            verified: true
-        }])
-        .select()
-        .single();
-
-    if (smsErr) {
-        console.error('[MFS SMS LOG ERROR]:', smsErr);
-        return {
-            verified: false,
-            code: smsErr.code || 'SMS_LOG_ERROR',
-            message: `SMS লগ সংরক্ষণ ব্যর্থ (${smsErr.code || 'DB'}): ${smsErr.message}`
-        };
-    }
-
-    // ২. payment_verifications-এ upsert (duplicate trx_id হলে conflict এড়াতে)
-    if (trxId) {
-        const { error: verErr } = await supabaseServer
-            .from('payment_verifications')
-            .upsert([{
-                company_id: cid,
-                composite_user_id: compositeUserId || null,
-                payment_method: paymentMethod,
-                trx_id: trxId,
-                sender_mobile: senderMobile,
-                receiver_account: receiverAccount,
-                amount,
-                status,
-                raw_message: smsText
-            }], {
-                onConflict: 'trx_id',
-                ignoreDuplicates: false
-            });
-
-        if (verErr) {
-            console.error('[PAYMENT_VERIFICATIONS UPSERT ERROR]:', verErr);
-            return {
-                verified: false,
-                code: verErr.code || 'VERIFICATION_ERROR',
-                message: `Payment verification সংরক্ষণ ব্যর্থ (${verErr.code || 'DB'}): ${verErr.message}`
-            };
-        }
-    }
-
-    // ৩. payment_transactions-এ gateway_ref conflict এড়িয়ে insert
-    const { error: txErr } = await supabaseServer
-        .from('payment_transactions')
-        .upsert([{
-            company_id: cid,
-            composite_user_id: compositeUserId || null,
-            gateway_ref: gatewayRef,
-            payment_method: paymentMethod,
-            amount,
-            status
-        }], {
-            onConflict: 'gateway_ref',
-            ignoreDuplicates: true
-        });
-
-    if (txErr) {
-        console.error('[PAYMENT_TRANSACTIONS UPSERT ERROR]:', txErr);
-        return {
-            verified: false,
-            code: txErr.code || 'TX_ERROR',
-            message: `Transaction লগ সংরক্ষণ ব্যর্থ (${txErr.code || 'DB'}): ${txErr.message}`
-        };
-    }
+    const amount = amountMatch ? Number(amountMatch[1]) : null;
+    const balance = balanceMatch ? Number(balanceMatch[1]) : null;
+    const txnId = txnMatch ? txnMatch[1].trim().toUpperCase() : '';
+    const dateStr = dtMatch ? dtMatch[1] : '';
+    const timeStr = dtMatch ? dtMatch[2] : '';
 
     return {
-        verified: true,
-        log_id: smsLog.id,
-        trx_id: trxId,
-        gateway_ref: gatewayRef,
-        payment_method: paymentMethod,
+        direction,
+        sender_account: senderAccount,
+        receiver_account: receiverAccount,
+        amount: Number.isFinite(amount) ? amount : null,
+        txn_id: txnId,
+        balance: Number.isFinite(balance) ? balance : null,
+        date: dateStr,
+        time: timeStr,
+        datetime: dateStr && timeStr ? `${dateStr} ${timeStr}` : '',
+        valid: Boolean(direction !== 'unknown' && amount && txnId)
+    };
+}
+
+export function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expectedAmount = null) {
+    const outParsed = parseMobileBankingSms(senderSmsText);
+    const inParsed = parseMobileBankingSms(receiverSmsText);
+
+    const checks = {
+        direction_ok: outParsed.direction === 'outgoing' && inParsed.direction === 'incoming',
+        txn_match: Boolean(outParsed.txn_id && inParsed.txn_id && outParsed.txn_id === inParsed.txn_id),
+        amount_match:
+            outParsed.amount !== null &&
+            inParsed.amount !== null &&
+            Number(outParsed.amount).toFixed(2) === Number(inParsed.amount).toFixed(2),
+        datetime_match: Boolean(outParsed.datetime && inParsed.datetime && outParsed.datetime === inParsed.datetime),
+        expected_amount_match:
+            expectedAmount === null ||
+            (inParsed.amount !== null && Number(inParsed.amount).toFixed(2) === Number(expectedAmount).toFixed(2))
+    };
+
+    const score = Object.values(checks).filter(Boolean).length;
+    const status =
+        checks.direction_ok && checks.txn_match && checks.amount_match && checks.expected_amount_match
+            ? 'CROSS_MATCHED'
+            : 'MISMATCH_OR_INCOMPLETE';
+
+    return {
         status,
-        message: 'Mobile Banking SMS সাবমিট হয়েছে — Wait for Admin Approval।'
+        score,
+        checks,
+        merged_fields: {
+            sender_account: inParsed.sender_account || outParsed.sender_account || '',
+            receiver_account: outParsed.receiver_account || inParsed.receiver_account || '',
+            amount: inParsed.amount ?? outParsed.amount ?? null,
+            txn_id: inParsed.txn_id || outParsed.txn_id || '',
+            balance: inParsed.balance ?? outParsed.balance ?? null,
+            datetime: inParsed.datetime || outParsed.datetime || ''
+        },
+        outgoing: outParsed,
+        incoming: inParsed
     };
 }
