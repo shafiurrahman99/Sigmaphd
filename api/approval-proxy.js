@@ -14,6 +14,13 @@ function toPositiveInt(val) {
     return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+function toBigIntOrNull(val) {
+    const digits = String(val ?? '').trim();
+    if (!/^\d+$/.test(digits)) return null;
+    const n = Number(digits);
+    return Number.isSafeInteger(n) ? n : digits;
+}
+
 function verifySessionToken(token) {
     if (!token || typeof token !== 'string' || !token.includes('.')) return null;
     const [data, sig] = token.split('.');
@@ -197,13 +204,48 @@ async function applyValidityExtensionDirect(requestId, scopedCompanyId = null, i
 
     const { data: updatedReq, error: uErr } = await supabaseServer
         .from('validity_extension_requests')
-        .update({ status: 'Approved' })
+        .update({ status: 'Approved', approved_at: new Date().toISOString() })
         .eq('id', validRequestId)
         .select()
         .single();
     if (uErr) throw uErr;
 
     return updatedReq;
+}
+
+async function decideLotApproval(payload = {}, targetCid, isSuperAdmin = false) {
+    const lotId = String(payload.lot_id || '').trim();
+    const requestId = toPositiveInt(payload.request_id);
+    const decision = String(payload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
+    const nextStatus = decision === 'Approved' ? 'In_Stock' : 'Rejected';
+
+    let query = supabaseServer
+        .from('accounts_master')
+        .update({ status: nextStatus })
+        .eq('company_id', String(targetCid))
+        .eq('request_type', 'Lot')
+        .in('status', ['Lot_Pending', 'Pending_Approval', 'Pending']);
+
+    if (lotId) {
+        query = query.eq('lot_id', lotId);
+    } else if (requestId) {
+        query = query.eq('id', requestId);
+    } else {
+        throw new Error('lot_id অথবা request_id প্রয়োজন।');
+    }
+
+    const { data: updatedRows, error } = await query
+        .select('id, company_id, lot_id, owner_id, status, request_type');
+    if (error) throw error;
+    if (!updatedRows || updatedRows.length === 0) {
+        throw new Error('পেন্ডিং লট খুঁজে পাওয়া যায়নি বা ইতিমধ্যে প্রসেস হয়েছে।');
+    }
+
+    return {
+        lot_id: lotId || updatedRows[0].lot_id,
+        updated_count: updatedRows.length,
+        status: nextStatus
+    };
 }
 
 export default async function handler(req, res) {
@@ -234,31 +276,61 @@ export default async function handler(req, res) {
         }
 
         const isSuper = actor.role === 'SuperAdmin';
+        const valCompanyFilter = toBigIntOrNull(targetCid) ?? targetCid;
 
         switch (action) {
             case 'fetch_pending_approvals': {
-                const [licRes, valRes] = await Promise.all([
+                const [licRes, valRes, lotRes] = await Promise.all([
                     supabaseServer
                         .from('accounts_master')
                         .select('id, company_id, user_id, composite_user_id, role, status, request_type, lot_id, owner_id, buyer_name, buyer_mobile, buyer_email, coupon_code, wallet_balance, validity_days, upline_id, created_at, user_name, activated_at, validity_expires_at, pending_validity_days, validity_approval_status')
-                        .eq('company_id', targetCid)
+                        .eq('company_id', String(targetCid))
                         .eq('status', 'Pending')
+                        .neq('request_type', 'Lot')
                         .order('id', { ascending: true }),
                     supabaseServer
                         .from('validity_extension_requests')
                         .select('*')
-                        .eq('company_id', targetCid)
+                        .eq('company_id', valCompanyFilter)
                         .eq('status', 'Admin Approval')
+                        .order('id', { ascending: true }),
+                    supabaseServer
+                        .from('accounts_master')
+                        .select('id, company_id, lot_id, owner_id, user_id, user_name, status, request_type, created_at')
+                        .eq('company_id', String(targetCid))
+                        .eq('request_type', 'Lot')
+                        .in('status', ['Lot_Pending', 'Pending_Approval', 'Pending'])
                         .order('id', { ascending: true })
                 ]);
 
                 if (licRes.error) throw licRes.error;
                 if (valRes.error) throw valRes.error;
+                if (lotRes.error) throw lotRes.error;
+
+                const lotGrouped = new Map();
+                for (const row of (lotRes.data || [])) {
+                    const key = String(row.lot_id || `row_${row.id}`);
+                    const existing = lotGrouped.get(key);
+                    if (!existing) {
+                        lotGrouped.set(key, {
+                            id: row.id,
+                            lot_id: row.lot_id || key,
+                            owner_id: row.owner_id || 'N/A',
+                            company_id: row.company_id,
+                            status: row.status,
+                            created_at: row.created_at,
+                            qty: 1
+                        });
+                    } else {
+                        existing.qty += 1;
+                    }
+                }
 
                 return res.status(200).json({
                     success: true,
                     pending_licenses: licRes.data || [],
-                    pending_validity: valRes.data || []
+                    pending_validity: valRes.data || [],
+                    pending_lots: Array.from(lotGrouped.values())
                 });
             }
 
@@ -266,7 +338,7 @@ export default async function handler(req, res) {
                 const { data, error } = await supabaseServer
                     .from('accounts_master')
                     .select('id, company_id, user_id, composite_user_id, role, status, request_type, lot_id, owner_id, buyer_name, buyer_mobile, buyer_email, coupon_code, wallet_balance, validity_days, upline_id, created_at, user_name, activated_at, validity_expires_at, pending_validity_days, validity_approval_status, token_version, session_revoked_at')
-                    .eq('company_id', targetCid)
+                    .eq('company_id', String(targetCid))
                     .order('id', { ascending: true });
 
                 if (error) throw error;
@@ -278,6 +350,16 @@ export default async function handler(req, res) {
                 const decision = String(srcPayload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
                 const requestId = toPositiveInt(srcPayload.request_id);
                 const compUid = String(srcPayload.composite_user_id || '').trim();
+                const lotId = String(srcPayload.lot_id || '').trim();
+
+                if (approvalType === 'lot') {
+                    const result = await decideLotApproval(
+                        { lot_id: lotId, request_id: requestId, decision },
+                        targetCid,
+                        isSuper
+                    );
+                    return res.status(200).json({ success: true, decision, data: result });
+                }
 
                 if (approvalType === 'validity') {
                     if (!requestId) {
@@ -289,7 +371,7 @@ export default async function handler(req, res) {
                             .from('validity_extension_requests')
                             .update({ status: 'Rejected' })
                             .eq('id', requestId);
-                        if (!isSuper) rejQuery = rejQuery.eq('company_id', targetCid);
+                        if (!isSuper) rejQuery = rejQuery.eq('company_id', valCompanyFilter);
 
                         const { data: reqRow, error: rejErr } = await rejQuery.select().single();
                         if (rejErr || !reqRow) {
@@ -307,7 +389,7 @@ export default async function handler(req, res) {
 
                     const { data, error } = await supabaseServer.rpc('approve_validity_extension', {
                         p_request_id: requestId,
-                        p_company_id: targetCid,
+                        p_company_id: Number(targetCid) || targetCid,
                         p_is_super_admin: isSuper
                     });
                     if (error) {
