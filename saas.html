@@ -245,7 +245,7 @@
         </div>
     </div>
 
-    <!-- MAIN WRAPPER CONTAINER (Screen 2: Portal Gateway after Authentication) -->
+    <!-- MAIN WRAPPER CONTAINER -->
     <div id="sigmaMainWrapper" class="hidden w-full max-w-5xl bg-white/95 backdrop-blur-md shadow-2xl rounded-xl border border-gray-400 flex flex-col min-h-[94vh] relative overflow-hidden fade-in">
 
         <!-- HEADER -->
@@ -273,7 +273,7 @@
                 </div>
             </div>
 
-            <!-- COMPANY NAVIGATION BAR (101 COMPANY HYPERLINK) -->
+            <!-- COMPANY NAVIGATION BAR -->
             <nav id="companyNavigationBar" aria-label="Company Navigation Bar" class="mt-2.5 bg-slate-900 text-white rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 border border-slate-700 shadow-sm text-xs">
                 <div class="flex items-center gap-2 flex-wrap">
                     <span class="text-amber-300 font-bold flex items-center gap-1.5">
@@ -540,7 +540,7 @@
 
             </div>
 
-            <!-- 5. BLOCK-BASED COMPANY MODULE WORKSPACE (101 COMPANY TARGET) -->
+            <!-- 5. BLOCK-BASED COMPANY MODULE WORKSPACE -->
             <div id="companyApprovalView" class="hidden space-y-4 fade-in w-full">
                 <div class="bg-sigmaNavy text-white rounded-xl p-3.5 shadow-lg border border-emerald-500/40 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                     <div class="flex items-center gap-3">
@@ -573,6 +573,9 @@
                     <button type="button" id="navBtnBlockLicense" onclick="navigateToCompanyModule('license')" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-950 font-extrabold border border-emerald-300 transition">
                         <i class="fa-solid fa-user-plus"></i> নতুন লাইসেন্স অ্যাপ্রুভাল (<span id="navCountLicense">0</span>)
                     </button>
+                    <button type="button" id="navBtnBlockLot" onclick="navigateToCompanyModule('lot')" class="px-3 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-950 font-extrabold border border-purple-300 transition">
+                        <i class="fa-solid fa-boxes-stacked"></i> লট অ্যাপ্রুভাল (<span id="navCountLot">0</span>)
+                    </button>
                     <button type="button" id="navBtnBlockAccounts" onclick="navigateToCompanyModule('accounts')" class="px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-950 font-extrabold border border-blue-300 transition">
                         <i class="fa-solid fa-users-gear"></i> কোম্পানি অ্যাকাউন্ট (<span id="navCountAccounts">0</span>)
                     </button>
@@ -583,8 +586,8 @@
 
                 <div id="approvalActionStatusBar" class="hidden p-2.5 rounded-lg text-xs font-bold"></div>
 
-                <!-- 4 CLICKABLE BLOCKS GRID -->
-                <div id="companyBlocksGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <!-- 5 CLICKABLE BLOCKS GRID -->
+                <div id="companyBlocksGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     <div role="button" tabindex="0" onclick="navigateToCompanyModule('validity')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('validity');}" class="cursor-pointer bg-white/95 hover:bg-amber-50/80 rounded-2xl p-5 shadow-lg border-2 border-amber-300 hover:border-amber-500 transition flex flex-col justify-between gap-3">
                         <div class="flex items-start justify-between gap-2">
                             <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg font-bold">
@@ -618,6 +621,25 @@
                             <p class="text-[11px] text-gray-600 mt-0.5 font-mono">approval-proxy → Pending</p>
                         </div>
                         <div class="text-xs font-extrabold text-emerald-700 flex items-center justify-between pt-2 border-t border-emerald-100">
+                            <span>মডিউলে যান</span>
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </div>
+                    </div>
+
+                    <div role="button" tabindex="0" onclick="navigateToCompanyModule('lot')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateToCompanyModule('lot');}" class="cursor-pointer bg-white/95 hover:bg-purple-50/80 rounded-2xl p-5 shadow-lg border-2 border-purple-300 hover:border-purple-500 transition flex flex-col justify-between gap-3">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="w-11 h-11 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center text-lg font-bold">
+                                <i class="fa-solid fa-boxes-stacked"></i>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full bg-purple-700 text-white font-mono font-extrabold text-xs">
+                                Pending: <span id="blockBadgeLot">0</span>
+                            </span>
+                        </div>
+                        <div>
+                            <h4 id="blockCardLotTitle" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — বাই লট অ্যাপ্রুভাল</h4>
+                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">approval-proxy → Lot_Pending → In_Stock</p>
+                        </div>
+                        <div class="text-xs font-extrabold text-purple-700 flex items-center justify-between pt-2 border-t border-purple-100">
                             <span>মডিউলে যান</span>
                             <i class="fa-solid fa-arrow-right"></i>
                         </div>
@@ -679,7 +701,7 @@
                                 <tr>
                                     <th class="p-2.5">Composite User ID</th>
                                     <th class="p-2.5">User Name</th>
-                                    <th class="p-2.5">Security</th>
+                                    <th class="p-2.5">Days</th>
                                     <th class="p-2.5">Email Address</th>
                                     <th class="p-2.5">Mobile Number</th>
                                     <th class="p-2.5">Approval</th>
@@ -724,7 +746,37 @@
                     </div>
                 </section>
 
-                <!-- MODULE VIEW 3: COMPANY ACCOUNTS & NETWORK VISIBILITY -->
+                <!-- MODULE VIEW 3: BUY LOT APPROVAL -->
+                <section id="modulePanelLot" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-purple-300 space-y-3 text-xs fade-in">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                        <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
+                            <i class="fa-solid fa-boxes-stacked text-purple-700"></i>
+                            <span id="headerLotTitle">101 কোম্পানি — বাই লট অ্যাপ্রুভাল</span>
+                        </h4>
+                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
+                            <i class="fa-solid fa-border-all"></i> সব ব্লকে ফিরুন
+                        </button>
+                    </div>
+                    <div class="overflow-x-auto custom-scrollbar">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead class="bg-sigmaNavy text-white text-[11px]">
+                                <tr>
+                                    <th class="p-2.5">Lot ID</th>
+                                    <th class="p-2.5">Owner ID</th>
+                                    <th class="p-2.5">Qty</th>
+                                    <th class="p-2.5">Status</th>
+                                    <th class="p-2.5">Approval</th>
+                                    <th class="p-2.5 text-right">Save</th>
+                                </tr>
+                            </thead>
+                            <tbody id="lotApprovalsTableBody" class="divide-y divide-gray-200">
+                                <tr><td colspan="6" class="p-4 text-center text-gray-500">লট রিকোয়েস্ট লোড হচ্ছে...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <!-- MODULE VIEW 4: COMPANY ACCOUNTS & NETWORK VISIBILITY -->
                 <section id="modulePanelAccounts" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-blue-300 space-y-3 text-xs fade-in">
                     <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                         <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
@@ -754,7 +806,7 @@
                     </div>
                 </section>
 
-                <!-- MODULE VIEW 4: FORUM CHAT & CONVERSATION -->
+                <!-- MODULE VIEW 5: FORUM CHAT & CONVERSATION -->
                 <section id="modulePanelChat" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-indigo-300 space-y-3 text-xs fade-in">
                     <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                         <div class="flex items-center gap-2 flex-wrap">
@@ -850,6 +902,7 @@
         let activeCompanyModule = 'blocks';
         let validityApprovalsList = [];
         let licenseApprovalsList = [];
+        let lotApprovalsList = [];
         let companyAccountsList = [];
         let activeWorkspaceChatChannel = 'Public_Forum';
         let activeWorkspaceChatHistory = [];
@@ -943,11 +996,11 @@
                 decision === 'Approved' ? 'bg-emerald-100' : 'bg-amber-100',
                 decision === 'Approved' ? 'text-emerald-900' : 'text-amber-900'
             );
-            const safeUser = escapeHtml(item.userName || item.compositeUserId);
+            const safeUser = escapeHtml(item.lotId || item.userName || item.compositeUserId);
             const openAppLink = decision === 'Approved'
                 ? ` — <a href="./index.html" target="_blank" rel="noopener noreferrer" class="underline font-extrabold text-emerald-950">মূল অ্যাপ ওপেন করুন (${safeUser})</a>`
                 : '';
-            bar.innerHTML = `✓ ${escapeHtml(item.compositeUserId)} (${safeUser}) — ${escapeHtml(decision)} Saved!${openAppLink}`;
+            bar.innerHTML = `✓ ${safeUser} — ${escapeHtml(decision)} Saved!${openAppLink}`;
         }
 
         function updateModuleCounts() {
@@ -956,6 +1009,8 @@
                 navCountValidity: String(validityApprovalsList.length),
                 blockBadgeLicense: String(licenseApprovalsList.length),
                 navCountLicense: String(licenseApprovalsList.length),
+                blockBadgeLot: String(lotApprovalsList.length),
+                navCountLot: String(lotApprovalsList.length),
                 blockBadgeAccounts: String(companyAccountsList.length),
                 navCountAccounts: String(companyAccountsList.length)
             };
@@ -970,18 +1025,20 @@
             document.getElementById('companyBlocksGrid')?.classList.remove('hidden');
             document.getElementById('modulePanelValidity')?.classList.add('hidden');
             document.getElementById('modulePanelLicense')?.classList.add('hidden');
+            document.getElementById('modulePanelLot')?.classList.add('hidden');
             document.getElementById('modulePanelAccounts')?.classList.add('hidden');
             document.getElementById('modulePanelChat')?.classList.add('hidden');
         }
 
         function navigateToCompanyModule(moduleKey) {
-            const validKeys = ['validity', 'license', 'accounts', 'chat'];
+            const validKeys = ['validity', 'license', 'lot', 'accounts', 'chat'];
             const target = validKeys.includes(moduleKey) ? moduleKey : 'blocks';
             activeCompanyModule = target;
 
             document.getElementById('companyBlocksGrid')?.classList.add('hidden');
             document.getElementById('modulePanelValidity')?.classList.toggle('hidden', target !== 'validity');
             document.getElementById('modulePanelLicense')?.classList.toggle('hidden', target !== 'license');
+            document.getElementById('modulePanelLot')?.classList.toggle('hidden', target !== 'lot');
             document.getElementById('modulePanelAccounts')?.classList.toggle('hidden', target !== 'accounts');
             document.getElementById('modulePanelChat')?.classList.toggle('hidden', target !== 'chat');
 
@@ -1039,11 +1096,13 @@
 
             document.getElementById('blockCard1Title').textContent = `${compName} — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল`;
             document.getElementById('blockCard2Title').textContent = `${compName} — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট`;
+            document.getElementById('blockCardLotTitle').textContent = `${compName} — বাই লট অ্যাপ্রুভাল`;
             document.getElementById('blockCard3Title').textContent = `${compName} — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট`;
             document.getElementById('blockCard4Title').textContent = `${compName} — ফোরাম চ্যাট ও কনভারসেশন`;
 
             document.getElementById('header1ValidityTitle').textContent = `${compName} — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল`;
             document.getElementById('header2LicenseTitle').textContent = `${compName} — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট অ্যাপ্রুভাল`;
+            document.getElementById('headerLotTitle').textContent = `${compName} — বাই লট অ্যাপ্রুভাল`;
             document.getElementById('header3AccountsTitle').textContent = `${compName} — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট`;
             document.getElementById('header4ChatTitle').textContent = `${compName} — ফোরাম চ্যাট ও কনভারসেশন`;
 
@@ -1077,11 +1136,14 @@
         async function loadValidityAndLicenseApprovals() {
             const valBody = document.getElementById('validityApprovalsTableBody');
             const licBody = document.getElementById('licenseApprovalsTableBody');
+            const lotBody = document.getElementById('lotApprovalsTableBody');
             if (valBody) valBody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">ভ্যালিডিটি রিকোয়েস্ট লোড হচ্ছে...</td></tr>`;
             if (licBody) licBody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">লাইসেন্স রিকোয়েস্ট লোড হচ্ছে...</td></tr>`;
+            if (lotBody) lotBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">লট রিকোয়েস্ট লোড হচ্ছে...</td></tr>`;
 
             let valRows = [];
             let licRows = [];
+            let lotRows = [];
 
             try {
                 const res = await callApprovalProxy('fetch_pending_approvals', {
@@ -1103,9 +1165,20 @@
                     requestId: reqItem.id,
                     compositeUserId: reqItem.composite_user_id || `${activeApprovalCompanyId}_${reqItem.user_id || 'user'}`,
                     userName: reqItem.user_name || reqItem.user_id || reqItem.buyer_name || 'N/A',
+                    days: `${Number(reqItem.days_requested || 30)} Days`,
                     email: reqItem.buyer_email || reqItem.email || 'N/A',
                     mobile: reqItem.buyer_mobile || reqItem.mobile || 'N/A',
                     created_at: reqItem.created_at || reqItem.id || idx
+                }));
+
+                lotRows = (res?.pending_lots || []).map((lotItem, idx) => ({
+                    rowKey: `lot_${lotItem.id || idx}`,
+                    requestId: lotItem.id,
+                    lotId: lotItem.lot_id || `LOT_${lotItem.id || idx}`,
+                    ownerId: lotItem.owner_id || 'N/A',
+                    qty: Number(lotItem.qty || 1),
+                    status: lotItem.status || 'Lot_Pending',
+                    created_at: lotItem.created_at || lotItem.id || idx
                 }));
             } catch (err) {
                 setApprovalBanner(`পেন্ডিং রিকোয়েস্ট লোড হয়নি: ${err.message}`, 'error');
@@ -1113,13 +1186,16 @@
 
             valRows.sort((a, b) => toDateSortValue(a) - toDateSortValue(b));
             licRows.sort((a, b) => toDateSortValue(a) - toDateSortValue(b));
+            lotRows.sort((a, b) => toDateSortValue(a) - toDateSortValue(b));
 
             validityApprovalsList = valRows;
             licenseApprovalsList = licRows;
+            lotApprovalsList = lotRows;
             updateModuleCounts();
 
             renderApprovalRowsToBody('validityApprovalsTableBody', validityApprovalsList, 'val', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো ভ্যালিডিটি অ্যাপ্রুভাল পেন্ডিং নেই।`);
             renderApprovalRowsToBody('licenseApprovalsTableBody', licenseApprovalsList, 'lic', `কোম্পানি ${activeApprovalCompanyId}-এর কোনো নতুন লাইসেন্স/ইউজার রিকোয়েস্ট পেন্ডিং নেই।`);
+            renderLotApprovalRows();
         }
 
         async function loadCompanyAccountsOverview() {
@@ -1167,11 +1243,12 @@
 
             tbody.innerHTML = list.map((item, index) => {
                 const selectId = `${prefix}_approval_select_${index}`;
+                const midCol = prefix === 'val' ? escapeHtml(item.days || '30 Days') : 'Protected';
                 return `
                     <tr class="hover:bg-slate-50">
                         <td class="p-2.5 font-mono font-bold text-sigmaNavy">${escapeHtml(item.compositeUserId)}</td>
                         <td class="p-2.5 font-semibold text-gray-800">${escapeHtml(item.userName)}</td>
-                        <td class="p-2.5 font-mono text-slate-500">Protected</td>
+                        <td class="p-2.5 font-mono text-slate-600">${midCol}</td>
                         <td class="p-2.5 font-mono text-gray-700">${escapeHtml(item.email)}</td>
                         <td class="p-2.5 font-mono text-gray-700">${escapeHtml(item.mobile)}</td>
                         <td class="p-2.5">
@@ -1191,23 +1268,60 @@
             }).join('');
         }
 
+        function renderLotApprovalRows() {
+            const tbody = document.getElementById('lotApprovalsTableBody');
+            if (!tbody) return;
+
+            if (!lotApprovalsList.length) {
+                tbody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোম্পানি ${escapeHtml(activeApprovalCompanyId)}-এর কোনো বাই লট অ্যাপ্রুভাল পেন্ডিং নেই।</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = lotApprovalsList.map((item, index) => {
+                const selectId = `lot_approval_select_${index}`;
+                return `
+                    <tr class="hover:bg-slate-50">
+                        <td class="p-2.5 font-mono font-bold text-purple-900">${escapeHtml(item.lotId)}</td>
+                        <td class="p-2.5 font-mono text-gray-800">${escapeHtml(item.ownerId)}</td>
+                        <td class="p-2.5 font-mono font-bold text-sigmaNavy">${escapeHtml(String(item.qty))}</td>
+                        <td class="p-2.5 font-bold text-amber-700">${escapeHtml(item.status)}</td>
+                        <td class="p-2.5">
+                            <select id="${selectId}" class="border border-slate-300 bg-white text-slate-900 font-bold rounded px-2 py-1 text-xs">
+                                <option value="Pending" selected>Pending</option>
+                                <option value="Approved">Approved</option>
+                                <option value="Rejected">Rejected</option>
+                            </select>
+                        </td>
+                        <td class="p-2.5 text-right">
+                            <button type="button" onclick="saveApprovalRow('lot', ${index})" class="px-3 py-1.5 bg-gradient-to-r from-purple-700 to-indigo-700 hover:opacity-95 text-white font-bold rounded-lg shadow text-xs">
+                                <i class="fa-solid fa-floppy-disk"></i> Save
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
         async function saveApprovalRow(prefix, index) {
-            const sourceList = prefix === 'val' ? validityApprovalsList : licenseApprovalsList;
+            const sourceList = prefix === 'val'
+                ? validityApprovalsList
+                : (prefix === 'lot' ? lotApprovalsList : licenseApprovalsList);
             const item = sourceList[index];
             if (!item) return;
 
             const selectedVal = document.getElementById(`${prefix}_approval_select_${index}`)?.value || 'Pending';
             if (selectedVal === 'Pending') {
-                setApprovalBanner(`⚠ আগে ${item.compositeUserId}-এর জন্য Approved অথবা Rejected সিলেক্ট করুন।`, 'warn');
+                setApprovalBanner(`⚠ আগে ${item.lotId || item.compositeUserId}-এর জন্য Approved অথবা Rejected সিলেক্ট করুন।`, 'warn');
                 return;
             }
 
             const decision = selectedVal === 'Rejected' ? 'Rejected' : 'Approved';
             try {
                 await callApprovalProxy('decide_pending_approval', {
-                    approval_type: prefix === 'val' ? 'validity' : 'license',
+                    approval_type: prefix === 'val' ? 'validity' : (prefix === 'lot' ? 'lot' : 'license'),
                     request_id: item.requestId,
-                    composite_user_id: item.compositeUserId,
+                    lot_id: item.lotId || undefined,
+                    composite_user_id: item.compositeUserId || undefined,
                     decision,
                     company_id: activeApprovalCompanyId
                 }, activeApprovalCompanyId);
