@@ -178,10 +178,12 @@ async function getAuthorizedAdmin(req, body, payload) {
 }
 
 async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
+    const incomingAmount = Number(incoming?.amount);
     const fallback = {
         status: 'PENDING_OUTGOING',
         score: 0,
         matched_outgoing_id: null,
+        expected_amount: Number.isFinite(incomingAmount) ? incomingAmount : null,
         amount_match: false,
         channel_match: false,
         sender_match: false,
@@ -206,9 +208,13 @@ async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
 
     const out = outgoingRows[0];
     const outAmt = Number(out.amount);
-    const inAmt = Number(incoming.amount);
-    const amountMatch = Number.isFinite(outAmt) && Number.isFinite(inAmt) && Math.abs(outAmt - inAmt) < 0.01;
-    const channelMatch = String(out.mfs_channel || '').toLowerCase() === String(incoming.channel || '').toLowerCase();
+    const expectedAmount = Number.isFinite(outAmt) ? outAmt : incomingAmount;
+    const amountMatch =
+        Number.isFinite(outAmt) &&
+        Number.isFinite(incomingAmount) &&
+        Math.abs(outAmt - incomingAmount) < 0.01;
+    const channelMatch =
+        String(out.mfs_channel || '').toLowerCase() === String(incoming.channel || '').toLowerCase();
     const senderMatch =
         !incoming.sender_account ||
         !out.sender_account ||
@@ -224,6 +230,7 @@ async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
         status: amountMatch && channelMatch ? 'CROSS_MATCHED' : 'AMOUNT_MISMATCH',
         score,
         matched_outgoing_id: out.id,
+        expected_amount: expectedAmount,
         amount_match: amountMatch,
         channel_match: channelMatch,
         sender_match: senderMatch,
@@ -258,6 +265,7 @@ async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
 
     const record = {
         ...incoming,
+        expected_amount: crossCheck.expected_amount,
         cross_check_status: crossCheck.status,
         cross_check_score: crossCheck.score,
         matched_outgoing_id: crossCheck.matched_outgoing_id,
@@ -293,20 +301,34 @@ async function decideIncomingPaymentSms(targetCid, payload = {}, actor = null) {
     const actorTag = actor?.composite_user_id || actor?.user_id || 'admin';
 
     if (decision === 'Approved') {
+        let expectedAmount = Number(row.expected_amount ?? row.amount);
+        if (row.matched_outgoing_id) {
+            const { data: outRow } = await supabaseServer
+                .from('payment_submissions')
+                .select('amount')
+                .eq('id', row.matched_outgoing_id)
+                .maybeSingle();
+            if (outRow && Number.isFinite(Number(outRow.amount))) {
+                expectedAmount = Number(outRow.amount);
+            }
+        }
+
         const { error: consumeErr } = await supabaseServer.from('payment_consumptions').insert({
             company_id: String(targetCid),
-            txn_id: row.txn_id,
+            composite_user_id: null,
+            context_type: `incoming_sms_${row.mfs_channel}`,
             gateway_ref: row.txn_id,
-            mfs_channel: row.mfs_channel,
-            amount: row.amount,
-            source_inbox_id: row.id,
-            consumed_by: actorTag,
+            expected_amount: expectedAmount,
+            verified_amount: Number(row.amount),
+            cross_check_status: row.cross_check_status || 'PENDING_OUTGOING',
+            status: 'CONSUMED',
             consumed_at: new Date().toISOString()
         });
 
         if (consumeErr && consumeErr.code === '23505') {
-            throw new Error(`TxnID ${row.txn_id} ইতিমধ্যে ব্যবহৃত/কনজিউমড হয়েছে।`);
+            throw new Error(`gateway_ref ${row.txn_id} ইতিমধ্যে ব্যবহৃত/কনজিউমড হয়েছে।`);
         }
+        if (consumeErr) throw consumeErr;
 
         const { error: rpcErr } = await supabaseServer.rpc('consume_incoming_payment_approval', {
             p_company_id: String(targetCid),
