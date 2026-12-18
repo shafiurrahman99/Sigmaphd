@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { verifyAndConsumeGatewayPayment } from './payment-gateway.js';
+import { consumeMobileBankingSmsPayment } from './mobile-banking-handler.js';
 import {
     sendNewLicenseEmail,
     sendNewLotEmail,
@@ -306,6 +307,81 @@ function sanitizeChatMessage(rawMessage) {
         .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
         .replace(/[<>]/g, '')
         .trim();
+}
+
+function isMobileBankingRequest(srcPayload = {}) {
+    const method = String(srcPayload.payment_method || '').trim().toLowerCase();
+    if (method.includes('mobile banking') || method.includes('mfs') || method.includes('sms')) {
+        return true;
+    }
+    return Boolean(
+        srcPayload.mobile_banking ||
+        srcPayload.mfs_channel ||
+        srcPayload.sender_mobile ||
+        srcPayload.sender_account ||
+        srcPayload.sms_text
+    );
+}
+
+async function processFlowPayment({
+    srcPayload = {},
+    expectedAmount,
+    companyId,
+    compositeUserId = null,
+    contextType
+}) {
+    if (isMobileBankingRequest(srcPayload)) {
+        const mfsInfo = await consumeMobileBankingSmsPayment({
+            supabaseServer,
+            payload: srcPayload,
+            expectedAmount,
+            companyId,
+            compositeUserId
+        });
+        if (!mfsInfo.verified) {
+            return {
+                ok: false,
+                message: mfsInfo.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
+            };
+        }
+        return {
+            ok: true,
+            paymentMethod: 'Payment by Mobile Banking',
+            gatewayRef: mfsInfo.gateway_ref,
+            gatewayInfo: mfsInfo
+        };
+    }
+
+    const incomingRef = String(srcPayload.gateway_ref || srcPayload.trx_id || '').trim();
+    if (!incomingRef) {
+        return {
+            ok: false,
+            message: 'Payment by Mobile Banking (TrxID / SMS) অথবা Payment Gateway reference প্রয়োজন।'
+        };
+    }
+
+    const gatewayInfo = await verifyAndConsumeGatewayPayment({
+        supabaseServer,
+        gatewayRef: incomingRef,
+        expectedAmount,
+        companyId,
+        compositeUserId,
+        contextType
+    });
+
+    if (!gatewayInfo.verified) {
+        return {
+            ok: false,
+            message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।'
+        };
+    }
+
+    return {
+        ok: true,
+        paymentMethod: 'Online Payment Gateway',
+        gatewayRef: gatewayInfo.gateway_ref,
+        gatewayInfo
+    };
 }
 
 function signSessionToken(payloadObj) {
@@ -1273,6 +1349,7 @@ export default async function handler(req, res) {
                     open_validity_modal: true,
                     modal_type: meta.modalType,
                     modal_action: 'OPEN_EXTEND_VALIDITY_MODAL',
+                    payment_method: 'Payment by Mobile Banking',
                     expired: meta.isExpired,
                     awaiting_validity_approval: meta.awaitingApproval,
                     pending_validity_days: meta.pendingDays,
@@ -1623,7 +1700,8 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     pricing_config: pricing,
-                    summary: { ...summary, walletBalance: roundMoney(actor.wallet_balance || 0), payment_method: 'Online Payment Gateway' }
+                    mobile_banking_modal_action: 'OPEN_MOBILE_BANKING_SMS_MODAL',
+                    summary: { ...summary, walletBalance: roundMoney(actor.wallet_balance || 0), payment_method: 'Payment by Mobile Banking' }
                 });
             }
 
@@ -1632,25 +1710,21 @@ export default async function handler(req, res) {
                 const lotId = String(srcPayload.lot_id || '').trim();
                 if (!lotId) return res.status(400).json({ success: false, message: 'Lot ID প্রয়োজন।' });
 
-                const incomingRef = String(srcPayload.gateway_ref || srcPayload.trx_id || '').trim();
-                if (!incomingRef) return res.status(400).json({ success: false, message: 'Online Payment Gateway reference প্রয়োজন।' });
-
                 const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
                 const useWallet = Boolean(srcPayload.use_coupon_wallet);
                 const currentWallet = Number(actor.wallet_balance || 0);
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
-                const gatewayInfo = await verifyAndConsumeGatewayPayment({
-                    supabaseServer,
-                    gatewayRef: incomingRef,
+                const payRes = await processFlowPayment({
+                    srcPayload,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
                     compositeUserId: compUserId,
                     contextType: 'BUY_LOT'
                 });
-                if (!gatewayInfo.verified) {
-                    return res.status(400).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                if (!payRes.ok) {
+                    return res.status(400).json({ success: false, message: payRes.message });
                 }
 
                 let nextWalletBal = roundMoney(currentWallet);
@@ -1707,9 +1781,10 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     gateway_success: true,
-                    message: 'Online Payment Gateway Success — Lot submitted for admin approval.',
-                    summary: { ...calc, walletBalance: nextWalletBal },
-                    gateway: gatewayInfo,
+                    payment_method: payRes.paymentMethod,
+                    message: `${payRes.paymentMethod} — Lot submitted for admin approval.`,
+                    summary: { ...calc, walletBalance: nextWalletBal, payment_method: payRes.paymentMethod },
+                    gateway: payRes.gatewayInfo,
                     created_count: finalSubAccounts.length,
                     data: finalSubAccounts
                 });
@@ -1762,7 +1837,12 @@ export default async function handler(req, res) {
                 const cid = String(company_id || '101');
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
-                return res.status(200).json({ success: true, pricing_config: pricing, summary: { ...summary, payment_method: 'Online Payment Gateway' } });
+                return res.status(200).json({
+                    success: true,
+                    pricing_config: pricing,
+                    mobile_banking_modal_action: 'OPEN_MOBILE_BANKING_SMS_MODAL',
+                    summary: { ...summary, payment_method: 'Payment by Mobile Banking' }
+                });
             }
 
             case 'register_new_license': {
@@ -1773,23 +1853,19 @@ export default async function handler(req, res) {
                     return res.status(400).json({ success: false, message: 'নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।' });
                 }
 
-                const incomingRef = String(srcPayload.gateway_ref || srcPayload.trx_id || '').trim();
-                if (!incomingRef) return res.status(400).json({ success: false, message: 'Online Payment Gateway reference প্রয়োজন।' });
-
                 const cid = String(company_id || '101');
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
 
-                const gatewayInfo = await verifyAndConsumeGatewayPayment({
-                    supabaseServer,
-                    gatewayRef: incomingRef,
+                const payRes = await processFlowPayment({
+                    srcPayload,
                     expectedAmount: summary.payableAmount,
                     companyId: cid,
                     compositeUserId: null,
                     contextType: 'NEW_LICENSE'
                 });
-                if (!gatewayInfo.verified) {
-                    return res.status(400).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                if (!payRes.ok) {
+                    return res.status(400).json({ success: false, message: payRes.message });
                 }
 
                 const adminId = `${cid}_admin`;
@@ -1832,7 +1908,8 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     gateway_success: true,
-                    message: 'Online Payment Gateway Success — Single license request submitted.',
+                    payment_method: payRes.paymentMethod,
+                    message: `${payRes.paymentMethod} — Single license request submitted.`,
                     data: createdRow,
                     processed_account: {
                         user_id: createdRow?.user_id || generatedUserId,
@@ -1841,8 +1918,8 @@ export default async function handler(req, res) {
                         status: createdRow?.status || 'Pending',
                         request_type: 'Single'
                     },
-                    summary,
-                    gateway: gatewayInfo
+                    summary: { ...summary, payment_method: payRes.paymentMethod },
+                    gateway: payRes.gatewayInfo
                 });
             }
 
@@ -1854,12 +1931,13 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     pricing_config: pricing,
+                    mobile_banking_modal_action: 'OPEN_MOBILE_BANKING_SMS_MODAL',
                     summary: {
                         ...summary,
                         walletBalance: roundMoney(walletBalance),
                         pendingDays: Number(actor.pending_validity_days || 0),
                         approvalStatus: actor.validity_approval_status || 'NONE',
-                        payment_method: 'Online Payment Gateway'
+                        payment_method: 'Payment by Mobile Banking'
                     }
                 });
             }
@@ -1872,19 +1950,15 @@ export default async function handler(req, res) {
                 const calc = calculateValidityWithRules(srcPayload.items || [], pricing, useWallet, walletBalance);
                 if (calc.totalDays <= 0) return res.status(400).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
 
-                const incomingRef = String(srcPayload.gateway_ref || srcPayload.trx_id || '').trim();
-                if (!incomingRef) return res.status(400).json({ success: false, message: 'Online Payment Gateway reference প্রয়োজন।' });
-
-                const gatewayInfo = await verifyAndConsumeGatewayPayment({
-                    supabaseServer,
-                    gatewayRef: incomingRef,
+                const payRes = await processFlowPayment({
+                    srcPayload,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
                     compositeUserId: compUserId,
                     contextType: 'BUY_VALIDITY'
                 });
-                if (!gatewayInfo.verified) {
-                    return res.status(400).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                if (!payRes.ok) {
+                    return res.status(400).json({ success: false, message: payRes.message });
                 }
 
                 let nextWalletBal = roundMoney(walletBalance);
@@ -1911,8 +1985,8 @@ export default async function handler(req, res) {
                     wallet_deducted: calc.walletDeducted,
                     payable_amount: calc.payableAmount,
                     use_coupon_wallet: useWallet,
-                    trx_id: gatewayInfo.gateway_ref,
-                    payment_method: 'Online Payment Gateway',
+                    trx_id: payRes.gatewayRef,
+                    payment_method: payRes.paymentMethod,
                     status: 'Admin Approval'
                 }).select().single();
                 if (reqErr) throw reqErr;
@@ -1925,12 +1999,13 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     gateway_success: true,
+                    payment_method: payRes.paymentMethod,
                     request: reqRow,
-                    gateway: gatewayInfo,
+                    gateway: payRes.gatewayInfo,
                     awaiting_validity_approval: true,
                     open_validity_modal: true,
                     modal_type: 'approval_wait',
-                    summary: { ...calc, walletBalance: nextWalletBal, pendingDays: nextPendingDays, approvalStatus: 'Admin Approval' }
+                    summary: { ...calc, walletBalance: nextWalletBal, pendingDays: nextPendingDays, approvalStatus: 'Admin Approval', payment_method: payRes.paymentMethod }
                 });
             }
 
