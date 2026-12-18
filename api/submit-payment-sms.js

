@@ -3,7 +3,8 @@ import crypto from "crypto";
 const DEFAULT_RECEIVERS = {
   bkash: normalizeMobile(process.env.RECEIVER_BKASH || "01818589423"),
   nagad: normalizeMobile(process.env.RECEIVER_NAGAD || "01818589423"),
-  rocket: normalizeMobile(process.env.RECEIVER_ROCKET || "01818589423")
+  rocket: normalizeMobile(process.env.RECEIVER_ROCKET || "01818589423"),
+  upay: normalizeMobile(process.env.RECEIVER_UPAY || "01818589423")
 };
 
 function normalizeMobile(raw) {
@@ -25,6 +26,7 @@ function normalizeAmount(val) {
 
 function detectChannel(senderId = "", text = "") {
   const combined = `${senderId || ""} ${text || ""}`.toLowerCase();
+  if (combined.includes("upay")) return "upay";
   if (combined.includes("nagad") || combined.includes("uddokta")) return "nagad";
   if (
     combined.includes("rocket") ||
@@ -78,7 +80,15 @@ function cleanTimeValue(rawTime) {
   if (!rawTime) return null;
   const s = String(rawTime).trim();
   if (!s || s.toUpperCase() === "N/A") return null;
-  return s;
+  const match = s.match(/^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?$/i);
+  if (!match) return null;
+  let hours = Number(match[1]);
+  const minutes = match[2];
+  const seconds = match[3] || "00";
+  const period = (match[4] || "").toUpperCase();
+  if (period === "PM" && hours < 12) hours += 12;
+  if (period === "AM" && hours === 12) hours = 0;
+  return `${String(hours).padStart(2, "0")}:${minutes}:${seconds}`;
 }
 
 function parseSenderSms(message = "", fallbackSender = "") {
@@ -218,14 +228,18 @@ export default async function handler(req, res) {
 
   try {
     const body = parseJsonBody(req.body);
-    const rawMessage = body.message || body.sms || body.text || "";
+    const rawMessage = body.message || body.sms || body.text || body.sms_text || "";
     const fallbackSender =
-      body.sender_account || body.senderAccount || body.dbFields?.sender_account || "";
+      body.sender_mobile ||
+      body.sender_account ||
+      body.senderAccount ||
+      body.dbFields?.sender_account ||
+      "";
 
     const parsed = parseSenderSms(rawMessage, fallbackSender);
 
     const trx_id = String(
-      body.trx_id || body.trxId || body.dbFields?.trx_id || parsed.trx_id || ""
+      body.trx_id || body.trxId || body.gateway_ref || body.dbFields?.trx_id || parsed.trx_id || ""
     )
       .trim()
       .toUpperCase();
@@ -239,12 +253,16 @@ export default async function handler(req, res) {
       });
     }
 
-    const payment_method = String(
+    const rawChannel =
+      body.mfs_channel ||
       body.payment_method ||
-        body.sender ||
-        detectChannel(body.sender || body.payment_method || "", rawMessage) ||
-        "bkash"
-    )
+      body.sender ||
+      detectChannel(body.sender || body.payment_method || "", rawMessage) ||
+      "bkash";
+
+    const payment_method = String(rawChannel)
+      .replace(/^payment by mobile banking\s*\(?/i, "")
+      .replace(/\)+$/g, "")
       .trim()
       .toLowerCase();
 
@@ -261,7 +279,9 @@ export default async function handler(req, res) {
     const rawAmount =
       body.amount !== undefined && body.amount !== null && body.amount !== ""
         ? body.amount
-        : parsed.amount;
+        : body.net_payable !== undefined && body.net_payable !== null && body.net_payable !== ""
+          ? body.net_payable
+          : parsed.amount;
     const amount = normalizeAmount(rawAmount);
 
     const sending_date = toPgDate(
