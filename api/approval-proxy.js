@@ -21,6 +21,73 @@ function toBigIntOrNull(val) {
     return Number.isSafeInteger(n) ? n : digits;
 }
 
+function normalizeTxnId(raw) {
+    return String(raw || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '')
+        .slice(0, 40);
+}
+
+function normalizePhone(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.startsWith('880') && digits.length === 13) return digits.slice(2);
+    return digits.slice(-11);
+}
+
+function detectMfsChannel(text, fallback = 'nagad') {
+    const t = String(text || '');
+    if (/\bbkash\b/i.test(t)) return 'bkash';
+    if (/\bnagad\b/i.test(t)) return 'nagad';
+    if (/\brocket\b|\bnexuspay\b|\b16216\b/i.test(t)) return 'rocket';
+    const fb = String(fallback || '').toLowerCase();
+    return ['bkash', 'nagad', 'rocket'].includes(fb) ? fb : 'nagad';
+}
+
+function parseIncomingSms(rawText, fallbackChannel = 'nagad') {
+    const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+    const channel = detectMfsChannel(clean, fallbackChannel);
+
+    const fromMatch = clean.match(
+        /\b(?:from|sender|a\/c)\s*[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
+    );
+    const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    const trxMatch = clean.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
+    const dtMatch = clean.match(
+        /(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?:\s+[01]?\d:[0-5]\d(?::[0-5]\d)?(?:\s*(?:AM|PM))?)?)/i
+    );
+
+    return {
+        channel,
+        sender_account: fromMatch ? normalizePhone(fromMatch[1]) : '',
+        amount: amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null,
+        txn_id: trxMatch ? normalizeTxnId(trxMatch[1]) : '',
+        payment_datetime: dtMatch ? dtMatch[1].trim() : null
+    };
+}
+
+function parseTimestampMs(input) {
+    if (!input) return null;
+    const iso = Date.parse(String(input));
+    if (!Number.isNaN(iso)) return iso;
+    const m = String(input).match(
+        /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i
+    );
+    if (!m) return null;
+    const day = Number(m[1]);
+    const month = Number(m[2]) - 1;
+    let year = Number(m[3]);
+    if (year < 100) year += 2000;
+    let hour = Number(m[4] || 0);
+    const minute = Number(m[5] || 0);
+    const second = Number(m[6] || 0);
+    const meridiem = (m[7] || '').toUpperCase();
+    if (meridiem === 'PM' && hour < 12) hour += 12;
+    if (meridiem === 'AM' && hour === 12) hour = 0;
+    const d = new Date(Date.UTC(year, month, day, hour - 6, minute, second));
+    return Number.isNaN(d.getTime()) ? null : d.getTime();
+}
+
 function verifySessionToken(token) {
     if (!token || typeof token !== 'string' || !token.includes('.')) return null;
     const [data, sig] = token.split('.');
@@ -108,6 +175,165 @@ async function getAuthorizedAdmin(req, body, payload) {
     }
 
     return { account };
+}
+
+async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
+    const fallback = {
+        status: 'PENDING_OUTGOING',
+        score: 0,
+        matched_outgoing_id: null,
+        amount_match: false,
+        channel_match: false,
+        sender_match: false,
+        stale_timestamp: false
+    };
+    if (!incoming?.txn_id) return fallback;
+
+    const parsedMs = parseTimestampMs(incoming.payment_datetime);
+    const staleTimestamp = parsedMs ? Math.abs(Date.now() - parsedMs) > 24 * 60 * 60 * 1000 : false;
+
+    const { data: outgoingRows, error } = await supabaseServer
+        .from('payment_submissions')
+        .select('id, company_id, mfs_channel, sender_account, receiver_account, amount, txn_id, created_at')
+        .eq('company_id', String(targetCid))
+        .eq('txn_id', incoming.txn_id)
+        .order('created_at', { ascending: false })
+        .limit(5);
+
+    if (error || !Array.isArray(outgoingRows) || outgoingRows.length === 0) {
+        return { ...fallback, score: 25, stale_timestamp: staleTimestamp };
+    }
+
+    const out = outgoingRows[0];
+    const outAmt = Number(out.amount);
+    const inAmt = Number(incoming.amount);
+    const amountMatch = Number.isFinite(outAmt) && Number.isFinite(inAmt) && Math.abs(outAmt - inAmt) < 0.01;
+    const channelMatch = String(out.mfs_channel || '').toLowerCase() === String(incoming.channel || '').toLowerCase();
+    const senderMatch =
+        !incoming.sender_account ||
+        !out.sender_account ||
+        normalizePhone(incoming.sender_account) === normalizePhone(out.sender_account);
+
+    let score = 50;
+    if (amountMatch) score += 25;
+    if (channelMatch) score += 15;
+    if (senderMatch) score += 10;
+    if (staleTimestamp) score = Math.max(0, score - 20);
+
+    return {
+        status: amountMatch && channelMatch ? 'CROSS_MATCHED' : 'AMOUNT_MISMATCH',
+        score,
+        matched_outgoing_id: out.id,
+        amount_match: amountMatch,
+        channel_match: channelMatch,
+        sender_match: senderMatch,
+        stale_timestamp: staleTimestamp
+    };
+}
+
+async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
+    const rawText = payload.incoming_sms || payload.raw_message || '';
+    const parsed = parseIncomingSms(rawText, payload.mfs_channel);
+    const channel = detectMfsChannel(rawText, payload.mfs_channel || parsed.channel);
+    const txnId = normalizeTxnId(payload.txn_id || payload.trx_id || parsed.txn_id);
+    const senderAccount = normalizePhone(payload.sender_account || parsed.sender_account);
+    const amount = Number(payload.amount ?? parsed.amount);
+
+    if (!txnId || !Number.isFinite(amount) || amount <= 0) {
+        throw new Error('Valid txn_id এবং positive amount প্রয়োজন।');
+    }
+
+    const incoming = {
+        company_id: String(targetCid),
+        mfs_channel: channel,
+        sender_account: senderAccount,
+        amount,
+        txn_id: txnId,
+        payment_datetime: String(payload.payment_datetime || parsed.payment_datetime || new Date().toISOString()).slice(0, 64),
+        incoming_sms: String(rawText || `Received Tk ${amount} from ${senderAccount} TxnID ${txnId}`).slice(0, 1000),
+        notes: String(payload.notes || '').slice(0, 300)
+    };
+
+    const crossCheck = await crossCheckIncomingAgainstOutgoing(targetCid, incoming);
+
+    const record = {
+        ...incoming,
+        cross_check_status: crossCheck.status,
+        cross_check_score: crossCheck.score,
+        matched_outgoing_id: crossCheck.matched_outgoing_id,
+        stale_timestamp: crossCheck.stale_timestamp,
+        status: crossCheck.status === 'CROSS_MATCHED' ? 'AUTO_MATCHED' : 'PENDING',
+        ingested_by: actor?.composite_user_id || 'admin',
+        updated_at: new Date().toISOString()
+    };
+
+    const { data, error } = await supabaseServer
+        .from('mobile_banking_sms_inbox')
+        .upsert(record, { onConflict: 'company_id,txn_id' })
+        .select('*')
+        .single();
+
+    if (error) throw error;
+    return { row: data, cross_check: crossCheck };
+}
+
+async function decideIncomingPaymentSms(targetCid, payload = {}, actor = null) {
+    const decision = String(payload.decision || '').trim() === 'Rejected' ? 'Rejected' : 'Approved';
+    const requestId = toPositiveInt(payload.id || payload.request_id);
+    const txnId = normalizeTxnId(payload.txn_id || payload.trx_id);
+
+    let query = supabaseServer.from('mobile_banking_sms_inbox').select('*').eq('company_id', String(targetCid));
+    if (requestId) query = query.eq('id', requestId);
+    else if (txnId) query = query.eq('txn_id', txnId);
+    else throw new Error('id অথবা txn_id প্রয়োজন।');
+
+    const { data: row, error: fetchErr } = await query.single();
+    if (fetchErr || !row) throw new Error('Incoming SMS রেকর্ড পাওয়া যায়নি।');
+
+    const actorTag = actor?.composite_user_id || actor?.user_id || 'admin';
+
+    if (decision === 'Approved') {
+        const { error: consumeErr } = await supabaseServer.from('payment_consumptions').insert({
+            company_id: String(targetCid),
+            txn_id: row.txn_id,
+            gateway_ref: row.txn_id,
+            mfs_channel: row.mfs_channel,
+            amount: row.amount,
+            source_inbox_id: row.id,
+            consumed_by: actorTag,
+            consumed_at: new Date().toISOString()
+        });
+
+        if (consumeErr && consumeErr.code === '23505') {
+            throw new Error(`TxnID ${row.txn_id} ইতিমধ্যে ব্যবহৃত/কনজিউমড হয়েছে।`);
+        }
+
+        const { error: rpcErr } = await supabaseServer.rpc('consume_incoming_payment_approval', {
+            p_company_id: String(targetCid),
+            p_inbox_id: row.id,
+            p_txn_id: row.txn_id,
+            p_decided_by: actorTag
+        });
+        if (rpcErr && !/does not exist/i.test(rpcErr.message || '')) {
+            throw rpcErr;
+        }
+    }
+
+    const nextStatus = decision === 'Approved' ? 'APPROVED' : 'REJECTED';
+    const { data: updated, error: updErr } = await supabaseServer
+        .from('mobile_banking_sms_inbox')
+        .update({
+            status: nextStatus,
+            decided_by: actorTag,
+            decided_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+        })
+        .eq('id', row.id)
+        .select('*')
+        .single();
+
+    if (updErr) throw updErr;
+    return updated;
 }
 
 async function approveSingleLicenseRequest(payload = {}, scopedCompanyId = null, isSuperAdmin = false) {
@@ -345,6 +571,41 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true, accounts: data || [] });
             }
 
+            case 'ingest_incoming_payment_sms': {
+                const result = await ingestIncomingPaymentSms(targetCid, srcPayload, actor);
+                return res.status(200).json({
+                    success: true,
+                    message: result.row,
+                    cross_check: result.cross_check
+                });
+            }
+
+            case 'fetch_incoming_sms_inbox': {
+                let query = supabaseServer
+                    .from('mobile_banking_sms_inbox')
+                    .select('*')
+                    .eq('company_id', String(targetCid))
+                    .order('created_at', { ascending: false })
+                    .limit(Math.min(Math.max(Number(srcPayload.limit || 100), 1), 200));
+
+                if (srcPayload.status && String(srcPayload.status).toUpperCase() !== 'ALL') {
+                    query = query.eq('status', String(srcPayload.status).toUpperCase());
+                }
+
+                const { data, error } = await query;
+                if (error) throw error;
+                return res.status(200).json({ success: true, messages: data || [], inbox: data || [] });
+            }
+
+            case 'decide_incoming_sms': {
+                const updated = await decideIncomingPaymentSms(targetCid, srcPayload, actor);
+                return res.status(200).json({
+                    success: true,
+                    decision: String(srcPayload.decision || 'Approved') === 'Rejected' ? 'Rejected' : 'Approved',
+                    message: updated
+                });
+            }
+
             case 'decide_pending_approval': {
                 const approvalType = String(srcPayload.approval_type || '').trim();
                 const decision = String(srcPayload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
@@ -417,6 +678,8 @@ export default async function handler(req, res) {
         }
     } catch (error) {
         console.error('[APPROVAL PROXY ERROR]:', error);
-        return res.status(500).json({ success: false, message: error?.message || 'Internal server error.' });
+        const msg = error?.message || 'Internal server error.';
+        const status = /ইতিমধ্যে ব্যবহৃত|already been consumed|23505/i.test(msg) ? 409 : 500;
+        return res.status(status).json({ success: false, message: msg });
     }
 }
