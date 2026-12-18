@@ -347,40 +347,7 @@
                         <span id="landingSourceLoading" class="text-[10px] text-amber-300"></span>
                     </div>
 
-                    <div class="grid grid-cols-3 gap-2">
-                        <button type="button" data-landing-channel="nagad" onclick="selectLandingPaymentSource('nagad')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-amber-400 text-amber-300 font-bold text-xs cursor-pointer transition">
-                            নগদ
-                        </button>
-                        <button type="button" data-landing-channel="bkash" onclick="selectLandingPaymentSource('bkash')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-pink-400 text-pink-300 font-bold text-xs cursor-pointer transition">
-                            বিকাশ
-                        </button>
-                        <button type="button" data-landing-channel="rocket" onclick="selectLandingPaymentSource('rocket')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-purple-400 text-purple-300 font-bold text-xs cursor-pointer transition">
-                            রকেট
-                        </button>
-                    </div>
-
-                    <div id="landingSourceCard" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-2">
-                        <div class="flex items-center justify-between text-[11px]">
-                            <span class="text-slate-400">অ্যাকাউন্ট নাম:</span>
-                            <strong id="landingSourceName" class="text-white">-</strong>
-                        </div>
-                        <div class="flex items-center justify-between text-[11px]">
-                            <span class="text-slate-400">ধরন:</span>
-                            <span id="landingSourceType" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">-</span>
-                        </div>
-                        <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
-                            <div>
-                                <span class="text-[10px] text-slate-400 block">অ্যাকাউন্ট নাম্বার:</span>
-                                <strong id="landingSourceNumber" class="text-emerald-400 font-mono text-xs">-</strong>
-                            </div>
-                            <button type="button" onclick="copyLandingSourceAccountNumber()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-1.5 px-3 rounded-lg text-[11px] flex items-center space-x-1 cursor-pointer transition">
-                                <i class="fa-regular fa-copy"></i>
-                                <span id="landingCopyBtnText">Copy</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
+                   
                 <button type="button" id="landingOpenSmsStepBtn" onclick="openLandingSmsSubmitBox()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
                     <i class="fa-solid fa-paper-plane"></i>
                     <span>Submit Payment</span>
