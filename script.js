@@ -7,10 +7,9 @@ const BRIDGE_CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
 const PROXY_URL = '/api/root-proxy';
 const TRUSTED_ORIGIN = window.location.origin;
 
-const SIGMA_GATEWAY_CONFIG = {
-    gatewayCode: 'MOBILE_BANKING_SMS_FLOW',
+const SIGMA_MOBILE_BANKING_CONFIG = {
     mode: 'MOBILE_BANKING_SMS',
-    gatewayLabel: 'Payment by Mobile Banking'
+    label: 'Payment by Mobile Banking'
 };
 
 let GLOBAL_COMPANY_ID = "101";
@@ -48,7 +47,6 @@ let latestLotSummary = null;
 let latestValiditySummary = null;
 let latestSingleSummary = null;
 let latestVerifiedSmsPayment = null;
-let pendingGatewayFallbackPayment = null;
 
 let activePrivatePartner = null;
 let universalMessages = [];
@@ -143,10 +141,9 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
                     try {
                         const result = await onSubmit({
                             ...mfsPayload,
-                            payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
+                            payment_method: SIGMA_MOBILE_BANKING_CONFIG.label,
                             mobile_banking: true,
-                            sms_verified: true,
-                            gateway_verified: false
+                            sms_verified: true
                         });
                         resolve(result);
                         return result;
@@ -159,7 +156,6 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
         });
     }
 
-    // Fallback if mobile-banking-sms-modal.js is not loaded
     const trxId = sanitizeTextInput(window.prompt(`Net Payable: ৳${amount.toFixed(2)}\nMobile Banking TrxID দিন:`, '') || '', 64).toUpperCase();
     const senderMobile = sanitizeTextInput(window.prompt('Sender Mobile Number দিন:', '') || '', 25);
     if (!trxId || !senderMobile) {
@@ -168,46 +164,25 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
     return onSubmit({
         context_type: contextType,
         net_payable: amount,
-        payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
+        payment_method: SIGMA_MOBILE_BANKING_CONFIG.label,
         mfs_channel: 'Mobile Banking',
         sender_mobile: senderMobile,
         trx_id: trxId,
         sms_text: '',
         mobile_banking: true,
         sms_verified: true,
-        gateway_verified: false,
         meta
     });
 }
 
-function hideManualPaymentSections(modalId = '') {
-    const root = modalId ? (document.getElementById(modalId) || document) : document;
-    const selectors = [
-        '[data-manual-payment]',
-        '[data-sms-parser]',
-        '#nagadSmsBox',
-        '#manualPaymentBox',
-        '#smsVerifySection',
-        '#newLicenseSmsVerifyBox',
-        '.sms-parser-box',
-        '.manual-method-box'
-    ];
-    selectors.forEach((sel) => {
-        root.querySelectorAll(sel).forEach((el) => {
-            el.classList.add('hidden');
-            el.style.display = 'none';
-        });
-    });
-}
-
-function showGatewaySuccessBanner(boxId, message, gatewayRef) {
+function showSmsSubmitBanner(boxId, message, trxId) {
     const box = document.getElementById(boxId);
     if (!box) return;
     box.className = 'p-3 rounded-xl bg-emerald-950/80 border border-emerald-400/60 text-emerald-200 text-xs font-semibold space-y-1';
     box.innerHTML = `
-        <div class="font-bold text-emerald-300">${escapeHtml(SIGMA_GATEWAY_CONFIG.gatewayLabel)}</div>
+        <div class="font-bold text-emerald-300">${escapeHtml(SIGMA_MOBILE_BANKING_CONFIG.label)}</div>
         <div>${escapeHtml(message)}</div>
-        <div class="font-mono text-[11px] text-emerald-400">TrxID: ${escapeHtml(gatewayRef)}</div>
+        <div class="font-mono text-[11px] text-emerald-400">TrxID: ${escapeHtml(trxId)}</div>
     `;
     box.classList.remove('hidden');
     box.style.display = 'block';
@@ -1056,11 +1031,11 @@ async function completeSingleLicenseRegistration(meta = {}) {
     ).trim();
 
     const finalAmount = roundClientMoney(meta.amount ?? meta.net_payable ?? latestSingleSummary?.payableAmount ?? 0);
-    const finalRef = sanitizeTextInput(meta.trx_id || meta.gateway_ref || '', 64).toUpperCase();
+    const finalRef = sanitizeTextInput(meta.trx_id || '', 64).toUpperCase();
     const senderMobile = sanitizeTextInput(meta.sender_mobile || '', 25);
     const mfsChannel = sanitizeTextInput(meta.mfs_channel || 'Mobile Banking', 40);
     const smsText = sanitizeTextInput(meta.sms_text || '', 500);
-    const paymentMethod = SIGMA_GATEWAY_CONFIG.gatewayLabel;
+    const paymentMethod = SIGMA_MOBILE_BANKING_CONFIG.label;
 
     if (!finalRef || !senderMobile) {
         return {
@@ -1090,12 +1065,10 @@ async function completeSingleLicenseRegistration(meta = {}) {
         wallet_balance: 0.00,
         mobile_banking: true,
         sms_verified: true,
-        gateway_verified: false,
         mfs_channel: mfsChannel,
         sender_mobile: senderMobile,
         sms_text: smsText,
         trx_id: finalRef,
-        gateway_ref: finalRef,
         context_type: 'NEW_LICENSE',
         amount: finalAmount,
         payment_method: paymentMethod
@@ -1117,7 +1090,6 @@ async function completeSingleLicenseRegistration(meta = {}) {
         mfs_channel: mfsChannel,
         amount: finalAmount
     };
-    pendingGatewayFallbackPayment = null;
 
     if (!window.__SIGMA_LOCKED_BY_VALIDITY && getSessionToken()) {
         await loadAllDatabaseRecords();
@@ -1135,14 +1107,11 @@ async function completeSingleLicenseRegistration(meta = {}) {
         buyer_mobile: buyerMobile,
         buyer_email: created.buyer_email || buyerEmail,
         trx_id: finalRef,
-        gateway_ref: finalRef,
         amount: finalAmount
     };
 }
 
-async function onOnlinePaymentSuccess(paymentData = {}) {
-    hideManualPaymentSections('buyLicenseLandingModal');
-
+async function handleNewLicenseSmsPayment(paymentData = {}) {
     const buyerName = sanitizeTextInput(
         paymentData.buyer_name || paymentData.name || document.getElementById('landingBuyerName')?.value || '',
         120
@@ -1166,7 +1135,7 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
         netPayable: expectedAmount,
         meta: { buyer_name: buyerName, buyer_mobile: buyerMobile, buyer_email: buyerEmail },
         onSubmit: async (mfsPayload) => {
-            showGatewaySuccessBanner(
+            showSmsSubmitBanner(
                 'landingGatewayStatusBox',
                 'মোবাইল ব্যাংকিং SMS তথ্য সাবমিট হয়েছে।',
                 mfsPayload.trx_id
@@ -1184,9 +1153,7 @@ async function onOnlinePaymentSuccess(paymentData = {}) {
     });
 }
 
-window.onOnlinePaymentSuccess = onOnlinePaymentSuccess;
-window.handleGatewayPaymentSuccess = onOnlinePaymentSuccess;
-window.buyUserIdViaEmailSender = onOnlinePaymentSuccess;
+window.handleNewLicenseSmsPayment = handleNewLicenseSmsPayment;
 
 /* =========================================================================
  * TOAST & MODALS
@@ -1235,7 +1202,6 @@ function openModal(modalId) {
     resolveCompositeUserId();
     const modal = document.getElementById(safeId);
     if (!modal) return;
-    hideManualPaymentSections(safeId);
     modal.classList.remove('hidden');
     modal.classList.add('flex');
     modal.style.display = 'flex';
@@ -1591,7 +1557,6 @@ function handleLogOut() {
     latestValiditySummary = null;
     latestSingleSummary = null;
     latestVerifiedSmsPayment = null;
-    pendingGatewayFallbackPayment = null;
     universalMessages = [];
     privateMessagesMap = {};
     window.ACTIVE_COMPOSITE_USER_ID = '';
@@ -2304,7 +2269,6 @@ async function calculateLotPrice() {
 }
 
 async function handleCashPayLot() {
-    hideManualPaymentSections('buyLotModal');
     const lotNo = sanitizeSafeId(document.getElementById('generatedLotNumber')?.textContent || '');
     const qty = Math.max(1, parseInt(document.getElementById('lotQuantitySelect')?.value, 10) || 10);
     const useWallet = Boolean(document.getElementById('useLotWalletCheckbox')?.checked);
@@ -2318,7 +2282,7 @@ async function handleCashPayLot() {
         netPayable: amount,
         meta: { lot_id: lotNo, quantity: qty },
         onSubmit: async (mfsPayload) => {
-            showGatewaySuccessBanner(
+            showSmsSubmitBanner(
                 'lotGatewayStatusBox',
                 'মোবাইল ব্যাংকিং SMS তথ্য সাবমিট হয়েছে — লট প্রসেস হচ্ছে।',
                 mfsPayload.trx_id
@@ -2328,21 +2292,19 @@ async function handleCashPayLot() {
                 lot_id: lotNo,
                 quantity: qty,
                 use_coupon_wallet: useWallet,
-                payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel,
+                payment_method: SIGMA_MOBILE_BANKING_CONFIG.label,
                 mobile_banking: true,
                 sms_verified: true,
-                gateway_verified: false,
                 mfs_channel: mfsPayload.mfs_channel,
                 sender_mobile: mfsPayload.sender_mobile,
                 sms_text: mfsPayload.sms_text,
-                gateway_ref: mfsPayload.trx_id,
                 trx_id: mfsPayload.trx_id
             });
             if (res?.success) {
                 const createdCount = Number(res.created_count ?? (Array.isArray(res.data) ? res.data.length : qty));
                 await completeModalAndRefreshAll('buyLotModal', {
                     resetCart: true,
-                    toastMessage: `${SIGMA_GATEWAY_CONFIG.gatewayLabel} — ${lotNo} লটের ${createdCount}টি আইডি যুক্ত হয়েছে!`
+                    toastMessage: `${SIGMA_MOBILE_BANKING_CONFIG.label} — ${lotNo} লটের ${createdCount}টি আইডি যুক্ত হয়েছে!`
                 });
             } else {
                 showToast(res?.message || 'লট ক্রয় ব্যর্থ হয়েছে।', 'error');
@@ -2517,7 +2479,6 @@ async function refreshValiditySummaryDisplay(items = validityCart) {
 }
 
 async function handleCashPayValidity() {
-    hideManualPaymentSections('buyValidityModal');
     if (!validityCart.length) { showToast('কার্টে অন্তত একটি প্ল্যান যোগ করুন।', 'warn'); return; }
 
     const latest = await refreshValiditySummaryDisplay(validityCart);
@@ -2529,7 +2490,7 @@ async function handleCashPayValidity() {
         netPayable: payableNum,
         meta: { items: validityCart },
         onSubmit: async (mfsPayload) => {
-            showGatewaySuccessBanner(
+            showSmsSubmitBanner(
                 'validityGatewayStatusBox',
                 'মোবাইল ব্যাংকিং SMS তথ্য সাবমিট হয়েছে — ভ্যালিডিটি রিকোয়েস্ট পাঠানো হচ্ছে।',
                 mfsPayload.trx_id
@@ -2540,13 +2501,11 @@ async function handleCashPayValidity() {
                 use_coupon_wallet: useWallet,
                 mobile_banking: true,
                 sms_verified: true,
-                gateway_verified: false,
                 mfs_channel: mfsPayload.mfs_channel,
                 sender_mobile: mfsPayload.sender_mobile,
                 sms_text: mfsPayload.sms_text,
-                gateway_ref: mfsPayload.trx_id,
                 trx_id: mfsPayload.trx_id,
-                payment_method: SIGMA_GATEWAY_CONFIG.gatewayLabel
+                payment_method: SIGMA_MOBILE_BANKING_CONFIG.label
             });
             if (res?.success) {
                 validityCart = [];
@@ -2560,7 +2519,7 @@ async function handleCashPayValidity() {
                 } else {
                     await completeModalAndRefreshAll('buyValidityModal', { resetCart: true });
                 }
-                showToast(`${SIGMA_GATEWAY_CONFIG.gatewayLabel} — Wait for Admin Approval।`, 'warn');
+                showToast(`${SIGMA_MOBILE_BANKING_CONFIG.label} — Wait for Admin Approval।`, 'warn');
             } else {
                 showToast(res?.message || 'Validity extension failed.', 'error');
             }
@@ -2642,7 +2601,7 @@ async function handleLandingBuySubmit(e) {
     }
 
     const preview = await refreshSingleLicensePreview();
-    const result = await window.onOnlinePaymentSuccess({
+    const result = await handleNewLicenseSmsPayment({
         source: 'mobile_banking_new_license',
         buyer_name: name,
         buyer_mobile: mobile,
@@ -2655,7 +2614,7 @@ async function handleLandingBuySubmit(e) {
     if (result?.success && result?.accounts_master_created !== false && result?.user_id) {
         await completeModalAndRefreshAll('buyLicenseLandingModal', {
             reloadData: false,
-            toastMessage: `${SIGMA_GATEWAY_CONFIG.gatewayLabel} — নতুন সিঙ্গেল লাইসেন্স (${result.user_id}) রিকোয়েস্ট জমা হয়েছে!`
+            toastMessage: `${SIGMA_MOBILE_BANKING_CONFIG.label} — নতুন সিঙ্গেল লাইসেন্স (${result.user_id}) রিকোয়েস্ট জমা হয়েছে!`
         });
     } else {
         showToast(result?.message || 'নতুন সিঙ্গেল লাইসেন্স তৈরি করা যায়নি।', 'error');
@@ -3102,7 +3061,6 @@ window.addEventListener('message', (event) => {
 
 window.addEventListener('DOMContentLoaded', () => {
     wireEmailOtpDomEvents();
-    hideManualPaymentSections();
     const today = new Date().toISOString().split('T')[0];
     ['incomeDate', 'loanDate', 'marketDate', 'settleDate', 'ie-date', 'loan-date', 'dexp-date', 'smsSendingDateInput'].forEach((id) => {
         const el = document.getElementById(id);
