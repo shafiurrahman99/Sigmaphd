@@ -6,7 +6,7 @@
     <meta http-equiv="X-Content-Type-Options" content="nosniff">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self'; object-src 'none'; base-uri 'self';">
-    <title>User Account &amp; Devices</title>
+    <title>Sigma PhD — User Account &amp; Devices</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -42,21 +42,12 @@
         body.modal-open-lock {
             overflow: hidden !important;
         }
-        .fade-submit-btn {
-            opacity: 0;
-            transform: translateY(4px);
-            transition: opacity 0.9s ease, transform 0.9s ease;
-        }
-        .fade-submit-btn.is-visible {
-            opacity: 1;
-            transform: translateY(0);
-        }
         ::-webkit-scrollbar { width: 5px; }
         ::-webkit-scrollbar-track { background: #0d1117; }
         ::-webkit-scrollbar-thumb { background: #1f293d; border-radius: 10px; }
     </style>
 </head>
-<body class="min-h-0 bg-[#07090d] text-slate-100 antialiased">
+<body class="min-h-0 bg-[#07090d] text-slate-100 antialiased" data-page="dashboard">
     <div id="accounts-module-shell" class="w-full space-y-3 p-1">
         <!-- Accounts Toggle Button Bar -->
         <div class="bg-[#131822] border border-slate-800/80 rounded-2xl p-2.5 shadow-xl flex items-center justify-between">
@@ -669,25 +660,210 @@
         })();
     </script>
 
+    <!-- Fresh mobile-banking-sms-modal.js modal -->
     <script>
-        (function initMobileBankingSmsFlow() {
-            let selectedSourceKey = null;
-            let loadedAccountsByChannel = {
-                nagad: null,
-                bkash: null,
-                rocket: null
+        (function (global) {
+            const MODAL_ID = 'sigmaphd-mfs-sms-modal';
+            const STYLE_ID = 'sigmaphd-mfs-sms-style';
+            const DEFAULT_SUBMIT_ENDPOINT = '/api/submit-payment-sms';
+
+            function ensureStyles() {
+                if (document.getElementById(STYLE_ID)) return;
+                const style = document.createElement('style');
+                style.id = STYLE_ID;
+                style.textContent = `
+                    #${MODAL_ID} {
+                        position: fixed; inset: 0; z-index: 99999;
+                        display: none; align-items: center; justify-content: center;
+                        background: rgba(15, 23, 42, 0.65); padding: 16px; font-family: system-ui, sans-serif;
+                    }
+                    #${MODAL_ID}.open { display: flex; }
+                    #${MODAL_ID} .mfs-box {
+                        width: 100%; max-width: 440px; background: #fff; border-radius: 14px;
+                        box-shadow: 0 20px 50px rgba(0,0,0,0.28); overflow: hidden; color: #0f172a;
+                    }
+                    #${MODAL_ID} .mfs-head {
+                        display: flex; align-items: center; justify-content: space-between;
+                        padding: 14px 18px; background: #0f172a; color: #fff; font-weight: 600;
+                    }
+                    #${MODAL_ID} .mfs-close {
+                        background: transparent; border: none; color: #fff; font-size: 20px; cursor: pointer;
+                    }
+                    #${MODAL_ID} .mfs-body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+                    #${MODAL_ID} .mfs-net {
+                        background: #ecfdf5; border: 1px solid #10b981; border-radius: 10px;
+                        padding: 12px 14px; display: flex; justify-content: space-between; align-items: center;
+                    }
+                    #${MODAL_ID} .mfs-net-label { font-size: 13px; color: #065f46; font-weight: 600; }
+                    #${MODAL_ID} .mfs-net-val { font-size: 20px; font-weight: 700; color: #047857; }
+                    #${MODAL_ID} label { font-size: 12px; font-weight: 600; color: #334155; display: block; margin-bottom: 4px; }
+                    #${MODAL_ID} input, #${MODAL_ID} select, #${MODAL_ID} textarea {
+                        width: 100%; box-sizing: border-box; padding: 9px 11px; border: 1px solid #cbd5e1;
+                        border-radius: 8px; font-size: 14px; color: #0f172a; background: #fff;
+                    }
+                    #${MODAL_ID} .mfs-submit {
+                        width: 100%; padding: 11px; border: none; border-radius: 9px;
+                        background: #059669; color: #fff; font-weight: 600; font-size: 15px; cursor: pointer;
+                    }
+                    #${MODAL_ID} .mfs-submit:disabled { opacity: 0.65; cursor: not-allowed; }
+                    #${MODAL_ID} .mfs-err { color: #b91c1c; font-size: 12px; min-height: 16px; }
+                `;
+                document.head.appendChild(style);
+            }
+
+            let activeConfig = null;
+
+            function setIsolation(isOpen) {
+                if (typeof global.setModalIsolationState === 'function') {
+                    try {
+                        global.setModalIsolationState(Boolean(isOpen));
+                    } catch (_) {}
+                }
+            }
+
+            function ensureModal() {
+                ensureStyles();
+                let el = document.getElementById(MODAL_ID);
+                if (el) return el;
+
+                el = document.createElement('div');
+                el.id = MODAL_ID;
+                el.innerHTML = `
+                    <div class="mfs-box" role="dialog" aria-modal="true">
+                        <div class="mfs-head">
+                            <span>Payment by Mobile Banking</span>
+                            <button type="button" class="mfs-close" aria-label="Close">&times;</button>
+                        </div>
+                        <form class="mfs-body" id="sigmaphd-mfs-form">
+                            <div class="mfs-net">
+                                <span class="mfs-net-label">Net Payable</span>
+                                <span class="mfs-net-val" id="sigmaphd-mfs-net">৳0.00</span>
+                            </div>
+                            <div>
+                                <label for="sigmaphd-mfs-provider">Mobile Banking Channel</label>
+                                <select id="sigmaphd-mfs-provider" required>
+                                    <option value="bKash">bKash</option>
+                                    <option value="Nagad">Nagad</option>
+                                    <option value="Rocket">Rocket</option>
+                                    <option value="Upay">Upay</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="sigmaphd-mfs-sender">Sender Mobile Number</label>
+                                <input id="sigmaphd-mfs-sender" type="tel" placeholder="01XXXXXXXXX" required />
+                            </div>
+                            <div>
+                                <label for="sigmaphd-mfs-trx">Transaction ID (TrxID)</label>
+                                <input id="sigmaphd-mfs-trx" type="text" placeholder="e.g. 9ABC12XY" required />
+                            </div>
+                            <div>
+                                <label for="sigmaphd-mfs-sms">SMS Text (Optional)</label>
+                                <textarea id="sigmaphd-mfs-sms" rows="2" placeholder="Paste mobile banking SMS"></textarea>
+                            </div>
+                            <div class="mfs-err" id="sigmaphd-mfs-err"></div>
+                            <button type="submit" class="mfs-submit">Submit Mobile Banking SMS</button>
+                        </form>
+                    </div>
+                `;
+                document.body.appendChild(el);
+
+                const close = () => {
+                    el.classList.remove('open');
+                    activeConfig = null;
+                    setIsolation(false);
+                };
+
+                el.querySelector('.mfs-close').addEventListener('click', close);
+                el.addEventListener('click', (e) => {
+                    if (e.target === el) close();
+                });
+
+                el.querySelector('#sigmaphd-mfs-form').addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    if (!activeConfig) return;
+
+                    const errEl = document.getElementById('sigmaphd-mfs-err');
+                    const submitBtn = el.querySelector('.mfs-submit');
+                    errEl.textContent = '';
+
+                    const mfsChannel = document.getElementById('sigmaphd-mfs-provider').value;
+                    const senderMobile = document.getElementById('sigmaphd-mfs-sender').value.trim();
+                    const trxId = document.getElementById('sigmaphd-mfs-trx').value.trim().toUpperCase();
+                    const smsText = document.getElementById('sigmaphd-mfs-sms').value.trim();
+
+                    if (!senderMobile || !trxId) {
+                        errEl.textContent = 'Sender mobile এবং TrxID দিন।';
+                        return;
+                    }
+
+                    const payload = {
+                        context_type: activeConfig.contextType,
+                        net_payable: activeConfig.netPayable,
+                        payment_method: 'Payment by Mobile Banking',
+                        mfs_channel: mfsChannel,
+                        sender_mobile: senderMobile,
+                        trx_id: trxId,
+                        sms_text: smsText,
+                        meta: activeConfig.meta || {}
+                    };
+
+                    submitBtn.disabled = true;
+                    try {
+                        if (typeof activeConfig.onSubmit === 'function') {
+                            await activeConfig.onSubmit(payload);
+                        } else {
+                            const res = await fetch(DEFAULT_SUBMIT_ENDPOINT, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                            });
+                            if (!res.ok) {
+                                const errData = await res.json().catch(() => ({}));
+                                throw new Error(errData.error || `HTTP ${res.status}`);
+                            }
+                        }
+                        close();
+                    } catch (err) {
+                        errEl.textContent = err?.message || 'সাবমিট করা যায়নি।';
+                    } finally {
+                        submitBtn.disabled = false;
+                    }
+                });
+
+                return el;
+            }
+
+            global.SigmaMobileBankingModal = {
+                open({ contextType, netPayable, senderMobile = '', meta = {}, onSubmit }) {
+                    const modal = ensureModal();
+                    const amount = Number(netPayable || 0);
+                    activeConfig = { contextType, netPayable: amount, meta, onSubmit };
+
+                    document.getElementById('sigmaphd-mfs-net').textContent = `৳${amount.toFixed(2)}`;
+                    const senderInput = document.getElementById('sigmaphd-mfs-sender');
+                    if (senderInput && senderMobile) {
+                        senderInput.value = String(senderMobile).trim();
+                    }
+                    document.getElementById('sigmaphd-mfs-trx').value = '';
+                    document.getElementById('sigmaphd-mfs-sms').value = '';
+                    document.getElementById('sigmaphd-mfs-err').textContent = '';
+
+                    setIsolation(true);
+                    modal.classList.add('open');
+                },
+                close() {
+                    const el = document.getElementById(MODAL_ID);
+                    if (el) el.classList.remove('open');
+                    activeConfig = null;
+                    setIsolation(false);
+                }
             };
+        })(window);
+    </script>
 
-            let activeContext = 'validity';
-
-            let fadeEraseTimer = null;
-            let submitRevealTimer = null;
-            let crossCheckTimer = null;
-            let crossCheckInterval = null;
-
-            let extractedPayload = null;
-            let isSubmittingSms = false;
-
+    <!-- Link payment flow slots & modal isolation with SigmaMobileBankingModal -->
+    <script>
+        (function linkSigmaMobileBankingBridge() {
             const modalIds = [
                 'buyValidityModal',
                 'buyLotModal',
@@ -699,6 +875,7 @@
             ];
 
             function syncModalChromeIsolation() {
+                const mfsOpen = Boolean(document.getElementById('sigmaphd-mfs-sms-modal')?.classList.contains('open'));
                 const anyModalVisible = modalIds.some((id) => {
                     const el = document.getElementById(id);
                     return el && !el.classList.contains('hidden');
@@ -706,7 +883,7 @@
                 const passModal = document.getElementById('userPassModal');
                 const passVisible = passModal && passModal.style.display && passModal.style.display !== 'none';
                 if (typeof window.setModalIsolationState === 'function') {
-                    window.setModalIsolationState(Boolean(anyModalVisible || passVisible));
+                    window.setModalIsolationState(Boolean(mfsOpen || anyModalVisible || passVisible));
                 }
             }
 
@@ -720,660 +897,45 @@
                 if (passModal) obs.observe(passModal, { attributes: true, attributeFilter: ['style'] });
             }
 
-            // Direct Mobile Banking (Nagad / bKash / Rocket) + SMS submission flow without Online Payment Gateway button
-            function buildPaymentFlowTemplate(ctx) {
-                return `
-                    <div class="space-y-2.5 text-xs">
-                        <div data-role="post-timeout-stage" class="space-y-2.5">
-                            <div data-role="source-selector-card" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
-                                <div class="flex items-center justify-between">
-                                    <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
-                                    <span data-role="source-loading" class="text-[10px] text-amber-300"></span>
-                                </div>
-
-                                <div class="grid grid-cols-3 gap-2">
-                                    <button type="button" data-channel="nagad" onclick="selectPaymentSource('nagad')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-amber-400 text-amber-300 font-bold text-xs cursor-pointer transition">
-                                        নগদ
-                                    </button>
-                                    <button type="button" data-channel="bkash" onclick="selectPaymentSource('bkash')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-pink-400 text-pink-300 font-bold text-xs cursor-pointer transition">
-                                        বিকাশ
-                                    </button>
-                                    <button type="button" data-channel="rocket" onclick="selectPaymentSource('rocket')" class="py-2 px-2 rounded-xl border border-slate-700 bg-[#131822] hover:border-purple-400 text-purple-300 font-bold text-xs cursor-pointer transition">
-                                        রকেট
-                                    </button>
-                                </div>
-
-                                <div data-role="source-card" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-2">
-                                    <div class="flex items-center justify-between text-[11px]">
-                                        <span class="text-slate-400">অ্যাকাউন্ট নাম:</span>
-                                        <strong data-role="source-name" class="text-white">-</strong>
-                                    </div>
-                                    <div class="flex items-center justify-between text-[11px]">
-                                        <span class="text-slate-400">ধরন:</span>
-                                        <span data-role="source-type" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">-</span>
-                                    </div>
-                                    <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
-                                        <div>
-                                            <span class="text-[10px] text-slate-400 block">অ্যাকাউন্ট নাম্বার:</span>
-                                            <strong data-role="source-number" class="text-emerald-400 font-mono text-xs">-</strong>
-                                        </div>
-                                        <button type="button" onclick="copySelectedSourceAccountNumber()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-1.5 px-3 rounded-lg text-[11px] flex items-center space-x-1 cursor-pointer transition">
-                                            <i class="fa-regular fa-copy"></i>
-                                            <span data-role="copy-btn-text">Copy</span>
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <button type="button" data-role="open-sms-step-btn" onclick="openSmsSubmitBoxAfterPayment('${ctx}')" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
-                                <i class="fa-solid fa-paper-plane"></i>
-                                <span>Submit Payment</span>
-                            </button>
-
-                            <div data-role="sms-box-wrap" class="hidden bg-[#080a0f] border border-indigo-500/40 rounded-2xl p-3 space-y-2.5">
-                                <div class="flex items-center justify-between">
-                                    <span data-role="sms-header" class="text-indigo-300 font-bold text-[11px]">
-                                        মেসেজ বক্সে পেমেন্ট SMS পেস্ট করুন
-                                    </span>
-                                    <button type="button" onclick="hidePaymentSmsFallbackBox()" class="text-slate-400 hover:text-white text-[11px] cursor-pointer">
-                                        রিসেট / বন্ধ
-                                    </button>
-                                </div>
-
-                                <textarea
-                                    data-role="sms-textarea"
-                                    rows="3"
-                                    placeholder="এখানে আপনার বিকাশ / নগদ / রকেট মেসেজটি পেস্ট করুন..."
-                                    class="w-full bg-[#131822] border-2 border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all duration-700"
-                                ></textarea>
-
-                                <div data-role="extract-status" class="text-[11px] text-sky-300 font-medium min-h-[16px]"></div>
-
-                                <div data-role="four-rows" class="hidden bg-[#131822] border border-sky-500/30 rounded-xl overflow-hidden text-[11px]">
-                                    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                                        <span class="text-slate-400">Row 1 — অ্যাকাউন্ট নাম্বার:</span>
-                                        <strong data-role="row-receiver" class="text-emerald-400 font-mono">-</strong>
-                                    </div>
-                                    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                                        <span class="text-slate-400">Row 2 — অ্যামাউন্ট:</span>
-                                        <strong data-role="row-amount" class="text-amber-400 font-mono">-</strong>
-                                    </div>
-                                    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                                        <span class="text-slate-400">Row 3 — ট্রানজেকশন আইডি:</span>
-                                        <strong data-role="row-trx" class="text-sky-400 font-mono">-</strong>
-                                    </div>
-                                    <div class="flex items-center justify-between gap-2 px-3 py-2">
-                                        <span class="text-slate-400">Row 4 — টাইম ও ডেট:</span>
-                                        <div class="flex items-center gap-1.5">
-                                            <span data-role="row-time-btn" class="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-mono text-[10px] font-bold">-</span>
-                                            <span data-role="row-date-btn" class="px-2 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/40 text-teal-300 font-mono text-[10px] font-bold">-</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <button
-                                    data-role="submit-btn"
-                                    type="button"
-                                    class="hidden fade-submit-btn w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-lg cursor-pointer"
-                                >
-                                    Submit
-                                </button>
-
-                                <div data-role="crosscheck-panel" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-1.5 text-[11px]">
-                                    <div data-role="crosscheck-timer" class="text-sky-300 font-bold"></div>
-                                    <div data-role="crosscheck-list" class="text-slate-300 leading-relaxed"></div>
-                                </div>
-
-                                <div data-role="server-response" class="text-[11px] font-semibold text-emerald-300 min-h-[18px]"></div>
-                            </div>
-                        </div>
-                    </div>
-                `;
+            function parseAmountText(id) {
+                const raw = document.getElementById(id)?.textContent || '0';
+                const num = Number(raw.replace(/[^0-9.]/g, ''));
+                return Number.isFinite(num) ? num : 0;
             }
 
-            document.querySelectorAll('[data-payment-flow-slot]').forEach((slot) => {
-                const ctx = slot.getAttribute('data-payment-flow-slot') || 'validity';
-                slot.innerHTML = buildPaymentFlowTemplate(ctx);
-            });
+            window.openSigmaMfsForContext = function (contextType = 'validity', customSubmit = null) {
+                const isLot = contextType === 'lot';
+                const netPayable = isLot
+                    ? parseAmountText('lotNetTotalText')
+                    : parseAmountText('validityPayableText');
 
-            function getActiveContainer() {
-                const lotModal = document.getElementById('buyLotModal');
-                const valModal = document.getElementById('buyValidityModal');
-                if (activeContext === 'lot' && lotModal && !lotModal.classList.contains('hidden')) {
-                    return lotModal;
-                }
-                if (valModal && !valModal.classList.contains('hidden')) {
-                    return valModal;
-                }
-                return lotModal && !lotModal.classList.contains('hidden') ? lotModal : document;
-            }
-
-            function qsActive(selector) {
-                return getActiveContainer().querySelector(selector);
-            }
-
-            function qsaActive(selector) {
-                return Array.from(getActiveContainer().querySelectorAll(selector));
-            }
-
-            function formatAccountTypeLabel(rawType) {
-                const t = String(rawType || '').trim().toLowerCase();
-                if (t === 'agent') return 'এজেন্ট (Agent)';
-                if (t === 'merchant') return 'মার্চেন্ট (Merchant)';
-                return 'পার্সোনাল (Personal)';
-            }
-
-            function highlightSourceButton(channelKey) {
-                qsaActive('[data-channel]').forEach((btn) => {
-                    if (btn.getAttribute('data-channel') === channelKey) {
-                        btn.classList.add('ring-2', 'ring-emerald-400', 'bg-slate-800');
-                    } else {
-                        btn.classList.remove('ring-2', 'ring-emerald-400', 'bg-slate-800');
-                    }
-                });
-            }
-
-            async function fetchChannelAccountFromBackend(channelKey) {
-                if (loadedAccountsByChannel[channelKey]) {
-                    return loadedAccountsByChannel[channelKey];
-                }
-
-                const loadingEl = qsActive('[data-role="source-loading"]');
-                if (loadingEl) loadingEl.textContent = 'ব্যাকএন্ড থেকে নাম্বার আনা হচ্ছে...';
-
-                try {
-                    const res = await fetch(`/api/payment-accounts?channel=${encodeURIComponent(channelKey)}`, {
-                        method: 'GET',
-                        headers: { 'Accept': 'application/json' }
-                    });
-
-                    if (res.ok) {
-                        const data = await res.json().catch(() => ({}));
-                        const list = Array.isArray(data.accounts) ? data.accounts : [];
-                        const activeRow =
-                            list.find((item) => item && item.is_active !== false) || list[0] || null;
-
-                        if (activeRow && activeRow.account_number) {
-                            const normalized = {
-                                channel_type: channelKey,
-                                account_number: String(activeRow.account_number).trim(),
-                                account_name: String(activeRow.account_name || 'Sigma PhD').trim(),
-                                account_type: String(activeRow.account_type || 'personal').trim()
-                            };
-                            loadedAccountsByChannel[channelKey] = normalized;
-                            return normalized;
-                        }
-                    }
-                } catch (_) {}
-
-                const fallbackRow = {
-                    channel_type: channelKey,
-                    account_number: '01818589423',
-                    account_name: 'Sigma PhD',
-                    account_type: 'personal'
-                };
-                loadedAccountsByChannel[channelKey] = fallbackRow;
-                return fallbackRow;
-            }
-
-            window.selectPaymentSource = async function (channelKey) {
-                const cleanKey = String(channelKey || '').toLowerCase();
-                if (!['nagad', 'bkash', 'rocket'].includes(cleanKey)) return;
-
-                selectedSourceKey = cleanKey;
-                highlightSourceButton(cleanKey);
-
-                const acc = await fetchChannelAccountFromBackend(cleanKey);
-                const loadingEl = qsActive('[data-role="source-loading"]');
-                if (loadingEl) loadingEl.textContent = '';
-
-                const card = qsActive('[data-role="source-card"]');
-                const nameEl = qsActive('[data-role="source-name"]');
-                const typeEl = qsActive('[data-role="source-type"]');
-                const numEl = qsActive('[data-role="source-number"]');
-                const copyTextEl = qsActive('[data-role="copy-btn-text"]');
-
-                if (card) card.classList.remove('hidden');
-                if (nameEl) nameEl.textContent = acc.account_name;
-                if (typeEl) typeEl.textContent = formatAccountTypeLabel(acc.account_type);
-                if (numEl) numEl.textContent = acc.account_number;
-                if (copyTextEl) copyTextEl.textContent = 'Copy';
-
-                if (typeof window.notifyParentFrameHeight === 'function') {
-                    window.notifyParentFrameHeight();
-                }
-            };
-
-            window.copySelectedSourceAccountNumber = async function () {
-                const numEl = qsActive('[data-role="source-number"]');
-                const copyTextEl = qsActive('[data-role="copy-btn-text"]');
-                const num = numEl?.textContent?.trim() || '';
-                if (!num || num === '-') return;
-
-                try {
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        await navigator.clipboard.writeText(num);
-                    } else {
-                        const tmp = document.createElement('textarea');
-                        tmp.value = num;
-                        document.body.appendChild(tmp);
-                        tmp.select();
-                        document.execCommand('copy');
-                        tmp.remove();
-                    }
-                    if (copyTextEl) {
-                        copyTextEl.textContent = 'Copied!';
-                        setTimeout(() => {
-                            if (copyTextEl) copyTextEl.textContent = 'Copy';
-                        }, 1500);
-                    }
-                } catch (_) {}
-            };
-
-            function clearSmsTransitionTimers() {
-                clearTimeout(fadeEraseTimer);
-                clearTimeout(submitRevealTimer);
-                fadeEraseTimer = null;
-                submitRevealTimer = null;
-            }
-
-            function clearCrossCheckTimers() {
-                clearTimeout(crossCheckTimer);
-                clearInterval(crossCheckInterval);
-                crossCheckTimer = null;
-                crossCheckInterval = null;
-            }
-
-            function resetSmsBoxStyle(textareaEl) {
-                if (!textareaEl) return;
-                textareaEl.style.opacity = '1';
-                textareaEl.style.backgroundColor = '#131822';
-                textareaEl.style.borderColor = '#334155';
-                textareaEl.style.color = '#ffffff';
-            }
-
-            function applyBlueThemeToSmsBox(textareaEl) {
-                if (!textareaEl) return;
-                textareaEl.style.backgroundColor = '#1d4ed8';
-                textareaEl.style.borderColor = '#60a5fa';
-                textareaEl.style.color = '#ffffff';
-            }
-
-            // Resets SMS box and restores channel selector + Submit Payment button
-            window.hidePaymentSmsFallbackBox = function () {
-                clearSmsTransitionTimers();
-                clearCrossCheckTimers();
-
-                document.querySelectorAll('[data-role="post-timeout-stage"]').forEach((stage) => {
-                    stage.classList.remove('hidden');
-                    const sourceCard = stage.querySelector('[data-role="source-selector-card"]');
-                    const openSmsBtn = stage.querySelector('[data-role="open-sms-step-btn"]');
-                    if (sourceCard) sourceCard.classList.remove('hidden');
-                    if (openSmsBtn) openSmsBtn.classList.remove('hidden');
-                });
-
-                document.querySelectorAll('[data-role="sms-box-wrap"]').forEach((wrap) => {
-                    wrap.classList.add('hidden');
-                    const ta = wrap.querySelector('[data-role="sms-textarea"]');
-                    if (ta) {
-                        ta.value = '';
-                        resetSmsBoxStyle(ta);
-                    }
-                    const sub = wrap.querySelector('[data-role="submit-btn"]');
-                    if (sub) {
-                        sub.classList.add('hidden');
-                        sub.classList.remove('is-visible');
-                    }
-                    const rows = wrap.querySelector('[data-role="four-rows"]');
-                    if (rows) rows.classList.add('hidden');
-                    const ccPanel = wrap.querySelector('[data-role="crosscheck-panel"]');
-                    if (ccPanel) ccPanel.classList.add('hidden');
-                    const st = wrap.querySelector('[data-role="extract-status"]');
-                    if (st) st.textContent = '';
-                    const sr = wrap.querySelector('[data-role="server-response"]');
-                    if (sr) sr.textContent = '';
-                });
-
-                extractedPayload = null;
-                isSubmittingSms = false;
-                if (typeof window.notifyParentFrameHeight === 'function') {
-                    window.notifyParentFrameHeight();
-                }
-            };
-
-            window.openSmsSubmitBoxAfterPayment = function (ctx) {
-                if (ctx) activeContext = ctx;
-                clearSmsTransitionTimers();
-
-                const container = getActiveContainer();
-                const postStage = container.querySelector('[data-role="post-timeout-stage"]');
-                const sourceCard = container.querySelector('[data-role="source-selector-card"]');
-                const openSmsBtn = container.querySelector('[data-role="open-sms-step-btn"]');
-                const wrap = container.querySelector('[data-role="sms-box-wrap"]');
-
-                if (postStage) postStage.classList.remove('hidden');
-                if (sourceCard) sourceCard.classList.add('hidden');
-                if (openSmsBtn) openSmsBtn.classList.add('hidden');
-                if (wrap) wrap.classList.remove('hidden');
-
-                const headerEl = wrap?.querySelector('[data-role="sms-header"]');
-                if (headerEl) {
-                    const label = selectedSourceKey ? selectedSourceKey.toUpperCase() : 'SMS';
-                    headerEl.textContent = `${label} পেমেন্ট SMS পেস্ট করুন`;
-                }
-
-                const ta = wrap?.querySelector('[data-role="sms-textarea"]');
-                if (ta) {
-                    ta.value = '';
-                    resetSmsBoxStyle(ta);
-                    ta.focus();
-                }
-
-                const sub = wrap?.querySelector('[data-role="submit-btn"]');
-                if (sub) {
-                    sub.classList.add('hidden');
-                    sub.classList.remove('is-visible');
-                }
-
-                const rows = wrap?.querySelector('[data-role="four-rows"]');
-                if (rows) rows.classList.add('hidden');
-
-                if (typeof window.notifyParentFrameHeight === 'function') {
-                    window.notifyParentFrameHeight();
-                }
-            };
-
-            function detectPaymentMethod(text) {
-                if (selectedSourceKey) return selectedSourceKey;
-                if (/\bbkash\b/i.test(text)) return 'bkash';
-                if (/\bnagad\b/i.test(text)) return 'nagad';
-                if (/\brocket\b|\bnexuspay\b|\b16216\b|\ba\/c:/i.test(text)) return 'rocket';
-                return 'nagad';
-            }
-
-            function extractTimeAndDate(text) {
-                const timeMatch = text.match(/(?:^|[^0-9:])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?(?=$|[^0-9:])/i);
-                const dateMatch = text.match(/(?:^|[^0-9\/-])(\d{1,2}[\/-]\d{1,2}[\/-]\d{4})(?=$|[^0-9\/-])/);
-                const namedDateMatch = !dateMatch
-                    ? text.match(/(?:^|[^A-Za-z0-9])(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*,?\s+\d{2,4})(?=$|[^A-Za-z0-9])/i)
-                    : null;
-
-                return {
-                    payment_time: timeMatch ? timeMatch[0].trim() : null,
-                    payment_date: dateMatch ? dateMatch[1].trim() : (namedDateMatch ? namedDateMatch[1].trim() : null)
-                };
-            }
-
-            function extractFourRowFields(text) {
-                const clean = String(text || '').replace(/\s+/g, ' ').trim();
-                if (!clean) return null;
-
-                const paymentMethod = detectPaymentMethod(clean);
-
-                const toMatch = clean.match(
-                    /\bto\s+(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
-                );
-                const receiverAccount = toMatch ? toMatch[1].replace(/^\+?88/, '') : null;
-
-                const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-                const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null;
-
-                const trxMatch = clean.match(
-                    /\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i
-                );
-                const trxId = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
-
-                if (!receiverAccount || !amount || !trxId) return null;
-
-                const dt = extractTimeAndDate(clean);
-
-                return {
-                    context: activeContext,
-                    payment_method: paymentMethod,
-                    receiver_account: receiverAccount,
-                    amount,
-                    trx_id: trxId,
-                    payment_time: dt.payment_time || 'N/A',
-                    payment_date: dt.payment_date || 'N/A',
-                    raw_message: clean
-                };
-            }
-
-            function startGradualEraseAndFadeSubmit(data, wrapEl) {
-                clearSmsTransitionTimers();
-
-                const ta = wrapEl.querySelector('[data-role="sms-textarea"]');
-                const statusNode = wrapEl.querySelector('[data-role="extract-status"]');
-                const rowsNode = wrapEl.querySelector('[data-role="four-rows"]');
-                const recNode = wrapEl.querySelector('[data-role="row-receiver"]');
-                const amtNode = wrapEl.querySelector('[data-role="row-amount"]');
-                const trxNode = wrapEl.querySelector('[data-role="row-trx"]');
-                const timeBtn = wrapEl.querySelector('[data-role="row-time-btn"]');
-                const dateBtn = wrapEl.querySelector('[data-role="row-date-btn"]');
-                const subBtn = wrapEl.querySelector('[data-role="submit-btn"]');
-                const respNode = wrapEl.querySelector('[data-role="server-response"]');
-
-                extractedPayload = data;
-
-                if (recNode) recNode.textContent = data.receiver_account;
-                if (amtNode) amtNode.textContent = `Tk ${data.amount}`;
-                if (trxNode) trxNode.textContent = data.trx_id;
-                if (timeBtn) timeBtn.textContent = `Time: ${data.payment_time}`;
-                if (dateBtn) dateBtn.textContent = `Date: ${data.payment_date}`;
-
-                if (rowsNode) rowsNode.classList.remove('hidden');
-                if (respNode) respNode.textContent = '';
-
-                if (subBtn) {
-                    subBtn.classList.add('hidden');
-                    subBtn.classList.remove('is-visible');
-                    subBtn.disabled = false;
-                }
-
-                if (ta) {
-                    applyBlueThemeToSmsBox(ta);
-                    ta.style.opacity = '0.35';
-                }
-                if (statusNode) {
-                    statusNode.textContent = '৪টি রোতে ডাটা বসেছে। মেসেজ বক্স ধীরে ধীরে মুছে যাচ্ছে...';
-                }
-
-                fadeEraseTimer = setTimeout(() => {
-                    if (ta) {
-                        ta.value = '';
-                        ta.style.opacity = '1';
-                        applyBlueThemeToSmsBox(ta);
-                    }
-                    if (statusNode) {
-                        statusNode.textContent = 'মেসেজ মুছে গেছে, Submit বাটন আসছে...';
-                    }
-
-                    if (subBtn) {
-                        subBtn.classList.remove('hidden');
-                        requestAnimationFrame(() => {
-                            requestAnimationFrame(() => {
-                                subBtn.classList.add('is-visible');
-                            });
-                        });
-                    }
-
-                    submitRevealTimer = setTimeout(() => {
-                        if (statusNode) {
-                            statusNode.textContent = 'Submit বাটনে ক্লিক করে ক্রস-চেক শুরু করুন।';
-                        }
-                        if (typeof window.notifyParentFrameHeight === 'function') {
-                            window.notifyParentFrameHeight();
-                        }
-                    }, 950);
-                }, 800);
-            }
-
-            async function postVerificationToBackend(payload) {
-                const senderAccount =
+                const senderMobile =
                     document.getElementById('currentLoggedInUser')?.textContent?.trim() ||
                     localStorage.getItem('user_mobile') ||
                     '';
 
-                const res = await fetch('/api/submit-payment-sms', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        role: 'sender',
-                        context: payload.context,
-                        sender_account: senderAccount,
-                        payment_method: payload.payment_method,
-                        trx_id: payload.trx_id,
-                        receiver_account: payload.receiver_account,
-                        amount: payload.amount,
-                        payment_time: payload.payment_time,
-                        payment_date: payload.payment_date,
-                        message: payload.raw_message
-                    })
+                const meta = isLot
+                    ? { lot_number: document.getElementById('generatedLotNumber')?.textContent?.trim() || '' }
+                    : { total_days: document.getElementById('validityTotalDaysText')?.textContent?.trim() || '' };
+
+                window.SigmaMobileBankingModal.open({
+                    contextType: isLot ? 'lot' : 'validity',
+                    netPayable,
+                    senderMobile,
+                    meta,
+                    onSubmit: customSubmit
                 });
+            };
 
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) {
-                    throw new Error(data.error || `HTTP ${res.status}`);
-                }
-                return data;
-            }
-
-            function handleCrossCheckResult(result, wrapEl) {
-                const ccTimerEl = wrapEl.querySelector('[data-role="crosscheck-timer"]');
-                const respNode = wrapEl.querySelector('[data-role="server-response"]');
-
-                const statusVal = String(result?.status || '').toLowerCase();
-                const isCrossCheckOk =
-                    Boolean(result?.cross_check_ok) ||
-                    Boolean(result?.verified) ||
-                    statusVal === 'verified' ||
-                    statusVal === 'approved' ||
-                    statusVal === 'ok';
-
-                if (isCrossCheckOk) {
-                    if (ccTimerEl) {
-                        ccTimerEl.textContent = 'ক্রস-চেক সফল হয়েছে (OK)';
-                        ccTimerEl.className = 'text-emerald-400 font-bold';
-                    }
-                    if (respNode) {
-                        respNode.className = 'text-[11px] font-semibold text-emerald-400 min-h-[18px]';
-                        respNode.textContent =
-                            result.notice ||
-                            'ট্রানজ্যাকশন সফল হয়েছে! পরবর্তী ধাপে আপডেট করা হচ্ছে...';
-                    }
-
-                    if (typeof window.onPaymentCrossCheckSuccess === 'function') {
-                        window.onPaymentCrossCheckSuccess(result, extractedPayload);
-                    } else if (typeof window.loadAllDatabaseRecords === 'function') {
-                        window.loadAllDatabaseRecords();
-                    }
-                } else {
-                    if (ccTimerEl) {
-                        ccTimerEl.textContent = 'Wait for Admin Approval';
-                        ccTimerEl.className = 'text-amber-400 font-bold';
-                    }
-                    if (respNode) {
-                        respNode.className = 'text-[11px] font-semibold text-amber-300 min-h-[18px]';
-                        respNode.textContent =
-                            result.notice ||
-                            'Wait for Admin Approval — ব্যাকএন্ড যাচাইয়ের পর অনুমোদন দেওয়া হবে।';
-                    }
-                }
-            }
-
-            function runTenSecondBackendCrossCheck(payload, wrapEl) {
-                clearCrossCheckTimers();
-
-                const ccPanel = wrapEl.querySelector('[data-role="crosscheck-panel"]');
-                const ccTimerEl = wrapEl.querySelector('[data-role="crosscheck-timer"]');
-                const ccListEl = wrapEl.querySelector('[data-role="crosscheck-list"]');
-                const respNode = wrapEl.querySelector('[data-role="server-response"]');
-
-                if (ccPanel) ccPanel.classList.remove('hidden');
-                if (respNode) respNode.textContent = '';
-
-                let secLeft = 10;
-                if (ccTimerEl) {
-                    ccTimerEl.className = 'text-sky-300 font-bold';
-                    ccTimerEl.textContent = `ব্যাকএন্ডের সাথে ক্রস-চেক চলছে... ${secLeft} সেকেন্ড`;
-                }
-                if (ccListEl) {
-                    ccListEl.textContent =
-                        `যাচাই হচ্ছে: TrxID (${payload.trx_id}), Amount (Tk ${payload.amount}), Time (${payload.payment_time}), Date (${payload.payment_date})...`;
-                }
-
-                const backendPromise = postVerificationToBackend(payload).catch((err) => ({
-                    ok: false,
-                    status: 'wait_for_admin_approval',
-                    notice: `Wait for Admin Approval (${err.message})`
-                }));
-
-                crossCheckInterval = setInterval(() => {
-                    secLeft -= 1;
-                    if (secLeft > 0 && ccTimerEl) {
-                        ccTimerEl.textContent = `ব্যাকএন্ডের সাথে ক্রস-চেক চলছে... ${secLeft} সেকেন্ড`;
-                    }
-                }, 1000);
-
-                crossCheckTimer = setTimeout(async () => {
-                    clearCrossCheckTimers();
-                    const result = await backendPromise;
-                    handleCrossCheckResult(result, wrapEl);
-                    isSubmittingSms = false;
-                    const subBtn = wrapEl.querySelector('[data-role="submit-btn"]');
-                    if (subBtn) {
-                        subBtn.disabled = false;
-                        subBtn.textContent = 'Submit';
-                    }
-                    if (typeof window.notifyParentFrameHeight === 'function') {
-                        window.notifyParentFrameHeight();
-                    }
-                }, 10000);
-            }
-
-            document.querySelectorAll('[data-role="sms-box-wrap"]').forEach((wrapEl) => {
-                const ta = wrapEl.querySelector('[data-role="sms-textarea"]');
-                const subBtn = wrapEl.querySelector('[data-role="submit-btn"]');
-                const statusNode = wrapEl.querySelector('[data-role="extract-status"]');
-
-                if (ta) {
-                    ta.addEventListener('input', () => {
-                        const parsed = extractFourRowFields(ta.value);
-                        if (parsed) {
-                            startGradualEraseAndFadeSubmit(parsed, wrapEl);
-                        } else if (!extractedPayload) {
-                            clearSmsTransitionTimers();
-                            resetSmsBoxStyle(ta);
-                            if (subBtn) {
-                                subBtn.classList.add('hidden');
-                                subBtn.classList.remove('is-visible');
-                            }
-                            if (statusNode) statusNode.textContent = '';
-                        }
-                    });
-                }
-
-                if (subBtn) {
-                    subBtn.addEventListener('click', () => {
-                        if (!extractedPayload || isSubmittingSms) return;
-                        isSubmittingSms = true;
-                        subBtn.disabled = true;
-                        subBtn.textContent = 'Cross-Checking...';
-                        runTenSecondBackendCrossCheck(extractedPayload, wrapEl);
-                    });
-                }
+            document.querySelectorAll('[data-payment-flow-slot]').forEach((slot) => {
+                const ctx = slot.getAttribute('data-payment-flow-slot') === 'lot' ? 'lot' : 'validity';
+                slot.innerHTML = `
+                    <button type="button" onclick="openSigmaMfsForContext('${ctx}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-extrabold py-2.5 rounded-xl text-xs shadow-lg transition cursor-pointer flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-mobile-screen-button"></i>
+                        <span>Payment by Mobile Banking</span>
+                    </button>
+                `;
             });
-
-            // Default-select Nagad account info when modals open
-            const openBuyLotOrig = window.openBuyLotModal;
-            if (typeof openBuyLotOrig === 'function') {
-                window.openBuyLotModal = function () {
-                    activeContext = 'lot';
-                    const res = openBuyLotOrig.apply(this, arguments);
-                    if (!selectedSourceKey) window.selectPaymentSource('nagad');
-                    return res;
-                };
-            }
         })();
     </script>
     <script src="script.js"></script>
