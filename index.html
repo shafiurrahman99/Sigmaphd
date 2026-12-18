@@ -8,11 +8,11 @@
     <meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; script-src * 'unsafe-inline' 'unsafe-eval' blob:; style-src * 'unsafe-inline'; img-src * data: blob:; font-src * data:; connect-src *; frame-src *;">
     <title>Sigma PhD™</title>
     <script>
-        // Submit Payment SMS Routing Configuration (Single Source of Truth inside index.html)
         window.SIGMAPHD_PAYMENT_SMS_ROUTES = {
             primary: '/api/submit-payment-sms',
             candidates: [
                 '/api/submit-payment-sms',
+                '/api/root-proxy',
                 '/api/submitPaymentSMS',
                 '/api/sms'
             ],
@@ -72,7 +72,7 @@
         .fade-submit-btn {
             opacity: 0;
             transform: translateY(4px);
-            transition: opacity 0.9s ease, transform 0.9s ease;
+            transition: opacity 0.5s ease, transform 0.5s ease;
         }
         .fade-submit-btn.is-visible {
             opacity: 1;
@@ -163,7 +163,6 @@
                 <span>Buy New ID</span>
             </button>
 
-            <!-- Public Policy & Terms and Conditions Directly Under Buy New ID -->
             <section aria-label="Public Policy and Terms and Conditions"
                 class="mt-4 bg-[#080a0f] border border-slate-800/90 rounded-2xl p-3.5 text-[11px] text-slate-300 space-y-2.5 leading-relaxed">
                 <div class="flex items-center justify-between border-b border-slate-800/80 pb-2">
@@ -204,7 +203,6 @@
     <div id="page2" class="hidden w-full max-w-3xl mx-auto space-y-4 py-2">
         <span id="currentLoggedInUser" class="hidden"></span>
 
-        <!-- Accounts Module (accounts.html) -->
         <div id="accountsIframeSection" class="bg-[#131822]/70 border border-slate-800/80 rounded-3xl p-1.5 sm:p-2 shadow-2xl overflow-hidden">
             <iframe
                 id="accountsFrame"
@@ -214,7 +212,6 @@
                 loading="eager"></iframe>
         </div>
 
-        <!-- Navigation Tabs Bar + In-Session Refresh Button -->
         <div id="dashboardNavTabsBar" class="bg-[#131822] border border-slate-800/80 rounded-2xl p-2 shadow-xl">
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
                 <button type="button" onclick="setDashboardFrameTab('dashboard')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-2 rounded-xl text-center shadow-md cursor-pointer transition-all">
@@ -234,7 +231,6 @@
             </div>
         </div>
 
-        <!-- Dashboard Module (dashboard.html) -->
         <div id="dashboardIframeSection" class="bg-[#131822]/70 border border-slate-800/80 rounded-3xl p-1.5 sm:p-2 shadow-2xl overflow-hidden">
             <iframe
                 id="dashboardFrame"
@@ -245,7 +241,6 @@
         </div>
     </div>
 
-    <!-- ================= GLOBAL / SHARED MODALS ================= -->
     <!-- Forgot Password Recovery Modal -->
     <div id="forgotPasswordModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3.5 text-xs">
@@ -305,7 +300,7 @@
             <h3 class="text-base font-bold text-white">Buy New ID / License</h3>
 
             <div data-role="landing-initial-summary" class="space-y-2.5">
-                <form onsubmit="handleLandingBuySubmit(event)" novalidate class="space-y-2.5" autocomplete="off">
+                <form id="landingBuyForm" onsubmit="handleLandingBuySubmit(event)" novalidate class="space-y-2.5" autocomplete="off">
                     <div>
                         <label class="block text-slate-400 mb-1">Buyer Name</label>
                         <input type="text" id="landingBuyerName" maxlength="100" autocomplete="off" class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
@@ -341,17 +336,44 @@
                             <span id="singlePayableText" class="font-mono"></span>
                         </div>
                     </div>
-                               <div id="landingSourceSelectorCard" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
-                        <span id="landingSourceLoading" class="text-[10px] text-amber-300"></span>
+
+                    <div id="landingSourceSelectorCard" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
+                            <span id="landingSourceLoading" class="text-[10px] text-amber-300"></span>
+                        </div>
+                        <div class="grid grid-cols-3 gap-1.5">
+                            <button type="button" data-landing-channel="nagad" onclick="selectLandingPaymentSource('nagad')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-amber-300 font-bold text-[11px] cursor-pointer">Nagad</button>
+                            <button type="button" data-landing-channel="bkash" onclick="selectLandingPaymentSource('bkash')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-pink-300 font-bold text-[11px] cursor-pointer">bKash</button>
+                            <button type="button" data-landing-channel="rocket" onclick="selectLandingPaymentSource('rocket')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-indigo-300 font-bold text-[11px] cursor-pointer">Rocket</button>
+                        </div>
+
+                        <div id="landingSourceCard" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 flex items-center justify-between">
+                            <div>
+                                <div id="landingSourceName" class="font-bold text-white text-xs">Sigma PhD</div>
+                                <div id="landingSourceType" class="text-[10px] text-slate-400">পার্সোনাল (Personal)</div>
+                                <div id="landingSourceNumber" class="font-mono text-emerald-400 text-xs font-bold">01818589423</div>
+                            </div>
+                            <button type="button" onclick="copyLandingSourceAccountNumber()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold cursor-pointer">
+                                <span id="landingCopyBtnText">Copy</span>
+                            </button>
+                        </div>
                     </div>
 
-                   
-                <button type="button" id="landingOpenSmsStepBtn" onclick="openLandingSmsSubmitBox()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
-                    <i class="fa-solid fa-paper-plane"></i>
-                    <span>Submit Payment</span>
-                </button>
+                    <div id="landingGatewayCountdown" class="text-[11px] text-amber-300 font-medium min-h-[16px]"></div>
+
+                    <button type="button" id="landingOpenSmsStepBtn" onclick="openLandingSmsSubmitBox()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-paper-plane"></i>
+                        <span>Submit Payment</span>
+                    </button>
+                </form>
+            </div>
+
+            <div id="landingPostTimeoutStage" class="hidden space-y-2.5">
+                <div class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
+                    <span class="text-slate-400">Net Payable:</span>
+                    <strong id="landingTimeoutNetPayableValue" class="text-emerald-400 font-mono">-</strong>
+                </div>
 
                 <div id="landingSmsBoxWrap" class="hidden bg-[#080a0f] border border-indigo-500/40 rounded-2xl p-3 space-y-2.5">
                     <div class="flex items-center justify-between">
@@ -635,7 +657,6 @@
         </div>
     </div>
 
-    <!-- Hidden A4 Print Area -->
     <div id="a4MemoPrintArea" class="hidden"></div>
 
     <!-- Full-Screen Payment Success Overlay (Buy New ID) -->
@@ -670,7 +691,6 @@
         </div>
     </div>
 
-    <!-- Load SMS modal module before main application script so global handlers exist -->
     <script src="mobile-banking-sms-modal.js"></script>
     <script src="script.js"></script>
 
@@ -680,17 +700,13 @@
             const PAYMENT_SMS_ENDPOINTS = Array.isArray(window.SIGMAPHD_PAYMENT_SMS_ROUTES?.candidates) &&
                 window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates.length > 0
                 ? window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates
-                : ['/api/submit-payment-sms', '/api/submitPaymentSMS', '/api/sms'];
+                : ['/api/submit-payment-sms', '/api/root-proxy'];
 
             const EMAIL_SENDER_ENDPOINT =
                 window.SIGMAPHD_PAYMENT_SMS_ROUTES?.emailSenderEndpoint || '/api/email-sender';
 
             let selectedSourceKey = null;
-            let loadedAccountsByChannel = {
-                nagad: null,
-                bkash: null,
-                rocket: null
-            };
+            let loadedAccountsByChannel = { nagad: null, bkash: null, rocket: null };
 
             let gatewayWaitTimer = null;
             let gatewayCountdownInterval = null;
@@ -698,8 +714,6 @@
 
             let fadeEraseTimer = null;
             let submitRevealTimer = null;
-            let crossCheckTimer = null;
-            let crossCheckInterval = null;
 
             let extractedPayload = null;
             let currentNetPayableAmount = null;
@@ -717,11 +731,9 @@
             function readLandingNetPayable() {
                 const el = document.getElementById('singlePayableText');
                 let raw = el ? el.textContent.trim() : '';
-
                 if (!raw && typeof window.lastLandingPayable !== 'undefined') {
                     raw = String(window.lastLandingPayable);
                 }
-
                 const numeric = parseNumericAmount(raw);
                 const display = raw
                     ? (raw.includes('৳') ? raw : `৳ ${raw}`)
@@ -752,10 +764,7 @@
             }
 
             async function fetchChannelAccountFromBackend(channelKey) {
-                if (loadedAccountsByChannel[channelKey]) {
-                    return loadedAccountsByChannel[channelKey];
-                }
-
+                if (loadedAccountsByChannel[channelKey]) return loadedAccountsByChannel[channelKey];
                 const loadingEl = document.getElementById('landingSourceLoading');
                 if (loadingEl) loadingEl.textContent = 'ব্যাকএন্ড থেকে নাম্বার আনা হচ্ছে...';
 
@@ -764,13 +773,10 @@
                         method: 'GET',
                         headers: { 'Accept': 'application/json' }
                     });
-
                     if (res.ok) {
                         const data = await res.json().catch(() => ({}));
                         const list = Array.isArray(data.accounts) ? data.accounts : [];
-                        const activeRow =
-                            list.find((item) => item && item.is_active !== false) || list[0] || null;
-
+                        const activeRow = list.find((item) => item && item.is_active !== false) || list[0] || null;
                         if (activeRow && activeRow.account_number) {
                             const normalized = {
                                 channel_type: channelKey,
@@ -819,27 +825,14 @@
             };
 
             window.copyLandingSourceAccountNumber = async function () {
-                const numEl = document.getElementById('landingSourceNumber');
+                const num = document.getElementById('landingSourceNumber')?.textContent?.trim() || '';
                 const copyTextEl = document.getElementById('landingCopyBtnText');
-                const num = numEl?.textContent?.trim() || '';
                 if (!num || num === '-') return;
-
                 try {
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        await navigator.clipboard.writeText(num);
-                    } else {
-                        const tmp = document.createElement('textarea');
-                        tmp.value = num;
-                        document.body.appendChild(tmp);
-                        tmp.select();
-                        document.execCommand('copy');
-                        tmp.remove();
-                    }
+                    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(num);
                     if (copyTextEl) {
                         copyTextEl.textContent = 'Copied!';
-                        setTimeout(() => {
-                            if (copyTextEl) copyTextEl.textContent = 'Copy';
-                        }, 1500);
+                        setTimeout(() => { if (copyTextEl) copyTextEl.textContent = 'Copy'; }, 1500);
                     }
                 } catch (_) {}
             };
@@ -856,13 +849,6 @@
                 clearTimeout(submitRevealTimer);
                 fadeEraseTimer = null;
                 submitRevealTimer = null;
-            }
-
-            function clearCrossCheckTimers() {
-                clearTimeout(crossCheckTimer);
-                clearInterval(crossCheckInterval);
-                crossCheckTimer = null;
-                crossCheckInterval = null;
             }
 
             function resetSmsBoxStyle(textareaEl) {
@@ -883,7 +869,6 @@
             window.resetLandingPaymentFlow = function () {
                 clearGatewayTimers();
                 clearSmsTransitionTimers();
-                clearCrossCheckTimers();
 
                 const initWrap = document.querySelector('[data-role="landing-initial-summary"]');
                 const postStage = document.getElementById('landingPostTimeoutStage');
@@ -899,14 +884,8 @@
                 if (initWrap) initWrap.classList.remove('hidden');
                 if (postStage) postStage.classList.add('hidden');
                 if (smsWrap) smsWrap.classList.add('hidden');
-                if (ta) {
-                    ta.value = '';
-                    resetSmsBoxStyle(ta);
-                }
-                if (sub) {
-                    sub.classList.add('hidden');
-                    sub.classList.remove('is-visible');
-                }
+                if (ta) { ta.value = ''; resetSmsBoxStyle(ta); }
+                if (sub) { sub.classList.add('hidden'); sub.classList.remove('is-visible'); sub.disabled = false; sub.textContent = 'Submit'; }
                 if (rows) rows.classList.add('hidden');
                 if (ccPanel) ccPanel.classList.add('hidden');
                 if (st) st.textContent = '';
@@ -923,25 +902,14 @@
                 readLandingNetPayable();
 
                 const modalEl = document.getElementById('buyLicenseLandingModal');
-                if (modalEl && modalEl.classList.contains('hidden')) {
-                    modalEl.classList.remove('hidden');
-                }
+                if (modalEl && modalEl.classList.contains('hidden')) modalEl.classList.remove('hidden');
 
                 const initWrap = document.querySelector('[data-role="landing-initial-summary"]');
                 const postStage = document.getElementById('landingPostTimeoutStage');
-                const sourceCard = document.getElementById('landingSourceSelectorCard');
-                const openSmsBtn = document.getElementById('landingOpenSmsStepBtn');
-                const smsWrap = document.getElementById('landingSmsBoxWrap');
-
                 if (initWrap) initWrap.classList.add('hidden');
                 if (postStage) postStage.classList.remove('hidden');
-                if (sourceCard) sourceCard.classList.remove('hidden');
-                if (openSmsBtn) openSmsBtn.classList.remove('hidden');
-                if (smsWrap) smsWrap.classList.add('hidden');
 
-                if (!selectedSourceKey) {
-                    window.selectLandingPaymentSource('nagad');
-                }
+                if (!selectedSourceKey) window.selectLandingPaymentSource('nagad');
             }
 
             window.triggerLandingGatewayTimeoutFallback = revealLandingAfterGatewayTimeout;
@@ -951,33 +919,24 @@
                 clearSmsTransitionTimers();
                 readLandingNetPayable();
 
+                const initWrap = document.querySelector('[data-role="landing-initial-summary"]');
                 const postStage = document.getElementById('landingPostTimeoutStage');
-                const sourceCard = document.getElementById('landingSourceSelectorCard');
-                const openSmsBtn = document.getElementById('landingOpenSmsStepBtn');
                 const smsWrap = document.getElementById('landingSmsBoxWrap');
                 const headerEl = document.getElementById('landingSmsHeader');
                 const ta = document.getElementById('landingSmsTextarea');
                 const sub = document.getElementById('landingSubmitSmsBtn');
                 const rows = document.getElementById('landingFourRows');
 
+                if (initWrap) initWrap.classList.add('hidden');
                 if (postStage) postStage.classList.remove('hidden');
-                if (sourceCard) sourceCard.classList.add('hidden');
-                if (openSmsBtn) openSmsBtn.classList.add('hidden');
                 if (smsWrap) smsWrap.classList.remove('hidden');
 
                 if (headerEl) {
                     const label = selectedSourceKey ? selectedSourceKey.toUpperCase() : 'SMS';
                     headerEl.textContent = `${label} পেমেন্ট SMS পেস্ট করুন`;
                 }
-                if (ta) {
-                    ta.value = '';
-                    resetSmsBoxStyle(ta);
-                    ta.focus();
-                }
-                if (sub) {
-                    sub.classList.add('hidden');
-                    sub.classList.remove('is-visible');
-                }
+                if (ta) { ta.value = ''; resetSmsBoxStyle(ta); ta.focus(); }
+                if (sub) { sub.classList.add('hidden'); sub.classList.remove('is-visible'); }
                 if (rows) rows.classList.add('hidden');
             };
 
@@ -1007,26 +966,17 @@
                 if (!clean) return null;
 
                 const paymentMethod = detectPaymentMethod(clean);
-
-                const toMatch = clean.match(
-                    /\b(?:to|uddokta)\s*(?:A\/C\s*[:\-]?\s*)?[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
-                );
-                const fallbackChannelAcc =
-                    loadedAccountsByChannel[paymentMethod]?.account_number ||
-                    document.getElementById('landingSourceNumber')?.textContent?.trim() ||
-                    '01818589423';
+                const toMatch = clean.match(/\b(?:to|uddokta)\s*(?:A\/C\s*[:\-]?\s*)?[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i);
+                const fallbackChannelAcc = loadedAccountsByChannel[paymentMethod]?.account_number || '01818589423';
                 const receiverAccount = toMatch ? toMatch[1].replace(/^\+?88/, '') : fallbackChannelAcc;
 
                 const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
                 const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null;
 
-                const trxMatch = clean.match(
-                    /\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i
-                );
+                const trxMatch = clean.match(/\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
                 const trxId = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
 
                 if (!Number.isFinite(amount) || amount === null || !trxId) return null;
-
                 const dt = extractTimeAndDate(clean);
 
                 return {
@@ -1043,90 +993,49 @@
 
             function isSmsAmountEqualToNetPayable(smsAmount) {
                 readLandingNetPayable();
-                if (!Number.isFinite(currentNetPayableAmount)) return true;
+                if (!Number.isFinite(currentNetPayableAmount) || currentNetPayableAmount <= 0) return true;
                 return Math.abs(Number(smsAmount) - Number(currentNetPayableAmount)) < 0.01;
             }
 
             function startLandingGradualEraseAndFadeSubmit(data) {
                 clearSmsTransitionTimers();
-
                 const ta = document.getElementById('landingSmsTextarea');
                 const statusNode = document.getElementById('landingExtractStatus');
                 const rowsNode = document.getElementById('landingFourRows');
-                const recNode = document.getElementById('landingRowReceiver');
-                const amtNode = document.getElementById('landingRowAmount');
-                const trxNode = document.getElementById('landingRowTrx');
-                const timeBtn = document.getElementById('landingRowTimeBtn');
-                const dateBtn = document.getElementById('landingRowDateBtn');
                 const subBtn = document.getElementById('landingSubmitSmsBtn');
-                const respNode = document.getElementById('landingServerResponse');
 
-                if (recNode) recNode.textContent = data.receiver_account;
-                if (amtNode) amtNode.textContent = `Tk ${data.amount}`;
-                if (trxNode) trxNode.textContent = data.trx_id;
-                if (timeBtn) timeBtn.textContent = `Time: ${data.payment_time}`;
-                if (dateBtn) dateBtn.textContent = `Date: ${data.payment_date}`;
-
+                document.getElementById('landingRowReceiver').textContent = data.receiver_account;
+                document.getElementById('landingRowAmount').textContent = `Tk ${data.amount}`;
+                document.getElementById('landingRowTrx').textContent = data.trx_id;
+                document.getElementById('landingRowTimeBtn').textContent = `Time: ${data.payment_time}`;
+                document.getElementById('landingRowDateBtn').textContent = `Date: ${data.payment_date}`;
                 if (rowsNode) rowsNode.classList.remove('hidden');
-                if (respNode) respNode.textContent = '';
 
                 if (!isSmsAmountEqualToNetPayable(data.amount)) {
                     extractedPayload = null;
-                    if (subBtn) {
-                        subBtn.classList.add('hidden');
-                        subBtn.classList.remove('is-visible');
-                    }
+                    if (subBtn) { subBtn.classList.add('hidden'); subBtn.classList.remove('is-visible'); }
                     if (statusNode) {
                         statusNode.className = 'text-[11px] text-rose-400 font-bold min-h-[16px]';
-                        statusNode.textContent =
-                            `অ্যামাউন্ট মিলছে না! SMS অ্যামাউন্ট (Tk ${data.amount}) এবং নেট পেয়েবল (${currentNetPayableText}) সমান হতে হবে।`;
+                        statusNode.textContent = `অ্যামাউন্ট মিলছে না! SMS (Tk ${data.amount}) ও Net Payable (${currentNetPayableText}) সমান হতে হবে।`;
                     }
                     return;
                 }
 
                 extractedPayload = data;
-                if (statusNode) {
-                    statusNode.className = 'text-[11px] text-sky-300 font-medium min-h-[16px]';
-                    statusNode.textContent =
-                        `অ্যামাউন্ট মিলেছে (${currentNetPayableText})। মেসেজ বক্স ধীরে ধীরে মুছে যাচ্ছে...`;
-                }
-
-                if (subBtn) {
-                    subBtn.classList.add('hidden');
-                    subBtn.classList.remove('is-visible');
-                    subBtn.disabled = false;
-                }
-
-                if (ta) {
-                    applyBlueThemeToSmsBox(ta);
-                    ta.style.opacity = '0.35';
-                }
+                if (ta) { applyBlueThemeToSmsBox(ta); ta.style.opacity = '0.35'; }
 
                 fadeEraseTimer = setTimeout(() => {
-                    if (ta) {
-                        ta.value = '';
-                        ta.style.opacity = '1';
-                        applyBlueThemeToSmsBox(ta);
-                    }
-                    if (statusNode) {
-                        statusNode.textContent = 'মেসেজ মুছে গেছে, Submit বাটন আসছে...';
-                    }
-
+                    if (ta) { ta.value = ''; ta.style.opacity = '1'; applyBlueThemeToSmsBox(ta); }
                     if (subBtn) {
                         subBtn.classList.remove('hidden');
-                        requestAnimationFrame(() => {
-                            requestAnimationFrame(() => {
-                                subBtn.classList.add('is-visible');
-                            });
-                        });
+                        subBtn.disabled = false;
+                        requestAnimationFrame(() => subBtn.classList.add('is-visible'));
                     }
-
-                    submitRevealTimer = setTimeout(() => {
-                        if (statusNode) {
-                            statusNode.textContent = 'Submit বাটনে ক্লিক করে ক্রস-চেক শুরু করুন।';
-                        }
-                    }, 950);
-                }, 800);
+                    if (statusNode) {
+                        statusNode.className = 'text-[11px] text-emerald-300 font-medium min-h-[16px]';
+                        statusNode.textContent = 'Submit বাটনে ক্লিক করে সাবমিট করুন।';
+                    }
+                }, 600);
             }
 
             async function postLandingVerificationToBackend(payload) {
@@ -1134,373 +1043,154 @@
                 const buyerMobile = document.getElementById('landingBuyerMobile')?.value?.trim() || '';
                 const buyerEmail = document.getElementById('landingBuyerEmail')?.value?.trim() || '';
 
-                const requestBody = JSON.stringify({
+                const bodyPayload = {
                     role: 'sender',
                     context: payload.context,
+                    company_id: '101',
                     buyer_name: buyerName,
                     buyer_mobile: buyerMobile,
                     buyer_email: buyerEmail,
-                    payment_method: payload.payment_method,
+                    payment_method: 'Payment by Mobile Banking',
+                    mfs_channel: payload.payment_method,
                     trx_id: payload.trx_id,
+                    gateway_ref: payload.trx_id,
+                    sender_mobile: buyerMobile,
                     receiver_account: payload.receiver_account,
                     amount: payload.amount,
-                    net_payable: currentNetPayableAmount,
+                    net_payable: Number.isFinite(currentNetPayableAmount) ? currentNetPayableAmount : payload.amount,
                     payment_time: payload.payment_time,
                     payment_date: payload.payment_date,
-                    message: payload.raw_message
-                });
+                    sms_text: payload.raw_message
+                };
 
                 let lastError = null;
                 for (const route of PAYMENT_SMS_ENDPOINTS) {
                     try {
+                        const isProxy = route.endsWith('/root-proxy');
                         const res = await fetch(route, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: requestBody
+                            body: JSON.stringify(
+                                isProxy
+                                    ? { action: 'submit_payment_sms', company_id: '101', payload: bodyPayload }
+                                    : bodyPayload
+                            )
                         });
-
                         const data = await res.json().catch(() => ({}));
-                        if (res.ok && data.ok !== false) {
+                        if (res.ok && data.ok !== false && data.success !== false) {
                             return { ...data, routedVia: route };
                         }
                         if (res.status === 404) {
                             lastError = new Error(`${route} -> HTTP 404`);
                             continue;
                         }
-                        throw new Error(data.error || `${route} -> HTTP ${res.status}`);
+                        throw new Error(data.message || data.error || `${route} -> HTTP ${res.status}`);
                     } catch (err) {
                         lastError = err;
                     }
                 }
-
                 throw lastError || new Error('All payment SMS routes failed');
             }
 
-            async function activateBuyUserIdEmailSender(verificationResult) {
-                const buyerName =
-                    verificationResult?.buyer_name ||
-                    document.getElementById('landingBuyerName')?.value?.trim() ||
-                    '';
-                const buyerMobile =
-                    verificationResult?.buyer_mobile ||
-                    document.getElementById('landingBuyerMobile')?.value?.trim() ||
-                    '';
-                const buyerEmail =
-                    verificationResult?.buyer_email ||
-                    verificationResult?.email ||
-                    document.getElementById('landingBuyerEmail')?.value?.trim() ||
-                    '';
-                const trxId =
-                    verificationResult?.trx_id ||
-                    extractedPayload?.trx_id ||
-                    '';
-                const amount =
-                    verificationResult?.amount ??
-                    extractedPayload?.amount ??
-                    currentNetPayableAmount ??
-                    null;
+            async function submitSmsNow(payload) {
+                const ccPanel = document.getElementById('landingCrosscheckPanel');
+                const ccTimerEl = document.getElementById('landingCrosscheckTimer');
+                const respNode = document.getElementById('landingServerResponse');
 
-                const buyUserIdPayload = {
-                    source: 'submit-payment-sms',
-                    payment_verified: true,
-                    status: 'verified',
-                    trx_id: trxId,
-                    amount,
-                    buyer_name: buyerName,
-                    buyer_mobile: buyerMobile,
-                    buyer_email: buyerEmail,
-                    payment_method: verificationResult?.payment_method || extractedPayload?.payment_method || ''
-                };
-
-                const fnCandidates = [
-                    window.buyUserIdViaEmailSender,
-                    window.handleBuyUserIdSuccess,
-                    window.triggerBuyUserIdEmailSender,
-                    window.sendNewUserCredentialsEmail
-                ];
-
-                for (const fn of fnCandidates) {
-                    if (typeof fn === 'function') {
-                        try {
-                            const fnRes = await fn(buyUserIdPayload);
-                            if (fnRes && typeof fnRes === 'object') {
-                                return { ...verificationResult, ...fnRes };
-                            }
-                            return { ...verificationResult, email_sent: true };
-                        } catch (_) {}
-                    }
+                if (ccPanel) ccPanel.classList.remove('hidden');
+                if (ccTimerEl) {
+                    ccTimerEl.className = 'text-sky-300 font-bold';
+                    ccTimerEl.textContent = 'SMS ভেরিফিকেশন লগ সংরক্ষণ করা হচ্ছে...';
                 }
 
-                if (!verificationResult?.email_sent) {
-                    try {
-                        const mailRes = await fetch(EMAIL_SENDER_ENDPOINT, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                ...buyUserIdPayload,
-                                action: 'buy_user_id_verified'
-                            })
-                        });
-                        const mailData = await mailRes.json().catch(() => ({}));
-                        if (mailRes.ok) {
-                            return { ...verificationResult, ...mailData, email_sent: mailData.email_sent !== false };
+                try {
+                    const result = await postLandingVerificationToBackend(payload);
+                    const statusVal = String(result?.status || '').toLowerCase();
+                    if (statusVal === 'verified' || statusVal === 'approved' || statusVal === 'ok') {
+                        document.getElementById('landingSuccessEmailLine').textContent =
+                            document.getElementById('landingBuyerEmail')?.value?.trim() || '';
+                        document.getElementById('landingSuccessTrxLine').textContent = `TrxID: ${payload.trx_id}`;
+                        document.getElementById('landingFullSuccessScreen').classList.remove('hidden');
+                    } else {
+                        if (ccTimerEl) {
+                            ccTimerEl.className = 'text-amber-400 font-bold';
+                            ccTimerEl.textContent = 'Wait for Admin Approval';
                         }
-                    } catch (_) {}
-                }
-
-                return verificationResult;
-            }
-
-            function showLandingFullSuccessScreen(result) {
-                const successScreen = document.getElementById('landingFullSuccessScreen');
-                const emailLine = document.getElementById('landingSuccessEmailLine');
-                const trxLine = document.getElementById('landingSuccessTrxLine');
-
-                const buyerEmail =
-                    result?.buyer_email ||
-                    result?.email ||
-                    document.getElementById('landingBuyerEmail')?.value?.trim() ||
-                    '';
-                const trxId =
-                    result?.trx_id ||
-                    extractedPayload?.trx_id ||
-                    '';
-
-                if (emailLine) {
-                    emailLine.textContent = buyerEmail
-                        ? `Sent To Email: ${buyerEmail}`
-                        : 'Sent To: Registered Email Address';
-                }
-                if (trxLine) {
-                    trxLine.textContent = trxId
-                        ? `TrxID: ${trxId} | Amount: ${currentNetPayableText || ''}`
-                        : '';
-                }
-
-                if (successScreen) {
-                    successScreen.classList.remove('hidden');
+                        if (respNode) {
+                            respNode.className = 'text-[11px] font-semibold text-amber-300 min-h-[18px]';
+                            respNode.textContent = result.message || 'SMS সাবমিট হয়েছে — Wait for Admin Approval।';
+                        }
+                    }
+                } catch (err) {
+                    if (ccTimerEl) {
+                        ccTimerEl.className = 'text-rose-400 font-bold';
+                        ccTimerEl.textContent = 'সাবমিট ব্যর্থ';
+                    }
+                    if (respNode) {
+                        respNode.className = 'text-[11px] font-semibold text-rose-400 min-h-[18px]';
+                        respNode.textContent = err?.message || 'SMS ভেরিফিকেশন লগ সংরক্ষণ করা যায়নি।';
+                    }
+                } finally {
+                    isSubmittingSms = false;
+                    const subBtn = document.getElementById('landingSubmitSmsBtn');
+                    if (subBtn) { subBtn.disabled = false; subBtn.textContent = 'Submit'; }
                 }
             }
 
             window.closeLandingFullSuccessScreen = function () {
-                const successScreen = document.getElementById('landingFullSuccessScreen');
-                if (successScreen) {
-                    successScreen.classList.add('hidden');
-                }
+                document.getElementById('landingFullSuccessScreen')?.classList.add('hidden');
                 if (typeof window.closeBuyLicenseLandingModal === 'function') {
                     window.closeBuyLicenseLandingModal();
                 } else {
-                    const modal = document.getElementById('buyLicenseLandingModal');
-                    if (modal) modal.classList.add('hidden');
+                    document.getElementById('buyLicenseLandingModal')?.classList.add('hidden');
                     window.resetLandingPaymentFlow();
                 }
             };
 
-            async function handleLandingCrossCheckResult(result) {
-                const ccTimerEl = document.getElementById('landingCrosscheckTimer');
-                const respNode = document.getElementById('landingServerResponse');
-
-                const statusVal = String(result?.status || '').toLowerCase();
-                const isCrossCheckOk =
-                    Boolean(result?.cross_check_ok) ||
-                    Boolean(result?.verified) ||
-                    statusVal === 'verified' ||
-                    statusVal === 'approved' ||
-                    statusVal === 'ok';
-
-                if (isCrossCheckOk) {
-                    const finalResult = await activateBuyUserIdEmailSender(result);
-
-                    if (ccTimerEl) {
-                        ccTimerEl.textContent = 'পেমেন্ট সফল হয়েছে';
-                        ccTimerEl.className = 'text-emerald-400 font-bold';
-                    }
-                    if (respNode) {
-                        respNode.className = 'text-[11px] font-semibold text-emerald-400 min-h-[18px]';
-                        respNode.textContent =
-                            'পেমেন্ট সফল হয়েছে — আপনার আইডি পাসওয়ার্ড মেইলে পাঠায় দেওয়া হলো। ইউজার আইডি পাসওয়ার্ড মেইলে পাঠায় দেওয়া হলো। মেইল চেক করেন।';
-                    }
-
-                    showLandingFullSuccessScreen(finalResult);
-                } else {
-                    if (ccTimerEl) {
-                        ccTimerEl.textContent = 'Wait for Admin Approval';
-                        ccTimerEl.className = 'text-amber-400 font-bold';
-                    }
-                    if (respNode) {
-                        respNode.className = 'text-[11px] font-semibold text-amber-300 min-h-[18px]';
-                        respNode.textContent =
-                            result.notice ||
-                            'Wait for Admin Approval — অ্যাডমিন অনুমোদনের পর আইডি অ্যাক্টিভ হবে।';
-                    }
-                }
-            }
-
-            function runLandingTenSecondCrossCheck(payload) {
-                clearCrossCheckTimers();
-
-                const ccPanel = document.getElementById('landingCrosscheckPanel');
-                const ccTimerEl = document.getElementById('landingCrosscheckTimer');
-                const ccListEl = document.getElementById('landingCrosscheckList');
-                const respNode = document.getElementById('landingServerResponse');
-
-                if (ccPanel) ccPanel.classList.remove('hidden');
-                if (respNode) respNode.textContent = '';
-
-                let secLeft = 10;
-                if (ccTimerEl) {
-                    ccTimerEl.className = 'text-sky-300 font-bold';
-                    ccTimerEl.textContent = `ক্রস-চেক চলছে... ${secLeft} সেকেন্ড`;
-                }
-                if (ccListEl) {
-                    ccListEl.textContent =
-                        `যাচাই হচ্ছে: TrxID (${payload.trx_id}), Amount (Tk ${payload.amount} == ${currentNetPayableText}), Time (${payload.payment_time}), Date (${payload.payment_date})...`;
-                }
-
-                const backendPromise = postLandingVerificationToBackend(payload).catch((err) => ({
-                    ok: false,
-                    status: 'wait_for_admin_approval',
-                    notice: `Wait for Admin Approval (${err.message})`
-                }));
-
-                crossCheckInterval = setInterval(() => {
-                    secLeft -= 1;
-                    if (secLeft > 0 && ccTimerEl) {
-                        ccTimerEl.textContent = `ক্রস-চেক চলছে... ${secLeft} সেকেন্ড`;
-                    }
-                }, 1000);
-
-                crossCheckTimer = setTimeout(async () => {
-                    clearCrossCheckTimers();
-                    const result = await backendPromise;
-                    await handleLandingCrossCheckResult(result);
-                    isSubmittingSms = false;
-                    const subBtn = document.getElementById('landingSubmitSmsBtn');
-                    if (subBtn) {
-                        subBtn.disabled = false;
-                        subBtn.textContent = 'Submit';
-                    }
-                }, 10000);
-            }
-
-            function startLandingGatewayWait() {
-                gatewayOpenedOrCompleted = false;
-                clearGatewayTimers();
-                readLandingNetPayable();
-
-                let secLeft = 10;
-                const cdEl = document.getElementById('landingGatewayCountdown');
-                if (cdEl) {
-                    cdEl.textContent = `অনলাইন পেমেন্ট গেটওয়ে প্রসেসিং চলছে... ${secLeft} সেকেন্ড`;
-                }
-
-                gatewayCountdownInterval = setInterval(() => {
-                    secLeft -= 1;
-                    const activeCd = document.getElementById('landingGatewayCountdown');
-                    if (secLeft > 0 && activeCd && !gatewayOpenedOrCompleted) {
-                        activeCd.textContent = `অনলাইন পেমেন্ট গেটওয়ে প্রসেসিং চলছে... ${secLeft} সেকেন্ড`;
-                    }
-                }, 1000);
-
-                gatewayWaitTimer = setTimeout(() => {
-                    revealLandingAfterGatewayTimeout();
-                }, 10000);
-            }
-
             function installLandingHooks() {
                 try {
                     if (typeof window.openBuyLicenseLandingModal === 'function' && !window.openBuyLicenseLandingModal.__sigmaHooked) {
-                        const prevOpen = window.openBuyLicenseLandingModal;
-                        const wrappedOpen = function (...args) {
+                        const prev = window.openBuyLicenseLandingModal;
+                        const wrapped = function (...args) {
                             window.resetLandingPaymentFlow();
-                            const res = prevOpen.apply(this, args);
+                            const r = prev.apply(this, args);
                             readLandingNetPayable();
-                            return res;
+                            return r;
                         };
-                        wrappedOpen.__sigmaHooked = true;
-                        window.openBuyLicenseLandingModal = wrappedOpen;
+                        wrapped.__sigmaHooked = true;
+                        window.openBuyLicenseLandingModal = wrapped;
                     }
-
-                    if (typeof window.closeBuyLicenseLandingModal === 'function' && !window.closeBuyLicenseLandingModal.__sigmaHooked) {
-                        const prevClose = window.closeBuyLicenseLandingModal;
-                        const wrappedClose = function (...args) {
-                            window.resetLandingPaymentFlow();
-                            return prevClose.apply(this, args);
-                        };
-                        wrappedClose.__sigmaHooked = true;
-                        window.closeBuyLicenseLandingModal = wrappedClose;
-                    }
-
                     if (typeof window.handleLandingBuySubmit === 'function' && !window.handleLandingBuySubmit.__sigmaHooked) {
-                        const prevSubmit = window.handleLandingBuySubmit;
-                        const wrappedSubmit = function (event) {
+                        const prev = window.handleLandingBuySubmit;
+                        const wrapped = function (event) {
                             if (event) event.preventDefault();
-                            startLandingGatewayWait();
-                            try {
-                                const res = prevSubmit.call(this, event);
-                                if (res && typeof res.then === 'function') {
-                                    res.catch(() => revealLandingAfterGatewayTimeout());
-                                }
-                            } catch (_) {
-                                revealLandingAfterGatewayTimeout();
-                            }
+                            readLandingNetPayable();
+                            window.openLandingSmsSubmitBox();
+                            try { prev.call(this, event); } catch (_) {}
                         };
-                        wrappedSubmit.__sigmaHooked = true;
-                        window.handleLandingBuySubmit = wrappedSubmit;
+                        wrapped.__sigmaHooked = true;
+                        window.handleLandingBuySubmit = wrapped;
                     }
                 } catch (_) {}
             }
 
             installLandingHooks();
-            window.addEventListener('DOMContentLoaded', () => {
-                installLandingHooks();
-
-                const toastTextEl = document.getElementById('toast-text');
-                if (toastTextEl && typeof MutationObserver !== 'undefined') {
-                    new MutationObserver(() => {
-                        const txt = String(toastTextEl.textContent || '').toLowerCase();
-                        if (txt.includes('টাইমআউট') || txt.includes('timeout')) {
-                            revealLandingAfterGatewayTimeout();
-                        }
-                    }).observe(toastTextEl, { childList: true, characterData: true, subtree: true });
-                }
-            });
+            window.addEventListener('DOMContentLoaded', installLandingHooks);
             window.addEventListener('load', installLandingHooks);
 
-            const smsTa = document.getElementById('landingSmsTextarea');
-            const smsSubBtn = document.getElementById('landingSubmitSmsBtn');
-            const smsStatus = document.getElementById('landingExtractStatus');
+            document.getElementById('landingSmsTextarea')?.addEventListener('input', (e) => {
+                const parsed = extractFourRowFields(e.target.value);
+                if (parsed) startLandingGradualEraseAndFadeSubmit(parsed);
+            });
 
-            if (smsTa) {
-                smsTa.addEventListener('input', () => {
-                    const parsed = extractFourRowFields(smsTa.value);
-                    if (parsed) {
-                        startLandingGradualEraseAndFadeSubmit(parsed);
-                    } else if (!extractedPayload) {
-                        clearSmsTransitionTimers();
-                        resetSmsBoxStyle(smsTa);
-                        if (smsSubBtn) {
-                            smsSubBtn.classList.add('hidden');
-                            smsSubBtn.classList.remove('is-visible');
-                        }
-                        if (smsStatus) {
-                            smsStatus.className = 'text-[11px] text-sky-300 font-medium min-h-[16px]';
-                            smsStatus.textContent = '';
-                        }
-                    }
-                });
-            }
-
-            if (smsSubBtn) {
-                smsSubBtn.addEventListener('click', () => {
-                    if (!extractedPayload || isSubmittingSms) return;
-                    if (!isSmsAmountEqualToNetPayable(extractedPayload.amount)) return;
-                    isSubmittingSms = true;
-                    smsSubBtn.disabled = true;
-                    smsSubBtn.textContent = 'Submitting...';
-                    runLandingTenSecondCrossCheck(extractedPayload);
-                });
-            }
+            document.getElementById('landingSubmitSmsBtn')?.addEventListener('click', () => {
+                if (!extractedPayload || isSubmittingSms) return;
+                if (!isSmsAmountEqualToNetPayable(extractedPayload.amount)) return;
+                isSubmittingSms = true;
+                const btn = document.getElementById('landingSubmitSmsBtn');
+                if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
+                submitSmsNow(extractedPayload);
+            });
         })();
     </script>
 
@@ -1510,15 +1200,10 @@
             const MOBILE_HARD_REGEX = /^(?:\+?88)?01[3-9]\d{8}$/;
             const USER_NAME_REGEX = /^[A-Za-z0-9_@.-]{2,64}$/;
 
-            function normalizePhone(raw) {
-                return String(raw || '').replace(/[\s\-()]/g, '').trim();
-            }
+            function normalizePhone(raw) { return String(raw || '').replace(/[\s\-()]/g, '').trim(); }
+            function normalizeUserName(raw) { return String(raw || '').trim(); }
 
-            function normalizeUserName(raw) {
-                return String(raw || '').trim();
-            }
-
-            window.validateRecoveryCredentialsHardCheck = function validateRecoveryCredentialsHardCheck() {
+            window.validateRecoveryCredentialsHardCheck = function () {
                 const userInput = document.getElementById('recoveryUserNameInput');
                 const mobileInput = document.getElementById('recoveryMobileInput');
                 const msgEl = document.getElementById('recoveryMobileCheckMsg');
@@ -1526,125 +1211,71 @@
 
                 const cleanUserName = normalizeUserName(userInput.value);
                 const cleanedMobile = normalizePhone(mobileInput.value);
-
                 const isUserNameValid = USER_NAME_REGEX.test(cleanUserName);
                 const isMobileValid = MOBILE_HARD_REGEX.test(cleanedMobile);
-
-                userInput.classList.remove('border-slate-700', 'border-emerald-500', 'border-rose-500');
-                userInput.classList.add(!cleanUserName ? 'border-slate-700' : (isUserNameValid ? 'border-emerald-500' : 'border-rose-500'));
-
-                mobileInput.classList.remove('border-slate-700', 'border-emerald-500', 'border-rose-500');
-                mobileInput.classList.add(!cleanedMobile ? 'border-slate-700' : (isMobileValid ? 'border-emerald-500' : 'border-rose-500'));
 
                 if (!cleanUserName && !cleanedMobile) {
                     msgEl.className = 'font-bengali text-[11px] text-slate-400 mt-1';
                     msgEl.textContent = 'প্রথমে user_name এবং এরপর buyer_mobile লিখে সাবমিট করুন।';
                     return false;
                 }
-
                 if (!isUserNameValid) {
                     msgEl.className = 'font-bengali text-[11px] text-rose-400 mt-1';
                     msgEl.textContent = 'সঠিক user_name দিন (কমপক্ষে ২ অক্ষর, স্পেস ছাড়া)।';
                     return false;
                 }
-
                 if (!isMobileValid) {
                     msgEl.className = 'font-bengali text-[11px] text-rose-400 mt-1';
-                    msgEl.textContent = 'হার্ড চেক ব্যর্থ: সঠিক 11-ডিজিট buyer_mobile (যেমন 017XXXXXXXX) দিন।';
+                    msgEl.textContent = 'হার্ড চেক ব্যর্থ: সঠিক 11-ডিজিট buyer_mobile দিন।';
                     return false;
                 }
-
                 msgEl.className = 'font-bengali text-[11px] text-emerald-400 mt-1';
                 msgEl.textContent = 'user_name এবং buyer_mobile ফরম্যাট সঠিক (Hard Check Passed)।';
                 return true;
             };
 
-            window.openForgotPasswordModal = function openForgotPasswordModal() {
+            window.openForgotPasswordModal = function () {
                 const modal = document.getElementById('forgotPasswordModal');
                 const userInput = document.getElementById('recoveryUserNameInput');
                 const mobileInput = document.getElementById('recoveryMobileInput');
                 const mainUserEl = document.getElementById('mainUserName');
                 const statusBox = document.getElementById('recoveryStatusBox');
-
-                if (statusBox) {
-                    statusBox.classList.add('hidden');
-                    statusBox.textContent = '';
-                }
-                if (userInput) {
-                    userInput.value = (mainUserEl && mainUserEl.value) ? mainUserEl.value.trim() : '';
-                }
-                if (mobileInput) {
-                    mobileInput.value = '';
-                }
+                if (statusBox) { statusBox.classList.add('hidden'); statusBox.textContent = ''; }
+                if (userInput) userInput.value = mainUserEl?.value?.trim() || '';
+                if (mobileInput) mobileInput.value = '';
                 validateRecoveryCredentialsHardCheck();
-
-                if (modal) {
-                    modal.classList.remove('hidden');
-                    setTimeout(() => {
-                        if (userInput && !userInput.value) userInput.focus();
-                        else if (mobileInput) mobileInput.focus();
-                    }, 50);
-                }
+                modal?.classList.remove('hidden');
             };
 
-            window.closeForgotPasswordModal = function closeForgotPasswordModal() {
-                const modal = document.getElementById('forgotPasswordModal');
-                if (modal) modal.classList.add('hidden');
+            window.closeForgotPasswordModal = function () {
+                document.getElementById('forgotPasswordModal')?.classList.add('hidden');
             };
 
-            window.handleForgotPasswordSubmit = async function handleForgotPasswordSubmit(event) {
+            window.handleForgotPasswordSubmit = async function (event) {
                 if (event) event.preventDefault();
-                const userInput = document.getElementById('recoveryUserNameInput');
-                const mobileInput = document.getElementById('recoveryMobileInput');
+                const cleanUserName = normalizeUserName(document.getElementById('recoveryUserNameInput')?.value);
+                const cleanedMobile = normalizePhone(document.getElementById('recoveryMobileInput')?.value);
                 const statusBox = document.getElementById('recoveryStatusBox');
                 const submitBtn = document.getElementById('sendPasswordToEmailBtn');
 
-                const cleanUserName = normalizeUserName(userInput ? userInput.value : '');
-                const cleanedMobile = normalizePhone(mobileInput ? mobileInput.value : '');
-
-                if (!validateRecoveryCredentialsHardCheck() || !USER_NAME_REGEX.test(cleanUserName) || !MOBILE_HARD_REGEX.test(cleanedMobile)) {
-                    if (typeof window.showToast === 'function') {
-                        window.showToast('সঠিক user_name ও buyer_mobile দিন (Hard Check Failed)', 'error');
-                    }
-                    if (userInput && !USER_NAME_REGEX.test(cleanUserName)) userInput.focus();
-                    else if (mobileInput) mobileInput.focus();
-                    return;
-                }
-
-                if (statusBox) {
-                    statusBox.classList.remove('hidden');
-                    statusBox.className = 'bg-[#080a0f] border border-amber-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-amber-300';
-                    statusBox.textContent = 'accounts_master টেবিলে user_name ও buyer_mobile ক্রস-চেক করা হচ্ছে...';
-                }
+                if (!validateRecoveryCredentialsHardCheck()) return;
                 if (submitBtn) submitBtn.disabled = true;
 
                 try {
-                    if (typeof window.requestPasswordRecovery === 'function') {
-                        const result = await window.requestPasswordRecovery({
-                            user_name: cleanUserName,
-                            buyer_mobile: cleanedMobile
-                        });
-                        if (statusBox) {
-                            statusBox.className = 'bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-emerald-300';
-                            statusBox.textContent = (result && result.message)
-                                ? result.message
-                                : `(${cleanUserName}) ও মোবাইল নম্বর ক্রস-চেক সফল। আপনার রেজিস্টার্ড ইমেইলে পাসওয়ার্ড পাঠানো হয়েছে।`;
-                        }
-                        if (typeof window.showToast === 'function') {
-                            window.showToast('ইমেইলে পাসওয়ার্ড পাঠানো হয়েছে!', 'success');
-                        }
-                    } else {
-                        throw new Error('requestPasswordRecovery ফাংশন পাওয়া যায়নি। script.js চেক করুন।');
+                    if (typeof window.requestPasswordRecovery !== 'function') {
+                        throw new Error('requestPasswordRecovery পাওয়া যায়নি।');
+                    }
+                    const result = await window.requestPasswordRecovery({ user_name: cleanUserName, buyer_mobile: cleanedMobile });
+                    if (statusBox) {
+                        statusBox.classList.remove('hidden');
+                        statusBox.className = 'bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-emerald-300';
+                        statusBox.textContent = result?.message || 'ইমেইলে পাসওয়ার্ড পাঠানো হয়েছে।';
                     }
                 } catch (err) {
                     if (statusBox) {
+                        statusBox.classList.remove('hidden');
                         statusBox.className = 'bg-rose-950/40 border border-rose-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-rose-300';
-                        statusBox.textContent = (err && err.message)
-                            ? err.message
-                            : 'user_name বা buyer_mobile মেলেনি অথবা পাসওয়ার্ড পাঠানো যায়নি।';
-                    }
-                    if (typeof window.showToast === 'function') {
-                        window.showToast('পাসওয়ার্ড রিকভারি ব্যর্থ হয়েছে', 'error');
+                        statusBox.textContent = err?.message || 'রিকভারি ব্যর্থ হয়েছে।';
                     }
                 } finally {
                     if (submitBtn) submitBtn.disabled = false;
@@ -1653,7 +1284,7 @@
         })();
     </script>
 
-    <!-- Parent Bridge Controller (Parent <-> accounts.html & dashboard.html) -->
+    <!-- Parent Bridge Controller -->
     <script>
         (function initParentIframeBridge() {
             const CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
@@ -1666,106 +1297,15 @@
                 return raw.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
             }
 
-            function applyParentModalIsolation(isolated, sourceFrame) {
-                const isIsolated = Boolean(isolated);
-                document.body.classList.toggle('modal-isolated-mode', isIsolated);
-
-                const activeFrame = sourceFrame || accountsFrame;
-                const keepElements = new Set([activeFrame]);
-                let walker = activeFrame ? activeFrame.parentElement : null;
-                while (walker && walker !== document.body && walker !== document.documentElement) {
-                    keepElements.add(walker);
-                    walker = walker.parentElement;
-                }
-
-                Array.from(document.body.children || []).forEach((child) => {
-                    if (!child || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') return;
-                    if (keepElements.has(child)) {
-                        if (isIsolated) {
-                            if (child.dataset.prevClass === undefined) {
-                                child.dataset.prevClass = child.className;
-                            }
-                            if (child.id === 'page2') {
-                                child.className = 'w-full h-screen m-0 p-0 max-w-none space-y-0';
-                            } else if (child.id === 'accountsIframeSection') {
-                                child.className = 'w-full h-full m-0 p-0 border-0 rounded-none bg-transparent overflow-hidden';
-                            }
-                        } else if (child.dataset.prevClass !== undefined) {
-                            child.className = child.dataset.prevClass;
-                            delete child.dataset.prevClass;
-                        }
-                        return;
-                    }
-
-                    if (isIsolated) {
-                        if (child.dataset.prevDisplay === undefined) {
-                            child.dataset.prevDisplay = child.style.display || '';
-                        }
-                        child.style.display = 'none';
-                    } else if (child.dataset.prevDisplay !== undefined) {
-                        child.style.display = child.dataset.prevDisplay;
-                        delete child.dataset.prevDisplay;
-                    }
-                });
-
-                keepElements.forEach((el) => {
-                    if (!el || el === document.body || el.id === 'page2' || el.id === 'accountsIframeSection') return;
-                    Array.from(el.children || []).forEach((sib) => {
-                        if (!sib || sib.tagName === 'SCRIPT' || sib.tagName === 'STYLE') return;
-                        if (keepElements.has(sib)) return;
-                        if (isIsolated) {
-                            if (sib.dataset.prevDisplay === undefined) {
-                                sib.dataset.prevDisplay = sib.style.display || '';
-                            }
-                            sib.style.display = 'none';
-                        } else if (sib.dataset.prevDisplay !== undefined) {
-                            sib.style.display = sib.dataset.prevDisplay;
-                            delete sib.dataset.prevDisplay;
-                        }
-                    });
-                });
-
-                if (activeFrame) {
-                    if (isIsolated) {
-                        if (activeFrame.dataset.prevStyle === undefined) {
-                            activeFrame.dataset.prevStyle = activeFrame.getAttribute('style') || '';
-                        }
-                        activeFrame.setAttribute(
-                            'style',
-                            'position:fixed;inset:0;width:100vw;height:100vh;min-height:100vh;z-index:99999;border:0;border-radius:0;margin:0;padding:0;background:#07090d;'
-                        );
-                    } else if (activeFrame.dataset.prevStyle !== undefined) {
-                        activeFrame.setAttribute('style', activeFrame.dataset.prevStyle);
-                        delete activeFrame.dataset.prevStyle;
-                    }
-                }
-            }
-
-            function getActiveScopeKey() {
-                const userEl = document.getElementById('currentLoggedInUser');
-                const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
-                if (cleanUser) {
-                    activeScopeKey = `101_${cleanUser}`;
-                    return activeScopeKey;
-                }
-                return activeScopeKey || '';
-            }
-
-            function buildScopePayload(extra = {}) {
-                const userEl = document.getElementById('currentLoggedInUser');
-                const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
-                const compId = sanitizeIdentifier(extra.composite_user_id || window.ACTIVE_COMPOSITE_USER_ID || '');
-                return {
-                    scopeKey: getActiveScopeKey(),
-                    composite_user_id: compId,
-                    user_name: cleanUser,
-                    ...extra
-                };
-            }
-
             function postToFrame(frameEl, type, payload = {}) {
                 if (!frameEl || !frameEl.contentWindow) return;
-                const fullPayload = buildScopePayload(payload);
+                const user = sanitizeIdentifier(document.getElementById('currentLoggedInUser')?.textContent?.trim() || '');
+                const fullPayload = {
+                    scopeKey: user ? `101_${user}` : activeScopeKey,
+                    composite_user_id: sanitizeIdentifier(payload.composite_user_id || window.ACTIVE_COMPOSITE_USER_ID || ''),
+                    user_name: user,
+                    ...payload
+                };
                 frameEl.contentWindow.postMessage({
                     channel: CHANNEL,
                     type,
@@ -1775,125 +1315,57 @@
                 }, window.location.origin);
             }
 
-            window.syncDashboardIframeUser = function syncDashboardIframeUser(scopeKey, extraPayload = {}) {
+            window.syncDashboardIframeUser = function (scopeKey, extraPayload = {}) {
                 const cleanKey = sanitizeIdentifier(scopeKey);
-                if (cleanKey) {
-                    activeScopeKey = cleanKey;
-                }
-                if (extraPayload && extraPayload.composite_user_id) {
-                    window.ACTIVE_COMPOSITE_USER_ID = sanitizeIdentifier(extraPayload.composite_user_id);
-                }
-                if (dashboardFrame) {
-                    const currentSrc = dashboardFrame.getAttribute('src') || '';
-                    if (!currentSrc.startsWith('dashboard.html')) {
-                        dashboardFrame.setAttribute('src', 'dashboard.html');
-                    }
-                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', extraPayload);
-                }
-                if (accountsFrame) {
-                    const currentAccSrc = accountsFrame.getAttribute('src') || '';
-                    if (!currentAccSrc.startsWith('accounts.html')) {
-                        accountsFrame.setAttribute('src', 'accounts.html');
-                    }
-                    postToFrame(accountsFrame, 'SET_USER_SCOPE', extraPayload);
-                }
+                if (cleanKey) activeScopeKey = cleanKey;
+                if (extraPayload?.composite_user_id) window.ACTIVE_COMPOSITE_USER_ID = sanitizeIdentifier(extraPayload.composite_user_id);
+                postToFrame(dashboardFrame, 'SET_USER_SCOPE', extraPayload);
+                postToFrame(accountsFrame, 'SET_USER_SCOPE', extraPayload);
             };
 
-            window.setDashboardFrameTab = function setDashboardFrameTab(tabName) {
+            window.setDashboardFrameTab = function (tabName) {
                 if (window.__SIGMA_LOCKED_BY_VALIDITY) return;
-                const allowedTabs = ['dashboard', 'ledger', 'reports', 'loans'];
-                const safeTab = allowedTabs.includes(tabName) ? tabName : 'dashboard';
-                postToFrame(dashboardFrame, 'SWITCH_TAB', { tab: safeTab });
+                const allowed = ['dashboard', 'ledger', 'reports', 'loans'];
+                postToFrame(dashboardFrame, 'SWITCH_TAB', { tab: allowed.includes(tabName) ? tabName : 'dashboard' });
             };
 
-            window.triggerPage2SessionRefresh = async function triggerPage2SessionRefresh() {
+            window.triggerPage2SessionRefresh = async function () {
                 if (window.__SIGMA_LOCKED_BY_VALIDITY) return;
-                const page2El = document.getElementById('page2');
-                if (page2El) page2El.classList.remove('hidden');
-
                 const btn = document.getElementById('page2RefreshBtn');
-                const icon = btn ? btn.querySelector('i') : null;
+                const icon = btn?.querySelector('i');
                 if (btn) btn.disabled = true;
-                if (icon) icon.classList.add('fa-spin');
-
+                icon?.classList.add('fa-spin');
                 try {
-                    if (typeof window.refreshLoggedInDashboard === 'function') {
-                        await window.refreshLoggedInDashboard();
-                    }
+                    if (typeof window.refreshLoggedInDashboard === 'function') await window.refreshLoggedInDashboard();
                     postToFrame(accountsFrame, 'SET_USER_SCOPE', { refresh: true });
-                    postToFrame(accountsFrame, 'REQUEST_HEIGHT');
                     postToFrame(dashboardFrame, 'SET_USER_SCOPE', { refresh: true });
-                    postToFrame(dashboardFrame, 'REQUEST_HEIGHT');
                 } finally {
-                    if (icon) icon.classList.remove('fa-spin');
+                    icon?.classList.remove('fa-spin');
                     if (btn) btn.disabled = false;
                 }
             };
 
-            [accountsFrame, dashboardFrame].forEach((frameEl) => {
-                if (!frameEl) return;
-                frameEl.addEventListener('load', () => {
-                    postToFrame(frameEl, 'SET_USER_SCOPE');
-                    postToFrame(frameEl, 'REQUEST_HEIGHT');
-                });
-            });
-
             window.addEventListener('message', (event) => {
-                if (!event.origin || event.origin !== window.location.origin) {
-                    return;
-                }
-                const isFromAccounts = Boolean(accountsFrame && event.source === accountsFrame.contentWindow);
-                const isFromDashboard = Boolean(dashboardFrame && event.source === dashboardFrame.contentWindow);
-                if (!isFromAccounts && !isFromDashboard) {
-                    return;
-                }
-
+                if (!event.origin || event.origin !== window.location.origin) return;
+                const isFromAccounts = accountsFrame && event.source === accountsFrame.contentWindow;
+                const isFromDashboard = dashboardFrame && event.source === dashboardFrame.contentWindow;
+                if (!isFromAccounts && !isFromDashboard) return;
                 const data = event.data;
                 if (!data || data.channel !== CHANNEL) return;
 
-                if (data.type === 'MODAL_ISOLATION' || data.type === 'MODAL_VISIBILITY') {
-                    applyParentModalIsolation(Boolean(data.hidden), isFromAccounts ? accountsFrame : dashboardFrame);
-                } else if (data.type === 'FRAME_HEIGHT' && typeof data.height === 'number' && Number.isFinite(data.height)) {
-                    if (document.body.classList.contains('modal-isolated-mode')) return;
-                    const targetFrame = isFromAccounts ? accountsFrame : dashboardFrame;
-                    const minH = isFromAccounts ? 74 : 520;
-                    const safeHeight = Math.min(4000, Math.max(minH, Math.ceil(data.height) + 16));
-                    if (targetFrame) targetFrame.style.height = `${safeHeight}px`;
+                if (data.type === 'FRAME_HEIGHT' && typeof data.height === 'number') {
+                    const target = isFromAccounts ? accountsFrame : dashboardFrame;
+                    if (target) target.style.height = `${Math.min(4000, Math.max(isFromAccounts ? 74 : 520, Math.ceil(data.height) + 16))}px`;
                 } else if (data.type === 'TOAST' && typeof window.showToast === 'function') {
-                    const safeMsg = typeof data.message === 'string' ? data.message.slice(0, 200) : 'Updated';
-                    const allowedVariants = ['success', 'error', 'warning', 'info', 'warn'];
-                    const safeVariant = allowedVariants.includes(data.variant) ? data.variant : 'success';
-                    window.showToast(safeMsg, safeVariant);
-                } else if (data.type === 'OPEN_MODAL') {
-                    if (window.__SIGMA_LOCKED_BY_VALIDITY) return;
-                    if (data.modal === 'chat' && typeof window.openMyChatModal === 'function') window.openMyChatModal();
-                    if (data.modal === 'memo' && typeof window.openCashMemoModal === 'function') window.openCashMemoModal();
-                } else if (data.type === 'REQUEST_USER_SCOPE') {
-                    const targetFrame = isFromAccounts ? accountsFrame : dashboardFrame;
-                    postToFrame(targetFrame, 'SET_USER_SCOPE', {
-                        composite_user_id: sanitizeIdentifier(data.compositeUserId || data.payload?.composite_user_id || '')
-                    });
+                    window.showToast(String(data.message || 'Updated').slice(0, 200), data.variant || 'success');
                 } else if (data.type === 'LOGOUT' && typeof window.handleLogOut === 'function') {
-                    applyParentModalIsolation(false, isFromAccounts ? accountsFrame : dashboardFrame);
                     window.handleLogOut();
-                } else if (data.type === 'ACCOUNTS_STATE_UPDATED' && isFromAccounts) {
-                    postToFrame(dashboardFrame, 'REQUEST_HEIGHT');
                 }
             });
-
-            const userEl = document.getElementById('currentLoggedInUser');
-            if (userEl && typeof MutationObserver !== 'undefined') {
-                new MutationObserver(() => {
-                    const cleanUser = sanitizeIdentifier(userEl.textContent ? userEl.textContent.trim() : '');
-                    activeScopeKey = cleanUser ? `101_${cleanUser}` : '';
-                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', { user_name: cleanUser });
-                    postToFrame(accountsFrame, 'SET_USER_SCOPE', { user_name: cleanUser });
-                }).observe(userEl, { childList: true, characterData: true, subtree: true });
-            }
         })();
     </script>
 
-    <!-- Always-Floating Center Card Until Admin Approval -->
+    <!-- Floating Approval Card -->
     <div id="floatingApprovalCard" class="hidden fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
         <div class="w-full max-w-lg bg-[#131822] border-2 border-amber-500/60 rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-4">
             <div class="w-16 h-16 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 text-3xl">
