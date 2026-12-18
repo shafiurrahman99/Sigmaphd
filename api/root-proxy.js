@@ -388,99 +388,86 @@ function sanitizeChatMessage(rawMessage) {
         .trim();
 }
 
-function isMobileBankingRequest(srcPayload = {}) {
-    const method = String(srcPayload.payment_method || '').trim().toLowerCase();
-    if (method.includes('mobile banking') || method.includes('mfs') || method.includes('sms')) {
-        return true;
-    }
-    return Boolean(
-        srcPayload.mobile_banking ||
-        srcPayload.mfs_channel ||
-        srcPayload.sender_mobile ||
-        srcPayload.sender_account ||
-        srcPayload.sms_text ||
-        srcPayload.outgoing_sms ||
-        srcPayload.incoming_sms
-    );
-}
-
-async function processFlowPayment({
+async function processMobileBankingFlow({
     srcPayload = {},
     expectedAmount,
     companyId,
-    compositeUserId = null,
-    contextType
+    compositeUserId = null
 }) {
-    if (isMobileBankingRequest(srcPayload)) {
-        const outgoingSms = String(srcPayload.outgoing_sms || '').trim();
-        const incomingSms = String(srcPayload.incoming_sms || '').trim();
-        const crossCheck = crossCheckSmsPair(outgoingSms, incomingSms, expectedAmount);
-        const merged = crossCheck.merged_fields;
+    const outgoingSms = String(srcPayload.outgoing_sms || '').trim();
+    const incomingSms = String(srcPayload.incoming_sms || '').trim();
+    const crossCheck = crossCheckSmsPair(outgoingSms, incomingSms, expectedAmount);
+    const merged = crossCheck.merged_fields;
 
-        const mfsInfo = await consumeMobileBankingSmsPayment({
-            supabaseServer,
-            payload: {
-                ...srcPayload,
-                outgoing_sms: outgoingSms,
-                incoming_sms: incomingSms,
-                sender_account: merged.sender_account || srcPayload.sender_account || '',
-                receiver_account: merged.receiver_account || srcPayload.receiver_account || '',
-                txn_id: merged.txn_id || srcPayload.txn_id || '',
-                amount: merged.amount ?? expectedAmount,
-                sms_datetime_raw: merged.datetime || '',
-                cross_check_status: crossCheck.status,
-                cross_check_score: crossCheck.score
-            },
-            expectedAmount,
-            companyId,
-            compositeUserId
-        });
-        if (!mfsInfo.verified) {
-            return {
-                ok: false,
-                message: mfsInfo.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
-            };
-        }
-        return {
-            ok: true,
-            paymentMethod: 'Payment by Mobile Banking',
-            gatewayRef: mfsInfo.gateway_ref,
-            gatewayInfo: {
-                ...mfsInfo,
-                cross_check: crossCheck
-            }
-        };
-    }
-
-    const incomingRef = String(srcPayload.gateway_ref || srcPayload.trx_id || '').trim();
-    if (!incomingRef) {
-        return {
-            ok: false,
-            message: 'Payment by Mobile Banking (TrxID / SMS) অথবা Payment Gateway reference প্রয়োজন।'
-        };
-    }
-
-    const gatewayInfo = await verifyAndConsumeGatewayPayment({
+    const mfsInfo = await consumeMobileBankingSmsPayment({
         supabaseServer,
-        gatewayRef: incomingRef,
+        payload: {
+            ...srcPayload,
+            outgoing_sms: outgoingSms,
+            incoming_sms: incomingSms,
+            sender_account: merged.sender_account || srcPayload.sender_account || '',
+            receiver_account: merged.receiver_account || srcPayload.receiver_account || '',
+            txn_id: merged.txn_id || srcPayload.txn_id || '',
+            amount: merged.amount ?? expectedAmount,
+            sms_datetime_raw: merged.datetime || '',
+            cross_check_status: crossCheck.status,
+            cross_check_score: crossCheck.score
+        },
         expectedAmount,
         companyId,
-        compositeUserId,
-        contextType
+        compositeUserId
     });
 
-    if (!gatewayInfo.verified) {
+    if (!mfsInfo.verified) {
         return {
             ok: false,
-            message: gatewayInfo.message || 'পেমেন্ট গেটওয়ে ভেরিফিকেশন ব্যর্থ হয়েছে।'
+            message: mfsInfo.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
         };
+    }
+
+    const effectiveTxnId = String(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '').trim().toUpperCase();
+    const sourceTrusted = Boolean(srcPayload._verified_receiver_webhook === true);
+    const effectiveStatus = sourceTrusted && crossCheck.status === 'CROSS_MATCHED'
+        ? 'verified'
+        : 'wait_for_admin_approval';
+
+    if (effectiveTxnId) {
+        const { error: inboxErr } = await supabaseServer
+            .from('mobile_banking_sms_inbox')
+            .upsert([{
+                company_id: companyId,
+                composite_user_id: compositeUserId,
+                sender_account: merged.sender_account || null,
+                receiver_account: merged.receiver_account || null,
+                txn_id: effectiveTxnId,
+                amount: merged.amount ?? expectedAmount,
+                sms_datetime_raw: merged.datetime || null,
+                outgoing_sms: outgoingSms || null,
+                incoming_sms: incomingSms || null,
+                cross_check_status: crossCheck.status,
+                source_trusted: sourceTrusted,
+                status: effectiveStatus
+            }], { onConflict: 'txn_id' });
+
+        if (inboxErr) {
+            console.warn('[SMS INBOX UPSERT WARNING]:', inboxErr.message || inboxErr);
+        }
     }
 
     return {
         ok: true,
-        paymentMethod: 'Online Payment Gateway',
-        gatewayRef: gatewayInfo.gateway_ref,
-        gatewayInfo
+        paymentMethod: 'Payment by Mobile Banking',
+        gatewayRef: mfsInfo.gateway_ref,
+        txnId: effectiveTxnId,
+        status: effectiveStatus,
+        crossCheck,
+        parsed: merged,
+        gatewayInfo: {
+            ...mfsInfo,
+            trx_id: effectiveTxnId,
+            status: effectiveStatus,
+            cross_check: crossCheck
+        }
     };
 }
 
@@ -1169,81 +1156,34 @@ export default async function handler(req, res) {
                     });
                 }
 
-                const outgoingSms = String(srcPayload.outgoing_sms || '').trim();
-                const incomingSms = String(srcPayload.incoming_sms || '').trim();
-                const crossCheck = crossCheckSmsPair(outgoingSms, incomingSms, expectedAmount);
-                const merged = crossCheck.merged_fields;
-                const sourceTrusted = Boolean(srcPayload._verified_receiver_webhook === true);
-
-                const mfsInfo = await consumeMobileBankingSmsPayment({
-                    supabaseServer,
-                    payload: {
-                        ...srcPayload,
-                        outgoing_sms: outgoingSms,
-                        incoming_sms: incomingSms,
-                        sender_account: merged.sender_account || srcPayload.sender_account || '',
-                        receiver_account: merged.receiver_account || srcPayload.receiver_account || '',
-                        txn_id: merged.txn_id || srcPayload.txn_id || '',
-                        amount: merged.amount ?? expectedAmount,
-                        sms_datetime_raw: merged.datetime || '',
-                        cross_check_status: crossCheck.status,
-                        cross_check_score: crossCheck.score
-                    },
+                const payRes = await processMobileBankingFlow({
+                    srcPayload,
                     expectedAmount,
                     companyId: cid,
                     compositeUserId: targetCompUserId
                 });
 
-                if (!mfsInfo.verified) {
+                if (!payRes.ok) {
                     return res.status(400).json({
                         ok: false,
                         success: false,
-                        cross_check: crossCheck,
-                        message: mfsInfo.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
+                        message: payRes.message
                     });
-                }
-
-                const effectiveTxnId = String(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '').trim().toUpperCase();
-                const effectiveStatus = sourceTrusted && crossCheck.status === 'CROSS_MATCHED'
-                    ? 'verified'
-                    : 'wait_for_admin_approval';
-
-                if (effectiveTxnId) {
-                    const { error: inboxErr } = await supabaseServer
-                        .from('mobile_banking_sms_inbox')
-                        .upsert([{
-                            company_id: cid,
-                            composite_user_id: targetCompUserId,
-                            sender_account: merged.sender_account || null,
-                            receiver_account: merged.receiver_account || null,
-                            txn_id: effectiveTxnId,
-                            amount: merged.amount ?? expectedAmount,
-                            sms_datetime_raw: merged.datetime || null,
-                            outgoing_sms: outgoingSms || null,
-                            incoming_sms: incomingSms || null,
-                            cross_check_status: crossCheck.status,
-                            source_trusted: sourceTrusted,
-                            status: effectiveStatus
-                        }], { onConflict: 'txn_id' });
-
-                    if (inboxErr) {
-                        console.warn('[SMS INBOX UPSERT WARNING]:', inboxErr.message || inboxErr);
-                    }
                 }
 
                 return res.status(200).json({
                     ok: true,
                     success: true,
-                    payment_method: 'Payment by Mobile Banking',
-                    gateway_ref: mfsInfo.gateway_ref,
-                    trx_id: effectiveTxnId,
-                    status: effectiveStatus,
-                    cross_check: crossCheck,
-                    parsed: merged,
-                    message: effectiveStatus === 'verified'
+                    payment_method: payRes.paymentMethod,
+                    gateway_ref: payRes.gatewayRef,
+                    trx_id: payRes.txnId,
+                    status: payRes.status,
+                    cross_check: payRes.crossCheck,
+                    parsed: payRes.parsed,
+                    message: payRes.status === 'verified'
                         ? 'Mobile Banking SMS ক্রস-চেক ও ভেরিফাই সম্পন্ন হয়েছে।'
                         : 'Mobile Banking SMS সাবমিট হয়েছে — Wait for Admin Approval।',
-                    gateway: mfsInfo
+                    gateway: payRes.gatewayInfo
                 });
             }
 
@@ -1910,12 +1850,11 @@ export default async function handler(req, res) {
                 const currentWallet = Number(actor.wallet_balance || 0);
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
-                const payRes = await processFlowPayment({
+                const payRes = await processMobileBankingFlow({
                     srcPayload,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
-                    compositeUserId: compUserId,
-                    contextType: 'BUY_LOT'
+                    compositeUserId: compUserId
                 });
                 if (!payRes.ok) {
                     return res.status(400).json({ success: false, message: payRes.message });
@@ -2051,12 +1990,11 @@ export default async function handler(req, res) {
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
 
-                const payRes = await processFlowPayment({
+                const payRes = await processMobileBankingFlow({
                     srcPayload,
                     expectedAmount: summary.payableAmount,
                     companyId: cid,
-                    compositeUserId: null,
-                    contextType: 'NEW_LICENSE'
+                    compositeUserId: null
                 });
                 if (!payRes.ok) {
                     return res.status(400).json({ success: false, message: payRes.message });
@@ -2144,12 +2082,11 @@ export default async function handler(req, res) {
                 const calc = calculateValidityWithRules(srcPayload.items || [], pricing, useWallet, walletBalance);
                 if (calc.totalDays <= 0) return res.status(400).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
 
-                const payRes = await processFlowPayment({
+                const payRes = await processMobileBankingFlow({
                     srcPayload,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
-                    compositeUserId: compUserId,
-                    contextType: 'BUY_VALIDITY'
+                    compositeUserId: compUserId
                 });
                 if (!payRes.ok) {
                     return res.status(400).json({ success: false, message: payRes.message });
@@ -2265,4 +2202,3 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, message: 'Internal server error.' });
     }
 }
-
