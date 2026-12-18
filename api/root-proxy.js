@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
-import { verifyAndConsumeGatewayPayment } from './payment-gateway.js';
 import { consumeMobileBankingSmsPayment } from './mobile-banking-handler.js';
 import {
     sendNewLicenseEmail,
