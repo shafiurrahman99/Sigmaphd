@@ -1,446 +1,218 @@
-import crypto from "crypto";
+(function (global) {
+    const MODAL_ID = 'sigmaphd-mfs-sms-modal';
+    const STYLE_ID = 'sigmaphd-mfs-sms-style';
+    const PRIMARY_ENDPOINT = '/api/submit-payment-sms';
+    const FALLBACK_PROXY = '/api/root-proxy';
 
-const DEFAULT_RECEIVERS = {
-  bkash: normalizeMobile(process.env.RECEIVER_BKASH || "01818589423"),
-  nagad: normalizeMobile(process.env.RECEIVER_NAGAD || "01818589423"),
-  rocket: normalizeMobile(process.env.RECEIVER_ROCKET || "01818589423"),
-  upay: normalizeMobile(process.env.RECEIVER_UPAY || "01818589423")
-};
-
-function normalizeMobile(raw) {
-  if (!raw) return "";
-  let s = String(raw).trim();
-  if (s.includes("*")) return s.replace(/\s+/g, "").toUpperCase();
-  s = s.replace(/[^\d+]/g, "");
-  if (s.startsWith("+880")) s = "0" + s.slice(4);
-  else if (s.startsWith("880")) s = "0" + s.slice(3);
-  return s;
-}
-
-function normalizeAmount(val) {
-  if (val === null || val === undefined || String(val).trim() === "") return null;
-  const num = Number(String(val).replace(/,/g, ""));
-  if (!Number.isFinite(num) || num <= 0) return null;
-  return Number(num.toFixed(2));
-}
-
-function detectChannel(senderId = "", text = "") {
-  const combined = `${senderId || ""} ${text || ""}`.toLowerCase();
-  if (combined.includes("upay")) return "upay";
-  if (combined.includes("nagad") || combined.includes("uddokta")) return "nagad";
-  if (
-    combined.includes("rocket") ||
-    combined.includes("nexuspay") ||
-    combined.includes("16216") ||
-    combined.includes("a/c:")
-  ) {
-    return "rocket";
-  }
-  if (combined.includes("bkash") || combined.includes("bka.sh")) return "bkash";
-  return "bkash";
-}
-
-function extractDateAndTime(text = "") {
-  const dateMatch = text.match(/\b(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})\b/);
-  const timeMatch = text.match(
-    /\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?\b/i
-  );
-  return {
-    date: dateMatch ? dateMatch[1].trim() : null,
-    time: timeMatch ? timeMatch[0].trim() : null
-  };
-}
-
-function toPgDate(rawDate) {
-  if (!rawDate) return null;
-  const s = String(rawDate).trim();
-  if (!s || s.toUpperCase() === "N/A") return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-
-  const dmyMatch = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})$/);
-  if (dmyMatch) {
-    const day = dmyMatch[1].padStart(2, "0");
-    const month = dmyMatch[2].padStart(2, "0");
-    let year = dmyMatch[3];
-    if (year.length === 2) year = Number(year) >= 70 ? `19${year}` : `20${year}`;
-    return `${year}-${month}-${day}`;
-  }
-
-  const ymdSlashMatch = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
-  if (ymdSlashMatch) {
-    const year = ymdSlashMatch[1];
-    const month = ymdSlashMatch[2].padStart(2, "0");
-    const day = ymdSlashMatch[3].padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  }
-  return s;
-}
-
-function cleanTimeValue(rawTime) {
-  if (!rawTime) return null;
-  const s = String(rawTime).trim();
-  if (!s || s.toUpperCase() === "N/A") return null;
-  const match = s.match(/^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\s*(AM|PM))?$/i);
-  if (!match) return null;
-  let hours = Number(match[1]);
-  const minutes = match[2];
-  const seconds = match[3] || "00";
-  const period = (match[4] || "").toUpperCase();
-  if (period === "PM" && hours < 12) hours += 12;
-  if (period === "AM" && hours === 12) hours = 0;
-  return `${String(hours).padStart(2, "0")}:${minutes}:${seconds}`;
-}
-
-function parseSenderSms(message = "", fallbackSender = "") {
-  const clean = String(message || "").replace(/\s+/g, " ").trim();
-  if (!clean) return {};
-
-  const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-  const amount = amtMatch ? normalizeAmount(amtMatch[1]) : null;
-
-  const trxMatch = clean.match(
-    /\b(?:TxnId|TxnID|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i
-  );
-  const trx_id = trxMatch ? trxMatch[1].trim().toUpperCase() : null;
-
-  const fromMatch = clean.match(
-    /\b(?:from|uddokta|a\/c)\s*[:\-]?\s*(?:A\/C\s*[:\-]?\s*)?['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i
-  );
-  const sender_account =
-    normalizeMobile((fromMatch && fromMatch[1]) || fallbackSender || "") || null;
-
-  const { date, time } = extractDateAndTime(clean);
-  return { trx_id, amount, sender_account, date, time };
-}
-
-function getSupabaseHeaders(serviceKey) {
-  return {
-    apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
-    "Content-Type": "application/json",
-    Prefer: "return=representation"
-  };
-}
-
-function parseJsonBody(rawBody) {
-  if (!rawBody) return {};
-  if (typeof rawBody === "string") {
-    try {
-      return JSON.parse(rawBody);
-    } catch (_) {
-      return {};
+    function ensureStyles() {
+        if (document.getElementById(STYLE_ID)) return;
+        const style = document.createElement('style');
+        style.id = STYLE_ID;
+        style.textContent = `
+            #${MODAL_ID} {
+                position: fixed; inset: 0; z-index: 99999;
+                display: none; align-items: center; justify-content: center;
+                background: rgba(15, 23, 42, 0.65); padding: 16px; font-family: system-ui, sans-serif;
+            }
+            #${MODAL_ID}.open { display: flex; }
+            #${MODAL_ID} .mfs-box {
+                width: 100%; max-width: 440px; background: #fff; border-radius: 14px;
+                box-shadow: 0 20px 50px rgba(0,0,0,0.28); overflow: hidden; color: #0f172a;
+            }
+            #${MODAL_ID} .mfs-head {
+                display: flex; align-items: center; justify-content: space-between;
+                padding: 14px 18px; background: #0f172a; color: #fff; font-weight: 600;
+            }
+            #${MODAL_ID} .mfs-close {
+                background: transparent; border: none; color: #fff; font-size: 20px; cursor: pointer;
+            }
+            #${MODAL_ID} .mfs-body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+            #${MODAL_ID} .mfs-net {
+                background: #ecfdf5; border: 1px solid #10b981; border-radius: 10px;
+                padding: 12px 14px; display: flex; justify-content: space-between; align-items: center;
+            }
+            #${MODAL_ID} .mfs-net-label { font-size: 13px; color: #065f46; font-weight: 600; }
+            #${MODAL_ID} .mfs-net-val { font-size: 20px; font-weight: 700; color: #047857; }
+            #${MODAL_ID} label { font-size: 12px; font-weight: 600; color: #334155; display: block; margin-bottom: 4px; }
+            #${MODAL_ID} input, #${MODAL_ID} select, #${MODAL_ID} textarea {
+                width: 100%; box-sizing: border-box; padding: 9px 11px; border: 1px solid #cbd5e1;
+                border-radius: 8px; font-size: 14px; color: #0f172a; background: #fff;
+            }
+            #${MODAL_ID} .mfs-submit {
+                width: 100%; padding: 11px; border: none; border-radius: 9px;
+                background: #059669; color: #fff; font-weight: 600; font-size: 15px; cursor: pointer;
+            }
+            #${MODAL_ID} .mfs-submit:disabled { opacity: 0.65; cursor: not-allowed; }
+            #${MODAL_ID} .mfs-err { color: #b91c1c; font-size: 12px; min-height: 16px; }
+        `;
+        document.head.appendChild(style);
     }
-  }
-  return typeof rawBody === "object" ? rawBody : {};
-}
 
-async function sbSelectByTrxId(baseUrl, serviceKey, trxId) {
-  const url = `${baseUrl}/rest/v1/payment_verifications?trx_id=eq.${encodeURIComponent(
-    trxId
-  )}&order=id.desc&select=*&limit=1`;
-  const res = await fetch(url, { method: "GET", headers: getSupabaseHeaders(serviceKey) });
-  const data = await res.json().catch(() => []);
-  if (!res.ok) {
-    throw new Error(data?.message || data?.error || `Supabase SELECT failed (${res.status})`);
-  }
-  return Array.isArray(data) ? data : [];
-}
-
-async function sbInsert(baseUrl, serviceKey, rowObj) {
-  const url = `${baseUrl}/rest/v1/payment_verifications`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: getSupabaseHeaders(serviceKey),
-    body: JSON.stringify(rowObj)
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.message || data?.error || `Supabase INSERT failed (${res.status})`);
-  }
-  return Array.isArray(data) ? data[0] : data;
-}
-
-async function sbUpdate(baseUrl, serviceKey, id, patchObj) {
-  const url = `${baseUrl}/rest/v1/payment_verifications?id=eq.${encodeURIComponent(id)}`;
-  const res = await fetch(url, {
-    method: "PATCH",
-    headers: getSupabaseHeaders(serviceKey),
-    body: JSON.stringify(patchObj)
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.message || data?.error || `Supabase UPDATE failed (${res.status})`);
-  }
-  return Array.isArray(data) ? data[0] : data;
-}
-
-async function isDuplicateGatewayRef(baseUrl, serviceKey, gatewayRef) {
-  const url = `${baseUrl}/rest/v1/payment_transactions?gateway_ref=eq.${encodeURIComponent(
-    gatewayRef
-  )}&select=id&limit=1`;
-  const res = await fetch(url, { method: "GET", headers: getSupabaseHeaders(serviceKey) });
-  const data = await res.json().catch(() => []);
-  if (!res.ok) {
-    throw new Error(
-      data?.message || data?.error || `payment_transactions SELECT failed (${res.status})`
-    );
-  }
-  return Array.isArray(data) && data.length > 0;
-}
-
-async function consumeGatewayRef(baseUrl, serviceKey, payload) {
-  const url = `${baseUrl}/rest/v1/payment_transactions`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: getSupabaseHeaders(serviceKey),
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const code = String(data?.code || "");
-    const msg = String(data?.message || "");
-    if (code === "23505" || msg.toLowerCase().includes("duplicate")) {
-      return { duplicate: true, error: null };
+    function looksLikeMobile(val) {
+        const clean = String(val || '').replace(/[^\d+]/g, '');
+        return /^(?:\+?880|0)1\d{9}$/.test(clean);
     }
-    return {
-      duplicate: false,
-      error: data?.message || data?.error || `payment_transactions INSERT failed (${res.status})`
+
+    async function postPaymentSms(payload) {
+        let res = await fetch(PRIMARY_ENDPOINT, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+
+        if (res.status === 404) {
+            res = await fetch(FALLBACK_PROXY, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'submit_payment_sms', ...payload })
+            });
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data?.ok === false) {
+            throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
+        }
+        return data;
+    }
+
+    let activeConfig = null;
+
+    function setIsolation(isOpen) {
+        if (typeof global.setModalIsolationState === 'function') {
+            try { global.setModalIsolationState(Boolean(isOpen)); } catch (_) {}
+        }
+    }
+
+    function ensureModal() {
+        ensureStyles();
+        let el = document.getElementById(MODAL_ID);
+        if (el) return el;
+
+        el = document.createElement('div');
+        el.id = MODAL_ID;
+        el.innerHTML = `
+            <div class="mfs-box" role="dialog" aria-modal="true">
+                <div class="mfs-head">
+                    <span>Payment by Mobile Banking</span>
+                    <button type="button" class="mfs-close" aria-label="Close">&times;</button>
+                </div>
+                <form class="mfs-body" id="sigmaphd-mfs-form">
+                    <div class="mfs-net">
+                        <span class="mfs-net-label">Net Payable</span>
+                        <span class="mfs-net-val" id="sigmaphd-mfs-net">৳0.00</span>
+                    </div>
+                    <div>
+                        <label for="sigmaphd-mfs-provider">Mobile Banking Channel</label>
+                        <select id="sigmaphd-mfs-provider" required>
+                            <option value="bKash">bKash</option>
+                            <option value="Nagad">Nagad</option>
+                            <option value="Rocket">Rocket</option>
+                            <option value="Upay">Upay</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="sigmaphd-mfs-sender">Sender Mobile Number</label>
+                        <input id="sigmaphd-mfs-sender" type="tel" placeholder="01XXXXXXXXX" required />
+                    </div>
+                    <div>
+                        <label for="sigmaphd-mfs-trx">Transaction ID (TrxID)</label>
+                        <input id="sigmaphd-mfs-trx" type="text" placeholder="e.g. 9ABC12XY" required />
+                    </div>
+                    <div>
+                        <label for="sigmaphd-mfs-sms">SMS Text (Optional)</label>
+                        <textarea id="sigmaphd-mfs-sms" rows="2" placeholder="Paste mobile banking SMS"></textarea>
+                    </div>
+                    <div class="mfs-err" id="sigmaphd-mfs-err"></div>
+                    <button type="submit" class="mfs-submit">Submit Mobile Banking SMS</button>
+                </form>
+            </div>
+        `;
+        document.body.appendChild(el);
+
+        const close = () => {
+            el.classList.remove('open');
+            activeConfig = null;
+            setIsolation(false);
+        };
+
+        el.querySelector('.mfs-close').addEventListener('click', close);
+        el.addEventListener('click', (e) => {
+            if (e.target === el) close();
+        });
+
+        el.querySelector('#sigmaphd-mfs-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!activeConfig) return;
+
+            const errEl = document.getElementById('sigmaphd-mfs-err');
+            const submitBtn = el.querySelector('.mfs-submit');
+            errEl.textContent = '';
+
+            const mfsChannel = document.getElementById('sigmaphd-mfs-provider').value;
+            const senderMobile = document.getElementById('sigmaphd-mfs-sender').value.trim();
+            const trxId = document.getElementById('sigmaphd-mfs-trx').value.trim().toUpperCase();
+            const smsText = document.getElementById('sigmaphd-mfs-sms').value.trim();
+
+            if (!looksLikeMobile(senderMobile) || !trxId) {
+                errEl.textContent = 'সঠিক Sender mobile (01XXXXXXXXX) এবং TrxID দিন।';
+                return;
+            }
+
+            const payload = {
+                context_type: activeConfig.contextType,
+                net_payable: activeConfig.netPayable,
+                payment_method: 'Payment by Mobile Banking',
+                mfs_channel: mfsChannel,
+                sender_mobile: senderMobile,
+                trx_id: trxId,
+                sms_text: smsText,
+                meta: activeConfig.meta || {}
+            };
+
+            submitBtn.disabled = true;
+            try {
+                if (typeof activeConfig.onSubmit === 'function') {
+                    await activeConfig.onSubmit(payload);
+                } else {
+                    await postPaymentSms(payload);
+                }
+                close();
+            } catch (err) {
+                errEl.textContent = err?.message || 'সাবমিট করা যায়নি।';
+            } finally {
+                submitBtn.disabled = false;
+            }
+        });
+
+        return el;
+    }
+
+    global.SigmaMobileBankingModal = {
+        open({ contextType, netPayable, senderMobile = '', meta = {}, onSubmit }) {
+            const modal = ensureModal();
+            const amount = Number(netPayable || 0);
+            activeConfig = { contextType, netPayable: amount, meta, onSubmit };
+
+            document.getElementById('sigmaphd-mfs-net').textContent = `৳${amount.toFixed(2)}`;
+            const senderInput = document.getElementById('sigmaphd-mfs-sender');
+            const savedMobile = localStorage.getItem('user_mobile') || '';
+            const initialMobile = looksLikeMobile(senderMobile)
+                ? senderMobile
+                : looksLikeMobile(savedMobile) ? savedMobile : '';
+            if (senderInput) senderInput.value = initialMobile;
+
+            document.getElementById('sigmaphd-mfs-trx').value = '';
+            document.getElementById('sigmaphd-mfs-sms').value = '';
+            document.getElementById('sigmaphd-mfs-err').textContent = '';
+
+            setIsolation(true);
+            modal.classList.add('open');
+        },
+        close() {
+            const el = document.getElementById(MODAL_ID);
+            if (el) el.classList.remove('open');
+            activeConfig = null;
+            setIsolation(false);
+        }
     };
-  }
-  return { duplicate: false, error: null, row: Array.isArray(data) ? data[0] : data };
-}
-
-export default async function handler(req, res) {
-  if (req.method !== "POST") {
-    return res.status(405).json({ ok: false, error: "Method Not Allowed" });
-  }
-
-  const supabaseUrl = String(process.env.SUPABASE_URL || "").replace(/\/+$/, "");
-  const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-
-  if (!supabaseUrl || !serviceKey) {
-    return res.status(500).json({
-      ok: false,
-      verified: false,
-      error: "SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not configured"
-    });
-  }
-
-  try {
-    const body = parseJsonBody(req.body);
-    const rawMessage = body.message || body.sms || body.text || body.sms_text || "";
-    const fallbackSender =
-      body.sender_mobile ||
-      body.sender_account ||
-      body.senderAccount ||
-      body.dbFields?.sender_account ||
-      "";
-
-    const parsed = parseSenderSms(rawMessage, fallbackSender);
-
-    const trx_id = String(
-      body.trx_id || body.trxId || body.gateway_ref || body.dbFields?.trx_id || parsed.trx_id || ""
-    )
-      .trim()
-      .toUpperCase();
-
-    if (!trx_id || trx_id.length > 120) {
-      return res.status(400).json({
-        ok: false,
-        verified: false,
-        reason: "MISSING_OR_INVALID_GATEWAY_REF",
-        error: "Transaction ID (trx_id) is required"
-      });
-    }
-
-    const rawChannel =
-      body.mfs_channel ||
-      body.payment_method ||
-      body.sender ||
-      detectChannel(body.sender || body.payment_method || "", rawMessage) ||
-      "bkash";
-
-    const payment_method = String(rawChannel)
-      .replace(/^payment by mobile banking\s*\(?/i, "")
-      .replace(/\)+$/g, "")
-      .trim()
-      .toLowerCase();
-
-    const sender_account =
-      normalizeMobile(fallbackSender || parsed.sender_account || "") || null;
-
-    const receiver_account =
-      normalizeMobile(
-        body.receiver_account || body.receiverAccount || body.dbFields?.receiver_account || ""
-      ) ||
-      DEFAULT_RECEIVERS[payment_method] ||
-      "01818589423";
-
-    const rawAmount =
-      body.amount !== undefined && body.amount !== null && body.amount !== ""
-        ? body.amount
-        : body.net_payable !== undefined && body.net_payable !== null && body.net_payable !== ""
-          ? body.net_payable
-          : parsed.amount;
-    const amount = normalizeAmount(rawAmount);
-
-    const sending_date = toPgDate(
-      body.sending_date || body.payment_date || body.date || parsed.date || null
-    );
-    const sending_time = cleanTimeValue(
-      body.sending_time || body.payment_time || body.time || parsed.time || null
-    );
-
-    const companyId = String(body.company_id || body.companyId || "101").trim() || "101";
-    const compositeUserId = body.composite_user_id || body.compositeUserId || null;
-    const contextType = String(body.context_type || body.contextType || "GENERAL").trim() || "GENERAL";
-    const currency = String(body.currency || "BDT").trim().toUpperCase() || "BDT";
-
-    const newRowPayload = {
-      payment_method,
-      trx_id,
-      sender_account,
-      receiver_account,
-      amount,
-      sending_date,
-      sending_time,
-      sender_submitted: true,
-      receiver_submitted: false,
-      status: "wait_for_admin_approval"
-    };
-
-    const existingRows = await sbSelectByTrxId(supabaseUrl, serviceKey, trx_id);
-
-    if (existingRows.length === 0) {
-      const inserted = await sbInsert(supabaseUrl, serviceKey, newRowPayload);
-      return res.status(200).json({
-        ok: true,
-        verified: false,
-        matched: false,
-        insertedNewRow: true,
-        trx_id,
-        gateway_ref: trx_id,
-        status: "wait_for_admin_approval",
-        notice: "Wait for Admin Approval",
-        id: inserted?.id ?? null
-      });
-    }
-
-    const row = existingRows[0];
-    const receiverAlreadySubmitted = Boolean(row.receiver_submitted);
-    const finalAmount = amount !== null ? amount : normalizeAmount(row.amount);
-
-    const amountMatches =
-      row.amount === null ||
-      row.amount === undefined ||
-      finalAmount === null ||
-      Math.abs(Number(row.amount) - Number(finalAmount)) <= 0.01;
-
-    const channelMatches =
-      !row.payment_method ||
-      !payment_method ||
-      String(row.payment_method).toLowerCase() === payment_method;
-
-    if (!receiverAlreadySubmitted || !amountMatches || !channelMatches) {
-      const inserted = await sbInsert(supabaseUrl, serviceKey, newRowPayload);
-      return res.status(200).json({
-        ok: true,
-        verified: false,
-        matched: false,
-        insertedNewRow: true,
-        trx_id,
-        gateway_ref: trx_id,
-        status: "wait_for_admin_approval",
-        notice: "Wait for Admin Approval",
-        id: inserted?.id ?? null
-      });
-    }
-
-    const alreadyConsumed = await isDuplicateGatewayRef(supabaseUrl, serviceKey, trx_id);
-    if (alreadyConsumed) {
-      return res.status(200).json({
-        ok: false,
-        verified: false,
-        matched: true,
-        reason: "DUPLICATE_REF",
-        trx_id,
-        gateway_ref: trx_id,
-        status: "DUPLICATE_REF",
-        message: "এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।"
-      });
-    }
-
-    const consumeRes = await consumeGatewayRef(supabaseUrl, serviceKey, {
-      gateway_ref: trx_id,
-      company_id: companyId,
-      composite_user_id: compositeUserId,
-      context_type: contextType,
-      amount: finalAmount,
-      currency,
-      status: "CONSUMED"
-    });
-
-    if (consumeRes.duplicate) {
-      return res.status(200).json({
-        ok: false,
-        verified: false,
-        matched: true,
-        reason: "DUPLICATE_REF",
-        trx_id,
-        gateway_ref: trx_id,
-        status: "DUPLICATE_REF",
-        message: "এই পেমেন্ট রেফারেন্সটি ইতোমধ্যে ব্যবহৃত হয়েছে।"
-      });
-    }
-
-    if (consumeRes.error) {
-      return res.status(500).json({
-        ok: false,
-        verified: false,
-        reason: "TX_LOG_ERROR",
-        trx_id,
-        gateway_ref: trx_id,
-        error: consumeRes.error
-      });
-    }
-
-    const updated = await sbUpdate(supabaseUrl, serviceKey, row.id, {
-      sender_account: sender_account ?? row.sender_account,
-      receiver_account: row.receiver_account || receiver_account,
-      amount: finalAmount ?? row.amount,
-      sending_date: sending_date ?? row.sending_date,
-      sending_time: sending_time ?? row.sending_time,
-      sender_submitted: true,
-      status: "verified",
-      verified_at: row.verified_at || new Date().toISOString()
-    });
-
-    const channelLabel = payment_method.charAt(0).toUpperCase() + payment_method.slice(1);
-    const txHash = crypto.createHash("sha256").update(trx_id).digest("hex").slice(0, 12);
-
-    return res.status(200).json({
-      ok: true,
-      verified: true,
-      matched: true,
-      insertedNewRow: false,
-      trx_id,
-      gateway_ref: trx_id,
-      payment_method: channelLabel,
-      amount: finalAmount,
-      currency,
-      tx_hash: txHash,
-      status: "VERIFIED_AND_CONSUMED",
-      verification_status: "verified",
-      notice: "Verified — পেমেন্ট সফলভাবে যাচাই হয়েছে।",
-      id: updated?.id ?? row.id
-    });
-  } catch (err) {
-    console.error("SUBMIT_PAYMENT_SMS_ERROR:", err);
-    return res.status(500).json({
-      ok: false,
-      verified: false,
-      error: "Database operation failed",
-      detail: err?.message || null
-    });
-  }
-}
+})(window);
