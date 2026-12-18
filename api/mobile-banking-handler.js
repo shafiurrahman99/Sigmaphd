@@ -2,8 +2,8 @@ const consumedMfsRefs = new Map();
 const MFS_TTL_MS = 24 * 60 * 60 * 1000;
 
 function normalizeAmount(val) {
-    const num = Number(String(val ?? '').replace(/,/g, ''));
-    if (!Number.isFinite(num) || num < 0) return null;
+    const num = Number(String(val ?? '').replace(/,/g, '').trim());
+    if (!Number.isFinite(num) || num <= 0) return null;
     return Number(num.toFixed(2));
 }
 
@@ -11,9 +11,31 @@ function splitSmsTimestamp(smsText = '') {
     const now = new Date();
     const fallbackDate = now.toISOString().slice(0, 10);
     const fallbackTime = now.toTimeString().slice(0, 8);
-    const match = String(smsText || '').match(/(\d{2}\/\d{2}\/\d{2,4}|\d{4}-\d{2}-\d{2})/);
-    if (!match) return { sendingDate: fallbackDate, sendingTime: fallbackTime };
+    const raw = String(smsText || '');
+
+    const isoMatch = raw.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+    if (isoMatch) {
+        return { sendingDate: isoMatch[1], sendingTime: fallbackTime };
+    }
+
+    const dmyMatch = raw.match(/\b(\d{2})\/(\d{2})\/(\d{2,4})\b/);
+    if (dmyMatch) {
+        const day = dmyMatch[1];
+        const month = dmyMatch[2];
+        const year = dmyMatch[3].length === 2 ? `20${dmyMatch[3]}` : dmyMatch[3];
+        return { sendingDate: `${year}-${month}-${day}`, sendingTime: fallbackTime };
+    }
+
     return { sendingDate: fallbackDate, sendingTime: fallbackTime };
+}
+
+function cleanupMemoryCache() {
+    const now = Date.now();
+    for (const [key, entry] of consumedMfsRefs.entries()) {
+        if (!entry || now - entry.ts >= MFS_TTL_MS) {
+            consumedMfsRefs.delete(key);
+        }
+    }
 }
 
 export async function consumeMobileBankingSmsPayment({
@@ -40,82 +62,85 @@ export async function consumeMobileBankingSmsPayment({
         return { ok: false, verified: false, message: 'Mobile Banking TrxID এবং Sender Mobile প্রয়োজন।' };
     }
 
+    cleanupMemoryCache();
     const refKey = `${contextType}:${trxId}`;
+    const cached = consumedMfsRefs.get(refKey);
+    if (cached && Date.now() - cached.ts < MFS_TTL_MS) {
+        return { ok: false, verified: false, message: 'এই Mobile Banking TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।' };
+    }
+
     const nowIso = new Date().toISOString();
 
     if (supabaseServer) {
-        try {
-            // 1) Replay guard on payment_transactions (exact schema columns only)
-            const { data: existingTx, error: selErr } = await supabaseServer
-                .from('payment_transactions')
-                .select('id, gateway_ref, amount, status, context_type')
-                .eq('gateway_ref', trxId)
-                .maybeSingle();
+        const { data: existingTx, error: selErr } = await supabaseServer
+            .from('payment_transactions')
+            .select('id, gateway_ref, amount, status, context_type')
+            .eq('gateway_ref', trxId)
+            .maybeSingle();
 
-            if (!selErr && existingTx) {
-                const recordedAmount = normalizeAmount(existingTx.amount);
-                if (recordedAmount !== null && Math.abs(recordedAmount - amount) > 0.01) {
-                    return {
-                        ok: false,
-                        verified: false,
-                        message: `পেমেন্ট অ্যামাউন্ট মেলেনি (প্রত্যাশিত ৳${amount.toFixed(2)}, রেকর্ডকৃত ৳${recordedAmount.toFixed(2)})।`
-                    };
-                }
+        if (selErr) {
+            return { ok: false, verified: false, message: 'পেমেন্ট রেকর্ড যাচাই করা যায়নি।' };
+        }
+
+        if (existingTx) {
+            const recordedAmount = normalizeAmount(existingTx.amount);
+            if (recordedAmount !== null && Math.abs(recordedAmount - amount) > 0.01) {
                 return {
                     ok: false,
                     verified: false,
-                    message: 'এই Mobile Banking TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।'
+                    message: `পেমেন্ট অ্যামাউন্ট মেলেনি (প্রত্যাশিত ৳${amount.toFixed(2)}, রেকর্ডকৃত ৳${recordedAmount.toFixed(2)})।`
                 };
             }
+            return { ok: false, verified: false, message: 'এই Mobile Banking TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।' };
+        }
 
-            if (!selErr) {
-                const { error: insTxErr } = await supabaseServer
-                    .from('payment_transactions')
-                    .insert([{
-                        gateway_ref: trxId,
-                        company_id: cleanCompanyId,
-                        composite_user_id: compositeUserId || null,
-                        context_type: contextType,
-                        amount,
-                        status: 'CONSUMED'
-                    }]);
+        const { error: insTxErr } = await supabaseServer
+            .from('payment_transactions')
+            .insert([{
+                gateway_ref: trxId,
+                company_id: cleanCompanyId,
+                composite_user_id: compositeUserId || null,
+                context_type: contextType,
+                amount,
+                status: 'PENDING_APPROVAL'
+            }]);
 
-                if (insTxErr && String(insTxErr.code || '') === '23505') {
-                    return {
-                        ok: false,
-                        verified: false,
-                        message: 'এই Mobile Banking TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।'
-                    };
-                }
+        if (insTxErr) {
+            if (String(insTxErr.code || '') === '23505') {
+                return { ok: false, verified: false, message: 'এই Mobile Banking TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।' };
             }
+            return { ok: false, verified: false, message: 'পেমেন্ট লেনদেন সংরক্ষণ করা যায়নি।' };
+        }
 
-            // 2) Audit log on payment_verifications (exact schema columns only)
-            const { sendingDate, sendingTime } = splitSmsTimestamp(smsText);
+        const { sendingDate, sendingTime } = splitSmsTimestamp(smsText);
+        const { error: insVerErr } = await supabaseServer
+            .from('payment_verifications')
+            .insert([{
+                payment_method: `Payment by Mobile Banking (${channel})`,
+                trx_id: trxId,
+                sender_account: senderAccount,
+                receiver_account: smsText || contextType,
+                amount,
+                sending_date: sendingDate,
+                sending_time: sendingTime,
+                sender_submitted: true,
+                receiver_submitted: false,
+                status: 'wait_for_admin_approval',
+                composite_user_id: compositeUserId || null,
+                verified_at: nowIso
+            }]);
+
+        if (insVerErr) {
             await supabaseServer
-                .from('payment_verifications')
-                .insert([{
-                    payment_method: `Payment by Mobile Banking (${channel})`,
-                    trx_id: trxId,
-                    sender_account: senderAccount,
-                    receiver_account: smsText || contextType,
-                    amount,
-                    sending_date: sendingDate,
-                    sending_time: sendingTime,
-                    sender_submitted: true,
-                    receiver_submitted: false,
-                    status: 'wait_for_admin_approval',
-                    composite_user_id: compositeUserId || null,
-                    verified_at: nowIso
-                }]);
-        } catch (err) {
-            console.warn('[MFS SCHEMA LOG WARNING]:', err?.message || err);
+                .from('payment_transactions')
+                .delete()
+                .eq('gateway_ref', trxId)
+                .eq('status', 'PENDING_APPROVAL');
+
+            return { ok: false, verified: false, message: 'SMS ভেরিফিকেশন লগ সংরক্ষণ করা যায়নি।' };
         }
     }
 
-    const prev = consumedMfsRefs.get(refKey);
-    if (prev && Date.now() - prev.ts < MFS_TTL_MS) {
-        return { ok: false, verified: false, message: 'এই Mobile Banking TrxID ইতিমধ্যে ব্যবহৃত হয়েছে।' };
-    }
     consumedMfsRefs.set(refKey, { ts: Date.now() });
 
     return {
