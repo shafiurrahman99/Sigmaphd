@@ -1015,7 +1015,8 @@ export default async function handler(req, res) {
             'open_extend_validity_modal',
             'get_extend_validity_cart',
             'preview_validity_cart',
-            'buy_validity'
+            'buy_validity',
+            'submit_payment_sms'
         ];
 
         if (publicActions.includes(action)) {
@@ -1053,6 +1054,49 @@ export default async function handler(req, res) {
         const compUserId = actor?.composite_user_id;
 
         switch (action) {
+            case 'submit_payment_sms': {
+                const cid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
+                const targetCompUserId = actor?.composite_user_id || srcPayload.composite_user_id || null;
+                const expectedAmount = roundMoney(
+                    Number(srcPayload.net_payable ?? srcPayload.amount ?? 0)
+                );
+
+                if (!(expectedAmount > 0)) {
+                    return res.status(400).json({
+                        ok: false,
+                        success: false,
+                        message: 'সঠিক Net Payable অ্যামাউন্ট প্রয়োজন।'
+                    });
+                }
+
+                const mfsInfo = await consumeMobileBankingSmsPayment({
+                    supabaseServer,
+                    payload: srcPayload,
+                    expectedAmount,
+                    companyId: cid,
+                    compositeUserId: targetCompUserId
+                });
+
+                if (!mfsInfo.verified) {
+                    return res.status(400).json({
+                        ok: false,
+                        success: false,
+                        message: mfsInfo.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
+                    });
+                }
+
+                return res.status(200).json({
+                    ok: true,
+                    success: true,
+                    payment_method: 'Payment by Mobile Banking',
+                    gateway_ref: mfsInfo.gateway_ref,
+                    trx_id: mfsInfo.trx_id,
+                    status: mfsInfo.status || 'wait_for_admin_approval',
+                    message: 'Mobile Banking SMS সাবমিট হয়েছে — Wait for Admin Approval।',
+                    gateway: mfsInfo
+                });
+            }
+
             case 'request_email_change_otp': {
                 const newEmail = String(srcPayload.new_email || srcPayload.email || '').trim().toLowerCase();
                 if (!isValidEmailFormat(newEmail)) {
