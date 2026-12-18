@@ -293,13 +293,16 @@
         </div>
     </div>
 
-    <!-- Buy License Landing Modal -->
+    <!-- Buy License Landing Modal (Step-by-Step Mobile Banking + Outgoing SMS Auto-Fill) -->
     <div id="buyLicenseLandingModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 text-xs max-h-[94vh] overflow-y-auto">
-            <button type="button" onclick="closeBuyLicenseLandingModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
+            <button type="button" onclick="closeBuyLicenseLandingModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
             <h3 class="text-base font-bold text-white">Buy New ID / License</h3>
 
-            <div data-role="landing-initial-summary" class="space-y-2.5">
+            <!-- Step 1: Buyer Details + Net Payable + Pay by Mobile Banking -->
+            <div id="landingStep1FormWrap" data-role="landing-initial-summary" class="space-y-2.5">
                 <form id="landingBuyForm" onsubmit="handleLandingBuySubmit(event)" novalidate class="space-y-2.5" autocomplete="off">
                     <div>
                         <label class="block text-slate-400 mb-1">Buyer Name</label>
@@ -337,58 +340,73 @@
                         </div>
                     </div>
 
-                    <div id="landingSourceSelectorCard" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2.5">
-                        <div class="flex items-center justify-between">
-                            <span class="text-[11px] font-bold text-slate-300">পেমেন্ট মাধ্যম নির্বাচন করুন:</span>
-                            <span id="landingSourceLoading" class="text-[10px] text-amber-300"></span>
-                        </div>
-                        <div class="grid grid-cols-3 gap-1.5">
-                            <button type="button" data-landing-channel="nagad" onclick="selectLandingPaymentSource('nagad')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-amber-300 font-bold text-[11px] cursor-pointer">Nagad</button>
-                            <button type="button" data-landing-channel="bkash" onclick="selectLandingPaymentSource('bkash')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-pink-300 font-bold text-[11px] cursor-pointer">bKash</button>
-                            <button type="button" data-landing-channel="rocket" onclick="selectLandingPaymentSource('rocket')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-indigo-300 font-bold text-[11px] cursor-pointer">Rocket</button>
-                        </div>
-
-                        <div id="landingSourceCard" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 flex items-center justify-between">
-                            <div>
-                                <div id="landingSourceName" class="font-bold text-white text-xs">Sigma PhD</div>
-                                <div id="landingSourceType" class="text-[10px] text-slate-400">পার্সোনাল (Personal)</div>
-                                <div id="landingSourceNumber" class="font-mono text-emerald-400 text-xs font-bold">01818589423</div>
-                            </div>
-                            <button type="button" onclick="copyLandingSourceAccountNumber()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold cursor-pointer">
-                                <span id="landingCopyBtnText">Copy</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    <div id="landingGatewayCountdown" class="text-[11px] text-amber-300 font-medium min-h-[16px]"></div>
-
-                    <button type="button" id="landingOpenSmsStepBtn" onclick="openLandingSmsSubmitBox()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
-                        <i class="fa-solid fa-paper-plane"></i>
-                        <span>Submit Payment</span>
+                    <button type="button" id="landingOpenSmsStepBtn" onclick="openLandingMobileBankingStep()"
+                        class="w-full buy-btn-gradient text-slate-950 font-extrabold py-3 rounded-xl transition cursor-pointer flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-mobile-screen-button"></i>
+                        <span>Pay by Mobile Banking</span>
                     </button>
                 </form>
             </div>
 
-            <div id="landingPostTimeoutStage" class="hidden space-y-2.5">
-                <div class="bg-[#080a0f] border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
-                    <span class="text-slate-400">Net Payable:</span>
-                    <strong id="landingTimeoutNetPayableValue" class="text-emerald-400 font-mono">-</strong>
+            <!-- Step 2: Select Channel & Copy -> Sender Mobile -> Outgoing SMS Auto-Fill -> Dual Cross-Check -->
+            <div id="landingMobileBankingStepWrap" class="hidden space-y-2.5">
+                <div class="flex items-center justify-between bg-[#080a0f] border border-slate-800 rounded-xl px-3 py-2">
+                    <button type="button" onclick="backToLandingStep1()" class="text-slate-300 hover:text-white text-[11px] font-bold cursor-pointer">
+                        <i class="fa-solid fa-arrow-left mr-1"></i>Back
+                    </button>
+                    <span class="text-[11px] text-slate-400">
+                        Net Payable: <strong id="landingTimeoutNetPayableValue" class="text-emerald-400 font-mono">-</strong>
+                    </span>
                 </div>
 
+                <!-- 2A. Select Channel & Copy Backend Receiver Account -->
+                <div id="landingSourceSelectorCard" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-300">১. কোন অ্যাকাউন্টে পাঠাবেন (ব্যাকএন্ড):</span>
+                        <span id="landingSourceLoading" class="text-[10px] text-amber-300"></span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <button type="button" data-landing-channel="nagad" onclick="selectLandingPaymentSource('nagad')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-amber-300 font-bold text-[11px] cursor-pointer">Nagad</button>
+                        <button type="button" data-landing-channel="bkash" onclick="selectLandingPaymentSource('bkash')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-pink-300 font-bold text-[11px] cursor-pointer">bKash</button>
+                        <button type="button" data-landing-channel="rocket" onclick="selectLandingPaymentSource('rocket')" class="py-2 rounded-xl bg-[#131822] border border-slate-700 text-indigo-300 font-bold text-[11px] cursor-pointer">Rocket</button>
+                    </div>
+
+                    <div id="landingSourceCard" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 flex items-center justify-between">
+                        <div>
+                            <div id="landingSourceName" class="font-bold text-white text-xs">Sigma PhD</div>
+                            <div id="landingSourceType" class="text-[10px] text-slate-400">পার্সোনাল (Personal)</div>
+                            <div id="landingSourceNumber" class="font-mono text-emerald-400 text-xs font-bold">01818589423</div>
+                        </div>
+                        <button type="button" onclick="copyLandingSourceAccountNumber()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold cursor-pointer">
+                            <span id="landingCopyBtnText">Copy</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 2B. Sender Mobile Number -->
+                <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-1.5">
+                    <label for="landingSenderMobileInput" class="block text-[11px] font-bold text-slate-300">
+                        ২. আপনি কোন মোবাইল থেকে পাঠিয়েছেন? <span class="text-rose-400">*</span>
+                    </label>
+                    <input type="tel" id="landingSenderMobileInput" maxlength="20" placeholder="01XXXXXXXXX" oninput="revealLandingSmsBoxIfReady()"
+                        class="w-full bg-[#131822] border border-slate-700 focus:border-emerald-500 rounded-xl py-2 px-3 text-emerald-300 font-mono text-xs outline-none">
+                </div>
+
+                <!-- 2C. Outgoing SMS Box + Auto-Filled Columns (No Balance) -->
                 <div id="landingSmsBoxWrap" class="hidden bg-[#080a0f] border border-indigo-500/40 rounded-2xl p-3 space-y-2.5">
                     <div class="flex items-center justify-between">
                         <span id="landingSmsHeader" class="text-indigo-300 font-bold text-[11px]">
-                            মেসেজ বক্সে পেমেন্ট SMS পেস্ট করুন
+                            ৩. Outgoing SMS পেস্ট করুন (অটো-ফিল হবে)
                         </span>
                         <button type="button" onclick="resetLandingPaymentFlow()" class="text-slate-400 hover:text-white text-[11px] cursor-pointer">
-                            রিসেট / বন্ধ
+                            রিসেট
                         </button>
                     </div>
 
                     <textarea
                         id="landingSmsTextarea"
                         rows="3"
-                        placeholder="এখানে আপনার বিকাশ / নগদ / রকেট মেসেজটি পেস্ট করুন..."
+                        placeholder="এখানে আপনার বিকাশ / নগদ / রকেট Outgoing SMS পেস্ট করুন..."
                         class="w-full bg-[#131822] border-2 border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all duration-700"
                     ></textarea>
 
@@ -396,19 +414,19 @@
 
                     <div id="landingFourRows" class="hidden bg-[#131822] border border-sky-500/30 rounded-xl overflow-hidden text-[11px]">
                         <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                            <span class="text-slate-400">Row 1 — অ্যাকাউন্ট নাম্বার:</span>
+                            <span class="text-slate-400">Row 1 — Receiver Account:</span>
                             <strong id="landingRowReceiver" class="text-emerald-400 font-mono">-</strong>
                         </div>
                         <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                            <span class="text-slate-400">Row 2 — অ্যামাউন্ট:</span>
+                            <span class="text-slate-400">Row 2 — Amount:</span>
                             <strong id="landingRowAmount" class="text-amber-400 font-mono">-</strong>
                         </div>
                         <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800">
-                            <span class="text-slate-400">Row 3 — ট্রানজেকশন আইডি:</span>
+                            <span class="text-slate-400">Row 3 — TxnID / TrxID:</span>
                             <strong id="landingRowTrx" class="text-sky-400 font-mono">-</strong>
                         </div>
                         <div class="flex items-center justify-between gap-2 px-3 py-2">
-                            <span class="text-slate-400">Row 4 — টাইম ও ডেট:</span>
+                            <span class="text-slate-400">Row 4 — Time &amp; Date:</span>
                             <div class="flex items-center gap-1.5">
                                 <span id="landingRowTimeBtn" class="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-mono text-[10px] font-bold">-</span>
                                 <span id="landingRowDateBtn" class="px-2 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/40 text-teal-300 font-mono text-[10px] font-bold">-</span>
@@ -421,12 +439,13 @@
                         type="button"
                         class="hidden fade-submit-btn w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-2.5 rounded-xl text-xs shadow-lg cursor-pointer"
                     >
-                        Submit
+                        Submit &amp; Cross-Check
                     </button>
 
                     <div id="landingCrosscheckPanel" class="hidden bg-[#131822] border border-slate-700/80 rounded-xl p-2.5 space-y-1.5 text-[11px]">
-                        <div id="landingCrosscheckTimer" class="text-sky-300 font-bold"></div>
-                        <div id="landingCrosscheckList" class="text-slate-300 leading-relaxed"></div>
+                        <div id="landingCrosscheckSubmission" class="font-mono text-sky-300 font-bold">Cross-Check with Submission: -</div>
+                        <div id="landingCrosscheckBackend" class="font-mono text-amber-300 font-bold">Cross-Check with Backend Data: -</div>
+                        <div id="landingCrosscheckTimer" class="text-slate-300"></div>
                     </div>
 
                     <div id="landingServerResponse" class="text-[11px] font-semibold text-emerald-300 min-h-[18px]"></div>
@@ -702,19 +721,10 @@
                 ? window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates
                 : ['/api/submit-payment-sms', '/api/root-proxy'];
 
-            const EMAIL_SENDER_ENDPOINT =
-                window.SIGMAPHD_PAYMENT_SMS_ROUTES?.emailSenderEndpoint || '/api/email-sender';
-
             let selectedSourceKey = null;
             let loadedAccountsByChannel = { nagad: null, bkash: null, rocket: null };
 
-            let gatewayWaitTimer = null;
-            let gatewayCountdownInterval = null;
-            let gatewayOpenedOrCompleted = false;
-
             let fadeEraseTimer = null;
-            let submitRevealTimer = null;
-
             let extractedPayload = null;
             let currentNetPayableAmount = null;
             let currentNetPayableText = '';
@@ -767,6 +777,29 @@
                 if (loadedAccountsByChannel[channelKey]) return loadedAccountsByChannel[channelKey];
                 const loadingEl = document.getElementById('landingSourceLoading');
                 if (loadingEl) loadingEl.textContent = 'ব্যাকএন্ড থেকে নাম্বার আনা হচ্ছে...';
+
+                try {
+                    const res = await fetch('/api/root-proxy', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'get_payment_accounts', company_id: '101', payload: { channel: channelKey } })
+                    });
+                    if (res.ok) {
+                        const data = await res.json().catch(() => ({}));
+                        const list = Array.isArray(data.accounts) ? data.accounts : [];
+                        const activeRow = list.find((item) => item && item.is_active !== false) || list[0] || null;
+                        if (activeRow && activeRow.account_number) {
+                            const normalized = {
+                                channel_type: channelKey,
+                                account_number: String(activeRow.account_number).trim(),
+                                account_name: String(activeRow.account_name || 'Sigma PhD').trim(),
+                                account_type: String(activeRow.account_type || 'personal').trim()
+                            };
+                            loadedAccountsByChannel[channelKey] = normalized;
+                            return normalized;
+                        }
+                    }
+                } catch (_) {}
 
                 try {
                     const res = await fetch(`/api/payment-accounts?channel=${encodeURIComponent(channelKey)}`, {
@@ -837,19 +870,24 @@
                 } catch (_) {}
             };
 
-            function clearGatewayTimers() {
-                clearTimeout(gatewayWaitTimer);
-                clearInterval(gatewayCountdownInterval);
-                gatewayWaitTimer = null;
-                gatewayCountdownInterval = null;
-            }
+            window.openLandingMobileBankingStep = function () {
+                readLandingNetPayable();
+                document.getElementById('landingStep1FormWrap')?.classList.add('hidden');
+                document.getElementById('landingMobileBankingStepWrap')?.classList.remove('hidden');
+                if (!selectedSourceKey) window.selectLandingPaymentSource('nagad');
+            };
 
-            function clearSmsTransitionTimers() {
-                clearTimeout(fadeEraseTimer);
-                clearTimeout(submitRevealTimer);
-                fadeEraseTimer = null;
-                submitRevealTimer = null;
-            }
+            window.backToLandingStep1 = function () {
+                document.getElementById('landingMobileBankingStepWrap')?.classList.add('hidden');
+                document.getElementById('landingStep1FormWrap')?.classList.remove('hidden');
+            };
+
+            window.revealLandingSmsBoxIfReady = function () {
+                const senderDigits = String(document.getElementById('landingSenderMobileInput')?.value || '').replace(/\D/g, '');
+                if (senderDigits.length >= 10) {
+                    document.getElementById('landingSmsBoxWrap')?.classList.remove('hidden');
+                }
+            };
 
             function resetSmsBoxStyle(textareaEl) {
                 if (!textareaEl) return;
@@ -867,77 +905,33 @@
             }
 
             window.resetLandingPaymentFlow = function () {
-                clearGatewayTimers();
-                clearSmsTransitionTimers();
+                clearTimeout(fadeEraseTimer);
+                fadeEraseTimer = null;
 
-                const initWrap = document.querySelector('[data-role="landing-initial-summary"]');
-                const postStage = document.getElementById('landingPostTimeoutStage');
+                const step1 = document.getElementById('landingStep1FormWrap');
+                const step2 = document.getElementById('landingMobileBankingStepWrap');
                 const smsWrap = document.getElementById('landingSmsBoxWrap');
+                const senderInput = document.getElementById('landingSenderMobileInput');
                 const ta = document.getElementById('landingSmsTextarea');
                 const sub = document.getElementById('landingSubmitSmsBtn');
                 const rows = document.getElementById('landingFourRows');
                 const ccPanel = document.getElementById('landingCrosscheckPanel');
                 const st = document.getElementById('landingExtractStatus');
                 const sr = document.getElementById('landingServerResponse');
-                const cd = document.getElementById('landingGatewayCountdown');
 
-                if (initWrap) initWrap.classList.remove('hidden');
-                if (postStage) postStage.classList.add('hidden');
+                if (step1) step1.classList.remove('hidden');
+                if (step2) step2.classList.add('hidden');
                 if (smsWrap) smsWrap.classList.add('hidden');
+                if (senderInput) senderInput.value = '';
                 if (ta) { ta.value = ''; resetSmsBoxStyle(ta); }
-                if (sub) { sub.classList.add('hidden'); sub.classList.remove('is-visible'); sub.disabled = false; sub.textContent = 'Submit'; }
+                if (sub) { sub.classList.add('hidden'); sub.classList.remove('is-visible'); sub.disabled = false; sub.textContent = 'Submit & Cross-Check'; }
                 if (rows) rows.classList.add('hidden');
                 if (ccPanel) ccPanel.classList.add('hidden');
                 if (st) st.textContent = '';
                 if (sr) sr.textContent = '';
-                if (cd) cd.textContent = '';
 
                 extractedPayload = null;
                 isSubmittingSms = false;
-            };
-
-            function revealLandingAfterGatewayTimeout() {
-                if (gatewayOpenedOrCompleted) return;
-                clearGatewayTimers();
-                readLandingNetPayable();
-
-                const modalEl = document.getElementById('buyLicenseLandingModal');
-                if (modalEl && modalEl.classList.contains('hidden')) modalEl.classList.remove('hidden');
-
-                const initWrap = document.querySelector('[data-role="landing-initial-summary"]');
-                const postStage = document.getElementById('landingPostTimeoutStage');
-                if (initWrap) initWrap.classList.add('hidden');
-                if (postStage) postStage.classList.remove('hidden');
-
-                if (!selectedSourceKey) window.selectLandingPaymentSource('nagad');
-            }
-
-            window.triggerLandingGatewayTimeoutFallback = revealLandingAfterGatewayTimeout;
-
-            window.openLandingSmsSubmitBox = function () {
-                clearGatewayTimers();
-                clearSmsTransitionTimers();
-                readLandingNetPayable();
-
-                const initWrap = document.querySelector('[data-role="landing-initial-summary"]');
-                const postStage = document.getElementById('landingPostTimeoutStage');
-                const smsWrap = document.getElementById('landingSmsBoxWrap');
-                const headerEl = document.getElementById('landingSmsHeader');
-                const ta = document.getElementById('landingSmsTextarea');
-                const sub = document.getElementById('landingSubmitSmsBtn');
-                const rows = document.getElementById('landingFourRows');
-
-                if (initWrap) initWrap.classList.add('hidden');
-                if (postStage) postStage.classList.remove('hidden');
-                if (smsWrap) smsWrap.classList.remove('hidden');
-
-                if (headerEl) {
-                    const label = selectedSourceKey ? selectedSourceKey.toUpperCase() : 'SMS';
-                    headerEl.textContent = `${label} পেমেন্ট SMS পেস্ট করুন`;
-                }
-                if (ta) { ta.value = ''; resetSmsBoxStyle(ta); ta.focus(); }
-                if (sub) { sub.classList.add('hidden'); sub.classList.remove('is-visible'); }
-                if (rows) rows.classList.add('hidden');
             };
 
             function detectPaymentMethod(text) {
@@ -998,7 +992,7 @@
             }
 
             function startLandingGradualEraseAndFadeSubmit(data) {
-                clearSmsTransitionTimers();
+                clearTimeout(fadeEraseTimer);
                 const ta = document.getElementById('landingSmsTextarea');
                 const statusNode = document.getElementById('landingExtractStatus');
                 const rowsNode = document.getElementById('landingFourRows');
@@ -1033,7 +1027,7 @@
                     }
                     if (statusNode) {
                         statusNode.className = 'text-[11px] text-emerald-300 font-medium min-h-[16px]';
-                        statusNode.textContent = 'Submit বাটনে ক্লিক করে সাবমিট করুন।';
+                        statusNode.textContent = 'অটো-ফিল সম্পন্ন। Submit & Cross-Check বাটনে ক্লিক করুন।';
                     }
                 }, 600);
             }
@@ -1042,9 +1036,11 @@
                 const buyerName = document.getElementById('landingBuyerName')?.value?.trim() || '';
                 const buyerMobile = document.getElementById('landingBuyerMobile')?.value?.trim() || '';
                 const buyerEmail = document.getElementById('landingBuyerEmail')?.value?.trim() || '';
+                const senderMobile = document.getElementById('landingSenderMobileInput')?.value?.trim() || buyerMobile;
 
                 const bodyPayload = {
                     role: 'sender',
+                    direction: 'outgoing',
                     context: payload.context,
                     company_id: '101',
                     buyer_name: buyerName,
@@ -1052,14 +1048,17 @@
                     buyer_email: buyerEmail,
                     payment_method: 'Payment by Mobile Banking',
                     mfs_channel: payload.payment_method,
+                    txn_id: payload.trx_id,
                     trx_id: payload.trx_id,
                     gateway_ref: payload.trx_id,
-                    sender_mobile: buyerMobile,
+                    sender_account: senderMobile,
+                    sender_mobile: senderMobile,
                     receiver_account: payload.receiver_account,
                     amount: payload.amount,
                     net_payable: Number.isFinite(currentNetPayableAmount) ? currentNetPayableAmount : payload.amount,
                     payment_time: payload.payment_time,
                     payment_date: payload.payment_date,
+                    outgoing_sms: payload.raw_message,
                     sms_text: payload.raw_message
                 };
 
@@ -1094,37 +1093,60 @@
 
             async function submitSmsNow(payload) {
                 const ccPanel = document.getElementById('landingCrosscheckPanel');
+                const ccSubEl = document.getElementById('landingCrosscheckSubmission');
+                const ccBkEl = document.getElementById('landingCrosscheckBackend');
                 const ccTimerEl = document.getElementById('landingCrosscheckTimer');
                 const respNode = document.getElementById('landingServerResponse');
 
                 if (ccPanel) ccPanel.classList.remove('hidden');
-                if (ccTimerEl) {
-                    ccTimerEl.className = 'text-sky-300 font-bold';
-                    ccTimerEl.textContent = 'SMS ভেরিফিকেশন লগ সংরক্ষণ করা হচ্ছে...';
+
+                const expectedReceiver = loadedAccountsByChannel[payload.payment_method]?.account_number || '01818589423';
+                const receiverMatch = String(payload.receiver_account || '').replace(/\D/g, '').endsWith(
+                    String(expectedReceiver).replace(/\D/g, '').slice(-10)
+                );
+                const amountMatch = isSmsAmountEqualToNetPayable(payload.amount);
+
+                if (ccSubEl) {
+                    ccSubEl.className = amountMatch && receiverMatch
+                        ? 'font-mono text-emerald-400 font-bold'
+                        : 'font-mono text-rose-400 font-bold';
+                    ccSubEl.textContent = `Cross-Check with Submission: ${amountMatch && receiverMatch ? 'MATCHED' : 'MISMATCH'}`;
+                }
+                if (ccBkEl) {
+                    ccBkEl.className = 'font-mono text-sky-300 font-bold';
+                    ccBkEl.textContent = 'Cross-Check with Backend Data: Checking...';
                 }
 
                 try {
                     const result = await postLandingVerificationToBackend(payload);
-                    const statusVal = String(result?.status || '').toLowerCase();
-                    if (statusVal === 'verified' || statusVal === 'approved' || statusVal === 'ok') {
+                    const backendStatus = String(result?.cross_check?.status || result?.status || 'PENDING_RECEIVER_SMS').toUpperCase();
+
+                    if (ccBkEl) {
+                        ccBkEl.className = backendStatus === 'CROSS_MATCHED' || backendStatus === 'VERIFIED' || backendStatus === 'APPROVED'
+                            ? 'font-mono text-emerald-400 font-bold'
+                            : 'font-mono text-amber-300 font-bold';
+                        ccBkEl.textContent = `Cross-Check with Backend Data: ${backendStatus}`;
+                    }
+
+                    if (backendStatus === 'VERIFIED' || backendStatus === 'APPROVED' || backendStatus === 'CROSS_MATCHED') {
                         document.getElementById('landingSuccessEmailLine').textContent =
                             document.getElementById('landingBuyerEmail')?.value?.trim() || '';
                         document.getElementById('landingSuccessTrxLine').textContent = `TrxID: ${payload.trx_id}`;
                         document.getElementById('landingFullSuccessScreen').classList.remove('hidden');
                     } else {
                         if (ccTimerEl) {
-                            ccTimerEl.className = 'text-amber-400 font-bold';
-                            ccTimerEl.textContent = 'Wait for Admin Approval';
+                            ccTimerEl.className = 'text-amber-300 font-bold';
+                            ccTimerEl.textContent = 'Outgoing SMS সংরক্ষিত — sas.html থেকে অ্যাডমিন Incoming SMS ক্রস-চেক করবে।';
                         }
                         if (respNode) {
                             respNode.className = 'text-[11px] font-semibold text-amber-300 min-h-[18px]';
-                            respNode.textContent = result.message || 'SMS সাবমিট হয়েছে — Wait for Admin Approval।';
+                            respNode.textContent = result.message || 'Wait for Admin Approval';
                         }
                     }
                 } catch (err) {
-                    if (ccTimerEl) {
-                        ccTimerEl.className = 'text-rose-400 font-bold';
-                        ccTimerEl.textContent = 'সাবমিট ব্যর্থ';
+                    if (ccBkEl) {
+                        ccBkEl.className = 'font-mono text-rose-400 font-bold';
+                        ccBkEl.textContent = 'Cross-Check with Backend Data: FAILED';
                     }
                     if (respNode) {
                         respNode.className = 'text-[11px] font-semibold text-rose-400 min-h-[18px]';
@@ -1133,7 +1155,7 @@
                 } finally {
                     isSubmittingSms = false;
                     const subBtn = document.getElementById('landingSubmitSmsBtn');
-                    if (subBtn) { subBtn.disabled = false; subBtn.textContent = 'Submit'; }
+                    if (subBtn) { subBtn.disabled = false; subBtn.textContent = 'Submit & Cross-Check'; }
                 }
             }
 
@@ -1165,7 +1187,7 @@
                         const wrapped = function (event) {
                             if (event) event.preventDefault();
                             readLandingNetPayable();
-                            window.openLandingSmsSubmitBox();
+                            window.openLandingMobileBankingStep();
                             try { prev.call(this, event); } catch (_) {}
                         };
                         wrapped.__sigmaHooked = true;
@@ -1188,7 +1210,7 @@
                 if (!isSmsAmountEqualToNetPayable(extractedPayload.amount)) return;
                 isSubmittingSms = true;
                 const btn = document.getElementById('landingSubmitSmsBtn');
-                if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
+                if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
                 submitSmsNow(extractedPayload);
             });
         })();
