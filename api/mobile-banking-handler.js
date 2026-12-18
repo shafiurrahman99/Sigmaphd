@@ -1,8 +1,19 @@
-export function normalizeMobileDigits(raw = '') {
-    const digits = String(raw || '').replace(/\D/g, '');
-    if (digits.startsWith('880') && digits.length > 10) return digits.slice(3);
-    if (digits.startsWith('0') && digits.length === 11) return digits.slice(1);
+import crypto from 'crypto';
+
+function normalizePhoneDigits(phone) {
+    const digits = String(phone ?? '').replace(/\D/g, '');
+    if (digits.startsWith('880') && digits.length > 10) {
+        return digits.slice(3);
+    }
+    if (digits.startsWith('0') && digits.length === 11) {
+        return digits.slice(1);
+    }
     return digits;
+}
+
+function roundMoney(val) {
+    const num = Number(val);
+    return Number.isFinite(num) ? Number(num.toFixed(2)) : 0;
 }
 
 export function parseMobileBankingSms(smsText = '') {
@@ -22,10 +33,10 @@ export function parseMobileBankingSms(smsText = '') {
 
     if (receivedMatch) {
         direction = 'incoming';
-        senderAccount = normalizeMobileDigits(receivedMatch[1]);
+        senderAccount = normalizePhoneDigits(receivedMatch[1]);
     } else if (paymentToMatch) {
         direction = 'outgoing';
-        receiverAccount = normalizeMobileDigits(paymentToMatch[1]);
+        receiverAccount = normalizePhoneDigits(paymentToMatch[1]);
     }
 
     const amount = amountMatch ? Number(amountMatch[1]) : null;
@@ -37,7 +48,7 @@ export function parseMobileBankingSms(smsText = '') {
         direction,
         sender_account: senderAccount,
         receiver_account: receiverAccount,
-        amount: Number.isFinite(amount) ? amount : null,
+        amount: Number.isFinite(amount) ? roundMoney(amount) : null,
         txn_id: txnId,
         date: dateStr,
         time: timeStr,
@@ -56,11 +67,11 @@ export function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expe
         amount_match:
             outParsed.amount !== null &&
             inParsed.amount !== null &&
-            Number(outParsed.amount).toFixed(2) === Number(inParsed.amount).toFixed(2),
+            roundMoney(outParsed.amount) === roundMoney(inParsed.amount),
         datetime_match: Boolean(outParsed.datetime && inParsed.datetime && outParsed.datetime === inParsed.datetime),
         expected_amount_match:
             expectedAmount === null ||
-            (inParsed.amount !== null && Number(inParsed.amount).toFixed(2) === Number(expectedAmount).toFixed(2))
+            (inParsed.amount !== null && roundMoney(inParsed.amount) === roundMoney(expectedAmount))
     };
 
     const score = Object.values(checks).filter(Boolean).length;
@@ -82,5 +93,117 @@ export function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expe
         },
         outgoing: outParsed,
         incoming: inParsed
+    };
+}
+
+function normalizeTxnId(payload = {}) {
+    const raw =
+        payload.txn_id ||
+        payload.trx_id ||
+        payload.gateway_ref ||
+        payload.sms_ref ||
+        '';
+    const clean = String(raw).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (clean) return clean;
+
+    const fallbackSeed = `${payload.sender_account || ''}:${payload.receiver_account || ''}:${payload.amount || ''}:${payload.sms_datetime_raw || ''}`;
+    if (!fallbackSeed.replace(/:/g, '').trim()) return '';
+    return `SMS_${crypto.createHash('sha256').update(fallbackSeed).digest('hex').slice(0, 12).toUpperCase()}`;
+}
+
+export async function consumeMobileBankingSmsPayment({
+    supabaseServer,
+    payload = {},
+    expectedAmount = 0,
+    companyId = '101',
+    compositeUserId = null
+}) {
+    const outgoingSms = String(payload.outgoing_sms || '').trim();
+    const incomingSms = String(payload.incoming_sms || '').trim();
+    const expected = roundMoney(expectedAmount);
+
+    const crossCheck = crossCheckSmsPair(outgoingSms, incomingSms, expected > 0 ? expected : null);
+    const merged = crossCheck.merged_fields;
+
+    const txnId = normalizeTxnId({
+        ...payload,
+        txn_id: merged.txn_id || payload.txn_id || payload.trx_id
+    });
+
+    if (!txnId) {
+        return {
+            verified: false,
+            message: 'সঠিক TxnID / TrxID অথবা SMS তথ্য প্রয়োজন।'
+        };
+    }
+
+    const detectedAmount = roundMoney(merged.amount ?? payload.amount ?? expected);
+    if (!(detectedAmount > 0)) {
+        return {
+            verified: false,
+            message: 'সঠিক ট্রান্সফার Amount পাওয়া যায়নি।'
+        };
+    }
+
+    const senderAccount = normalizePhoneDigits(merged.sender_account || payload.sender_account || payload.sender_mobile || '');
+    const receiverAccount = normalizePhoneDigits(merged.receiver_account || payload.receiver_account || '');
+    const sourceTrusted = Boolean(payload._verified_receiver_webhook === true);
+    const status = sourceTrusted && crossCheck.status === 'CROSS_MATCHED'
+        ? 'CONSUMED'
+        : 'WAIT_FOR_ADMIN_APPROVAL';
+
+    if (supabaseServer) {
+        const { data: existing, error: fetchErr } = await supabaseServer
+            .from('payment_consumptions')
+            .select('id, consumed_at, status, composite_user_id, company_id')
+            .eq('gateway_ref', txnId)
+            .maybeSingle();
+
+        if (!fetchErr && existing) {
+            if (existing.consumed_at || String(existing.status || '').toUpperCase() === 'CONSUMED') {
+                return {
+                    verified: false,
+                    message: 'এই TxnID / পেমেন্ট রেফারেন্সটি ইতিমধ্যে ব্যবহৃত হয়েছে।'
+                };
+            }
+        }
+
+        const { error: upsertErr } = await supabaseServer
+            .from('payment_consumptions')
+            .upsert([{
+                company_id: String(companyId || '101'),
+                composite_user_id: compositeUserId || null,
+                context_type: String(payload.context_type || 'MOBILE_BANKING_SMS').toUpperCase(),
+                gateway_ref: txnId,
+                expected_amount: expected > 0 ? expected : detectedAmount,
+                verified_amount: detectedAmount,
+                cross_check_status: crossCheck.status,
+                status,
+                consumed_at: status === 'CONSUMED' ? new Date().toISOString() : null
+            }], { onConflict: 'gateway_ref' });
+
+        if (upsertErr) {
+            if (upsertErr.code === '23505') {
+                return {
+                    verified: false,
+                    message: 'এই TxnID ইতিমধ্যে রেজিস্টার্ড বা ব্যবহৃত হয়েছে।'
+                };
+            }
+            console.warn('[MFS PAYMENT CONSUMPTION WARNING]:', upsertErr.message || upsertErr);
+        }
+    }
+
+    return {
+        verified: true,
+        gateway_ref: txnId,
+        trx_id: txnId,
+        sender_account: senderAccount || null,
+        receiver_account: receiverAccount || null,
+        amount: detectedAmount,
+        sms_datetime_raw: merged.datetime || payload.sms_datetime_raw || null,
+        cross_check_status: crossCheck.status,
+        cross_check_score: crossCheck.score,
+        source_trusted: sourceTrusted,
+        status: status === 'CONSUMED' ? 'verified' : 'wait_for_admin_approval'
     };
 }
