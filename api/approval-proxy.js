@@ -90,7 +90,9 @@ function parseTimestampMs(input) {
 
 function verifySessionToken(token) {
     if (!token || typeof token !== 'string' || !token.includes('.')) return null;
-    const [data, sig] = token.split('.');
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [data, sig] = parts;
     if (!data || !sig) return null;
 
     const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
@@ -109,8 +111,15 @@ function verifySessionToken(token) {
     }
 }
 
+function normalizeRole(role) {
+    const r = String(role || '').trim().toLowerCase();
+    if (r === 'superadmin' || r === 'super_admin') return 'SuperAdmin';
+    if (r === 'admin' || r === 'company_admin') return 'Admin';
+    return String(role || '').trim();
+}
+
 function assertAdminScope(actor, requestedCompanyId) {
-    const role = String(actor?.role || '');
+    const role = normalizeRole(actor?.role);
     if (!['Admin', 'SuperAdmin'].includes(role)) {
         return { ok: false, status: 403, message: 'Forbidden: Admin access required.' };
     }
@@ -128,7 +137,7 @@ function resolveCompanyScope(actor, requestedCompanyId, fallbackCompanyId = '101
     const reqCid = String(requestedCompanyId || '').trim();
     const fbCid = String(fallbackCompanyId || '101').trim() || '101';
 
-    if (actor?.role === 'SuperAdmin') return reqCid || actorCid || fbCid;
+    if (normalizeRole(actor?.role) === 'SuperAdmin') return reqCid || actorCid || fbCid;
     return actorCid || reqCid || fbCid;
 }
 
@@ -136,12 +145,14 @@ async function getAuthorizedAdmin(req, body, payload) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const token = bearerToken || String(body?.session_token || '').trim();
-    if (!token) return { error: 'Unauthorized: Session token required.' };
+    if (!token) return { error: 'Unauthorized: Bearer authorization header required.' };
 
     const session = verifySessionToken(token);
     if (!session) return { error: 'Unauthorized: Invalid or expired session token.' };
 
-    if (session.role === 'SuperAdmin') {
+    const role = normalizeRole(session.role);
+
+    if (role === 'SuperAdmin') {
         return {
             account: {
                 composite_user_id: session.composite_user_id || 'super_admin',
@@ -160,21 +171,23 @@ async function getAuthorizedAdmin(req, body, payload) {
         .single();
 
     if (error || !account) return { error: 'Account not found.' };
-    if (account.status === 'Pending') return { error: 'Account is pending approval.' };
+    if (account.status === 'Pending' || account.status === 'Rejected') {
+        return { error: `Account status is ${account.status}.` };
+    }
 
     if (account.session_revoked_at) {
         const revokedMs = new Date(account.session_revoked_at).getTime();
         const issuedMs = Number(session.iat || 0);
-        if (!Number.isNaN(revokedMs) && (!issuedMs || issuedMs < revokedMs)) {
+        if (!Number.isNaN(revokedMs) && (!issuedMs || issuedMs <= revokedMs)) {
             return { error: 'Session revoked. Please sign in again.' };
         }
     }
 
-    if (session.token_version && Number(account.token_version || 1) !== Number(session.token_version)) {
+    if (session.token_version !== undefined && Number(account.token_version || 1) !== Number(session.token_version)) {
         return { error: 'Session expired. Please sign in again.' };
     }
 
-    return { account };
+    return { account: { ...account, role: normalizeRole(account.role) } };
 }
 
 async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
@@ -497,8 +510,15 @@ async function decideLotApproval(payload = {}, targetCid, isSuperAdmin = false) 
 }
 
 export default async function handler(req, res) {
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-sigma-session');
+
+    if (req.method === 'OPTIONS') {
+        return res.status(204).end();
+    }
+
     if (req.method !== 'POST') {
-        res.setHeader('Allow', ['POST']);
+        res.setHeader('Allow', ['POST', 'OPTIONS']);
         return res.status(405).json({ success: false, message: `Method ${req.method} Not Allowed` });
     }
 
@@ -523,7 +543,7 @@ export default async function handler(req, res) {
             return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
         }
 
-        const isSuper = actor.role === 'SuperAdmin';
+        const isSuper = normalizeRole(actor.role) === 'SuperAdmin';
         const valCompanyFilter = toBigIntOrNull(targetCid) ?? targetCid;
 
         switch (action) {
@@ -576,6 +596,7 @@ export default async function handler(req, res) {
 
                 return res.status(200).json({
                     success: true,
+                    company_id: String(targetCid),
                     pending_licenses: licRes.data || [],
                     pending_validity: valRes.data || [],
                     pending_lots: Array.from(lotGrouped.values())
@@ -590,13 +611,14 @@ export default async function handler(req, res) {
                     .order('id', { ascending: true });
 
                 if (error) throw error;
-                return res.status(200).json({ success: true, accounts: data || [] });
+                return res.status(200).json({ success: true, company_id: String(targetCid), accounts: data || [] });
             }
 
             case 'ingest_incoming_payment_sms': {
                 const result = await ingestIncomingPaymentSms(targetCid, srcPayload, actor);
                 return res.status(200).json({
                     success: true,
+                    company_id: String(targetCid),
                     message: result.row,
                     cross_check: result.cross_check
                 });
@@ -616,7 +638,12 @@ export default async function handler(req, res) {
 
                 const { data, error } = await query;
                 if (error) throw error;
-                return res.status(200).json({ success: true, messages: data || [], inbox: data || [] });
+                return res.status(200).json({
+                    success: true,
+                    company_id: String(targetCid),
+                    messages: data || [],
+                    inbox: data || []
+                });
             }
 
             case 'decide_incoming_sms': {
