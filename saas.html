@@ -262,7 +262,7 @@
 
             <div id="superAdminDashboard" class="hidden space-y-4 fade-in w-full">
                 <div class="bg-white/95 rounded-xl p-3 shadow-md border flex justify-between items-center">
-                    <span class="font-extrabold text-sigmaNavy text-sm">সুপার এডমিন মাস্টার কন্ট্রোল</span>
+                    <span class="font-extrabold text-sigmaNavy text-sm">সুপার এডমিন মাস্টার কন্ট্রোল (All Permissions Active)</span>
                     <div class="flex gap-2">
                         <a href="#company-101" onclick="openCompanyApprovalPanel('101', event)" class="px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-lg">101 কোম্পানি অ্যাপ্রুভাল</a>
                         <button onclick="handleAdminLogout()" class="text-xs text-red-600 font-bold px-3 py-1.5 rounded-lg border border-red-200 cursor-pointer">লগআউট</button>
@@ -297,7 +297,7 @@
                         </div>
                         <div>
                             <h3 id="approvalCompanyTitle" class="text-base font-extrabold text-white">101 কোম্পানি — মডিউল ব্লক নেভিগেশন</h3>
-                            <p class="text-[11px] text-emerald-300 font-mono">Approval Proxy: /api/approval-proxy • Incoming SMS &amp; Cross-Check</p>
+                            <p class="text-[11px] text-emerald-300 font-mono">Approval Proxy: /api/approval-proxy • Full Admin Permissions Enabled</p>
                         </div>
                     </div>
                     <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -508,7 +508,7 @@
                     <h4 class="text-sm font-extrabold text-amber-300 flex items-center gap-2">
                         <i class="fa-solid fa-envelope-open-text"></i> Incoming Payment SMS Entry (DB Sync)
                     </h4>
-                    <p class="text-[10px] text-slate-400 font-mono">Company: <span id="smsModalCompanyBadge" class="text-emerald-400 font-bold">101</span> • Auto-Parse + Cross-Check (Unlimited Admin Sync)</p>
+                    <p class="text-[10px] text-slate-400 font-mono">Company: <span id="smsModalCompanyBadge" class="text-emerald-400 font-bold">101</span> • Auto-Parse + Cross-Check (All Admin Permissions Active)</p>
                 </div>
                 <button type="button" onclick="closeIncomingSmsModal()" class="text-slate-400 hover:text-white text-lg px-2 cursor-pointer">
                     <i class="fa-solid fa-xmark"></i>
@@ -592,6 +592,18 @@
         const PROXY_ENDPOINT = '/api/root-proxy';
         const APPROVAL_PROXY_ENDPOINT = '/api/approval-proxy';
 
+        const FULL_ADMIN_PERMISSIONS = Object.freeze({
+            all_permissions: true,
+            sms_ingest: true,
+            sms_inbox: true,
+            sms_decide: true,
+            approval_fetch: true,
+            approval_decide: true,
+            accounts_view: true,
+            admin_sync_bypass: true,
+            rate_limit_bypass: true
+        });
+
         let activeApprovalCompanyId = '101';
         let activeCompanyModule = 'blocks';
         let validityApprovalsList = [];
@@ -602,6 +614,8 @@
         let activeIncomingSmsChannel = 'nagad';
         let activeWorkspaceChatChannel = 'Public_Forum';
         let activeWorkspaceChatHistory = [];
+        let activeAuthRole = '';
+        let activePermissions = {};
 
         function escapeHtml(val) {
             return String(val ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -611,6 +625,11 @@
         }
         function sanitizeText(val, maxLen = 500) {
             return String(val ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+        }
+
+        function isAdminOrSuperRole(role) {
+            const r = String(role || '').trim().toLowerCase();
+            return ['superadmin', 'super_admin', 'super-admin', 'admin', 'company_admin', 'company-admin', 'root', 'owner'].includes(r);
         }
 
         function getSessionToken() {
@@ -636,38 +655,75 @@
             return cookieMatch ? decodeURIComponent(cookieMatch[1]).trim() : '';
         }
 
-        function updateAuthTokenBadge() {
+        function applyFullAdminPermissionsUI() {
+            const isAdmin = isAdminOrSuperRole(activeAuthRole) || Boolean(activePermissions?.all_permissions);
             const badge = document.getElementById('authTokenStatusBadge');
             const token = getSessionToken();
-            if (!badge) return;
-            if (token) {
-                badge.textContent = 'Token: Ready';
-                badge.className = 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+
+            if (isAdmin && token) {
+                activePermissions = { ...FULL_ADMIN_PERMISSIONS };
+                window.__SIGMA_PERMISSIONS = activePermissions;
+                if (badge) {
+                    badge.textContent = `Token: Ready (${activeAuthRole || 'Admin'} • ALL ON)`;
+                    badge.className = 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                }
+                document.getElementById('smsAuthTokenHelper')?.classList.add('hidden');
+            } else if (token) {
+                if (badge) {
+                    badge.textContent = 'Token: Ready';
+                    badge.className = 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                }
                 document.getElementById('smsAuthTokenHelper')?.classList.add('hidden');
             } else {
-                badge.textContent = 'Token: Missing';
-                badge.className = 'px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                if (badge) {
+                    badge.textContent = 'Token: Missing';
+                    badge.className = 'px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                }
             }
         }
 
-        function setSessionToken(token) {
+        function updateAuthTokenBadge() {
+            try {
+                const rawMeta = sessionStorage.getItem('sigma_auth_meta') || localStorage.getItem('sigma_auth_meta');
+                if (rawMeta) {
+                    const meta = JSON.parse(rawMeta);
+                    if (meta?.role) activeAuthRole = meta.role;
+                    if (meta?.permissions) activePermissions = meta.permissions;
+                }
+            } catch (_) {}
+            applyFullAdminPermissionsUI();
+        }
+
+        function setSessionToken(token, meta = {}) {
             const clean = String(token || '').trim().replace(/^Bearer\s+/i, '');
             if (!clean) return;
             window.__SIGMA_SESSION_TOKEN = clean;
             window.__SIGMA_ADMIN_TOKEN = clean;
+
+            const role = meta.role || activeAuthRole || 'SuperAdmin';
+            const perms = isAdminOrSuperRole(role) ? { ...FULL_ADMIN_PERMISSIONS, ...(meta.permissions || {}) } : (meta.permissions || {});
+            activeAuthRole = role;
+            activePermissions = perms;
+
             try {
                 sessionStorage.setItem('sigma_session_token', clean);
                 sessionStorage.setItem('sigma_admin_session_token', clean);
                 sessionStorage.setItem('SIGMA_SESSION_TOKEN', clean);
                 localStorage.setItem('SIGMA_SESSION_TOKEN', clean);
+                const metaPayload = JSON.stringify({ role, permissions: perms, updated_at: Date.now() });
+                sessionStorage.setItem('sigma_auth_meta', metaPayload);
+                localStorage.setItem('sigma_auth_meta', metaPayload);
             } catch (_) {}
-            updateAuthTokenBadge();
+            applyFullAdminPermissionsUI();
         }
 
         function clearSessionToken() {
             window.__SIGMA_SESSION_TOKEN = '';
             window.__SIGMA_ADMIN_TOKEN = '';
-            ['sigma_session_token', 'sigma_admin_session_token', 'SIGMA_SESSION_TOKEN', 'SIGMA_ADMIN_TOKEN', 'sigma_admin_token', 'access_token'].forEach((k) => {
+            window.__SIGMA_PERMISSIONS = {};
+            activeAuthRole = '';
+            activePermissions = {};
+            ['sigma_session_token', 'sigma_admin_session_token', 'SIGMA_SESSION_TOKEN', 'SIGMA_ADMIN_TOKEN', 'sigma_admin_token', 'access_token', 'sigma_auth_meta'].forEach((k) => {
                 try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch (_) {}
             });
             updateAuthTokenBadge();
@@ -676,13 +732,13 @@
         function applyManualBearerToken() {
             const val = document.getElementById('manualBearerTokenInput')?.value || '';
             if (!val.trim()) return;
-            setSessionToken(val);
+            setSessionToken(val, { role: 'SuperAdmin', permissions: FULL_ADMIN_PERMISSIONS });
             document.getElementById('incomingSmsStatusBox')?.classList.add('hidden');
         }
 
         async function authenticateWithProxy(username, password) {
             const actionsToTry = ['auth_login', 'admin_login'];
-            for (const url of [PROXY_ENDPOINT, APPROVAL_PROXY_ENDPOINT]) {
+            for (const url of [APPROVAL_PROXY_ENDPOINT, PROXY_ENDPOINT]) {
                 for (const actionName of actionsToTry) {
                     try {
                         const resp = await fetch(url, {
@@ -700,9 +756,11 @@
                         if (resp.status === 404 || resp.status === 501) continue;
                         const json = await resp.json().catch(() => ({}));
                         const token = json?.session_token || json?.token || json?.data?.session_token || '';
+                        const role = json?.role || json?.data?.role || 'SuperAdmin';
+                        const permissions = json?.permissions || (isAdminOrSuperRole(role) ? FULL_ADMIN_PERMISSIONS : {});
                         if (resp.ok && json?.success !== false && token) {
-                            setSessionToken(token);
-                            return { ok: true, token };
+                            setSessionToken(token, { role, permissions });
+                            return { ok: true, token, role, permissions };
                         }
                         if (resp.status === 401) {
                             return { ok: false, message: json?.message || json?.error || 'ভুল এডমিন আইডি বা পাসওয়ার্ড!' };
@@ -722,18 +780,29 @@
                 headers.Authorization = `Bearer ${token}`;
                 headers['x-sigma-session'] = token;
             }
-            if (payload?.admin_sync) {
+            if (payload?.admin_sync || isAdminOrSuperRole(activeAuthRole)) {
                 headers['x-sigma-admin-sync'] = '1';
             }
             const resp = await fetch(endpoint, {
                 method: 'POST',
                 credentials: 'include',
                 headers,
-                body: JSON.stringify({ action, company_id: companyId, session_token: token || undefined, payload })
+                body: JSON.stringify({
+                    action,
+                    company_id: companyId,
+                    session_token: token || undefined,
+                    permissions: activePermissions,
+                    payload
+                })
             });
             const json = await resp.json().catch(() => ({}));
             const returnedToken = json?.session_token || json?.token || '';
-            if (returnedToken) setSessionToken(returnedToken);
+            if (returnedToken) {
+                setSessionToken(returnedToken, {
+                    role: json?.role || activeAuthRole || 'SuperAdmin',
+                    permissions: json?.permissions || FULL_ADMIN_PERMISSIONS
+                });
+            }
             if (!resp.ok || json?.success === false) {
                 const errMsg = json?.message || json?.error || `Proxy action failed: ${action}`;
                 if (resp.status === 401 || /bearer|unauthorized/i.test(errMsg)) {
@@ -873,6 +942,7 @@
             submitBtn.disabled = true;
             const payload = {
                 admin_sync: true,
+                permissions: FULL_ADMIN_PERMISSIONS,
                 order_type: orderType,
                 request_type: orderType,
                 role: 'receiver',
@@ -1091,7 +1161,12 @@
         function showSuperAdminLoginView() { document.getElementById('gatewaySelectionView').classList.add('hidden'); document.getElementById('superAdminLoginView').classList.remove('hidden'); }
         function backToGateway() { ['companyLoginView', 'superAdminLoginView', 'companyApprovalView'].forEach((id) => document.getElementById(id)?.classList.add('hidden')); document.getElementById('gatewaySelectionView').classList.remove('hidden'); }
         function handleAdminLogout() { clearSessionToken(); document.getElementById('superAdminDashboard').classList.add('hidden'); document.getElementById('superAdminLoginView').classList.remove('hidden'); }
-        async function handleCompanyLogin(e) { e.preventDefault(); openCompanyApprovalPanel(document.getElementById('loginCompanyId').value.trim() || '101'); }
+        async function handleCompanyLogin(e) {
+            e.preventDefault();
+            const cid = sanitizeSafeId(document.getElementById('loginCompanyId').value.trim() || '101') || '101';
+            activeApprovalCompanyId = cid;
+            openCompanyApprovalPanel(cid);
+        }
         async function handleSuperAdminLogin(e) {
             e.preventDefault();
             const user = sanitizeText(document.getElementById('superAdminId')?.value || '', 64);
@@ -1106,6 +1181,7 @@
                 return;
             }
             if (errBox) errBox.classList.add('hidden');
+            applyFullAdminPermissionsUI();
             document.getElementById('superAdminLoginView').classList.add('hidden');
             document.getElementById('superAdminDashboard').classList.remove('hidden');
         }
