@@ -457,7 +457,7 @@
                                     <th class="p-2.5">Sender</th>
                                     <th class="p-2.5">Amount</th>
                                     <th class="p-2.5">TxnID</th>
-                                    <th class="p-2.5">Cross-Check</th>
+                                    <th class="p-2.5">Cross-Check &amp; Sync</th>
                                     <th class="p-2.5">Status</th>
                                     <th class="p-2.5 text-right">Action</th>
                                 </tr>
@@ -625,6 +625,14 @@
         }
         function sanitizeText(val, maxLen = 500) {
             return String(val ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+        }
+        function normalizeTxnIdClient(raw) {
+            return String(raw ?? '')
+                .trim()
+                .toUpperCase()
+                .replace(/(BALANCE|TK|BDT)$/i, '')
+                .replace(/[^A-Z0-9_-]/g, '')
+                .slice(0, 40);
         }
 
         function isAdminOrSuperRole(role) {
@@ -906,12 +914,15 @@
 
             const fromMatch = raw.match(/\b(?:from|sender|a\/c)\s*[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i);
             const amtMatch = raw.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-            const trxMatch = raw.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
+            const trxMatch = raw.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9_-]{5,25})(?=$|\s|BALANCE|TK|BDT)/i);
             const dtMatch = raw.match(/(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?:\s+[01]?\d:[0-5]\d(?::[0-5]\d)?(?:\s*(?:AM|PM))?)?)/i);
 
-            if (fromMatch) document.getElementById('incomingSenderInput').value = fromMatch[1].replace(/^\+?88/, '');
+            if (fromMatch) {
+                const digits = fromMatch[1].replace(/\D/g, '');
+                document.getElementById('incomingSenderInput').value = digits.startsWith('880') && digits.length === 13 ? '0' + digits.slice(3) : fromMatch[1].trim();
+            }
             if (amtMatch) document.getElementById('incomingAmountInput').value = amtMatch[1].replace(/,/g, '');
-            if (trxMatch) document.getElementById('incomingTxnIdInput').value = trxMatch[1].toUpperCase();
+            if (trxMatch) document.getElementById('incomingTxnIdInput').value = normalizeTxnIdClient(trxMatch[1]);
             if (dtMatch) document.getElementById('incomingDateTimeInput').value = dtMatch[1].trim();
         }
 
@@ -921,7 +932,7 @@
             const statusBox = document.getElementById('incomingSmsStatusBox');
             const senderAccount = sanitizeText(document.getElementById('incomingSenderInput')?.value || '', 30);
             const amount = Number(document.getElementById('incomingAmountInput')?.value || 0);
-            const txnId = sanitizeText(document.getElementById('incomingTxnIdInput')?.value || '', 40).toUpperCase();
+            const txnId = normalizeTxnIdClient(document.getElementById('incomingTxnIdInput')?.value || '');
             const dtText = sanitizeText(document.getElementById('incomingDateTimeInput')?.value || '', 40);
             const rawSms = sanitizeText(document.getElementById('incomingSmsRawInput')?.value || '', 600);
             const notes = sanitizeText(document.getElementById('incomingNotesInput')?.value || '', 200);
@@ -969,9 +980,11 @@
                 }
 
                 const ccStatus = String(res?.cross_check?.status || res?.status || 'INGESTED').toUpperCase();
+                const outId = res?.cross_check?.matched_outgoing_id ?? res?.message?.matched_outgoing_id ?? '-';
+                const syncedAt = res?.cross_check?.outgoing_sms_created_at || res?.message?.outgoing_sms_created_at || '';
                 if (statusBox) {
                     statusBox.className = 'rounded-xl p-2.5 text-[11px] font-mono border bg-emerald-950/70 border-emerald-500/50 text-emerald-300';
-                    statusBox.textContent = `✓ Saved to DB • TxnID: ${txnId} • Cross-Check: ${ccStatus}`;
+                    statusBox.textContent = `✓ Saved to DB • TxnID: ${txnId} • Cross-Check: ${ccStatus} • OutID: ${outId}${syncedAt ? ` • Synced: ${syncedAt}` : ''}`;
                     statusBox.classList.remove('hidden');
                 }
                 setApprovalBanner(`Incoming SMS (${txnId}) ডাটাবেজে সংরক্ষিত হয়েছে — ${ccStatus}`, 'success');
@@ -1006,16 +1019,19 @@
             }
 
             tbody.innerHTML = incomingSmsInboxList.map((row, idx) => {
-                const txn = escapeHtml(row.txn_id || row.trx_id || '-');
+                const txn = escapeHtml(normalizeTxnIdClient(row.txn_id || row.trx_id || '-'));
                 const st = escapeHtml(row.status || 'PENDING');
-                const cc = escapeHtml(row.cross_check_status || row.match_status || 'UNCHECKED');
+                const ccRaw = String(row.cross_check_status || row.match_status || 'UNCHECKED').toUpperCase();
+                const ccClass = (ccRaw === 'CROSS_MATCHED' || ccRaw === 'MATCHED') ? 'text-emerald-700' : 'text-amber-700';
+                const outRef = row.matched_outgoing_id ? ` • Out#${escapeHtml(String(row.matched_outgoing_id))}` : '';
+                const syncTime = row.outgoing_sms_created_at ? `<div class="text-[10px] text-slate-500">${escapeHtml(String(row.outgoing_sms_created_at).slice(0, 19))}</div>` : '';
                 return `
                     <tr class="hover:bg-slate-50">
                         <td class="p-2.5 font-mono uppercase font-bold text-indigo-700">${escapeHtml(row.mfs_channel || 'nagad')}</td>
                         <td class="p-2.5 font-mono text-gray-800">${escapeHtml(row.sender_account || '-')}</td>
                         <td class="p-2.5 font-mono font-bold text-emerald-700">৳ ${escapeHtml(String(row.amount ?? '0'))}</td>
                         <td class="p-2.5 font-mono text-slate-900">${txn}</td>
-                        <td class="p-2.5 font-mono text-amber-700 font-bold">${cc}</td>
+                        <td class="p-2.5 font-mono ${ccClass} font-bold">${escapeHtml(ccRaw)}${outRef}${syncTime}</td>
                         <td class="p-2.5 font-bold">${st}</td>
                         <td class="p-2.5 text-right space-x-1">
                             <button type="button" onclick="decideIncomingSmsRow(${idx}, 'Approved')" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold text-[11px] cursor-pointer">Approve</button>
@@ -1032,7 +1048,7 @@
             try {
                 await callApprovalProxy('decide_incoming_sms', {
                     id: row.id,
-                    txn_id: row.txn_id || row.trx_id,
+                    txn_id: normalizeTxnIdClient(row.txn_id || row.trx_id),
                     decision,
                     company_id: activeApprovalCompanyId,
                     admin_sync: true
