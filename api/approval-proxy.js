@@ -49,6 +49,18 @@ function normalizeTxnId(raw) {
         .slice(0, 40);
 }
 
+function normalizeOrderType(raw) {
+    const v = String(raw || '').trim().toLowerCase();
+    if (v === 'buy lot' || v === 'lot' || v === 'buy_lot') return 'Buy Lot';
+    if (v === 'buy validity' || v === 'validity' || v === 'buy_validity') return 'Buy Validity';
+    return 'New License';
+}
+
+function normalizeDecision(raw) {
+    const v = String(raw || '').trim().toUpperCase();
+    return v === 'REJECTED' || v === 'REJECT' ? 'Rejected' : 'Approved';
+}
+
 function normalizePhone(raw) {
     const digits = String(raw || '').replace(/\D/g, '');
     if (digits.startsWith('880') && digits.length === 13) return digits.slice(2);
@@ -230,7 +242,7 @@ function parseIncomingSms(rawText, fallbackChannel = 'nagad') {
     };
 }
 
-async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
+async function crossCheckIncomingAgainstInbox(targetCid, incoming) {
     const incomingAmount = Number(incoming?.amount);
     const fallback = {
         status: 'PENDING_OUTGOING',
@@ -244,127 +256,34 @@ async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
     };
     if (!incoming?.txn_id) return fallback;
 
-    const { data: outgoingRows } = await supabaseServer
-        .from('payment_submissions')
-        .select('id, company_id, mfs_channel, sender_account, receiver_account, amount, txn_id, created_at')
+    const { data: existingRows } = await supabaseServer
+        .from('mobile_banking_sms_inbox')
+        .select('id, company_id, mfs_channel, sender_account, amount, txn_id, created_at')
         .eq('company_id', String(targetCid))
         .eq('txn_id', incoming.txn_id)
         .order('created_at', { ascending: false })
-        .limit(5);
+        .limit(1);
 
-    if (!Array.isArray(outgoingRows) || outgoingRows.length === 0) {
+    if (!Array.isArray(existingRows) || existingRows.length === 0) {
         return { ...fallback, score: 25 };
     }
 
-    const out = outgoingRows[0];
-    const outAmt = Number(out.amount);
-    const amountMatch = Number.isFinite(outAmt) && Number.isFinite(incomingAmount) && Math.abs(outAmt - incomingAmount) < 0.01;
-    const channelMatch = String(out.mfs_channel || '').toLowerCase() === String(incoming.channel || '').toLowerCase();
-    const senderMatch = !incoming.sender_account || !out.sender_account || normalizePhone(incoming.sender_account) === normalizePhone(out.sender_account);
+    const prev = existingRows[0];
+    const prevAmt = Number(prev.amount);
+    const amountMatch = Number.isFinite(prevAmt) && Number.isFinite(incomingAmount) && Math.abs(prevAmt - incomingAmount) < 0.01;
+    const channelMatch = String(prev.mfs_channel || '').toLowerCase() === String(incoming.channel || '').toLowerCase();
+    const senderMatch = !incoming.sender_account || !prev.sender_account || normalizePhone(incoming.sender_account) === normalizePhone(prev.sender_account);
 
-    const score = 50 + (amountMatch ? 25 : 0) + (channelMatch ? 15 : 0) + (senderMatch ? 10 : 0);
     return {
         status: amountMatch && channelMatch ? 'CROSS_MATCHED' : 'AMOUNT_MISMATCH',
-        score,
-        matched_outgoing_id: out.id,
-        expected_amount: Number.isFinite(outAmt) ? outAmt : incomingAmount,
+        score: 50 + (amountMatch ? 25 : 0) + (channelMatch ? 15 : 0) + (senderMatch ? 10 : 0),
+        matched_outgoing_id: prev.id,
+        expected_amount: Number.isFinite(prevAmt) ? prevAmt : incomingAmount,
         amount_match: amountMatch,
         channel_match: channelMatch,
         sender_match: senderMatch,
         stale_timestamp: false
     };
-}
-
-async function trySyncIncomingSmsRpc(targetCid, incoming, payload = {}) {
-    try {
-        const { data, error } = await supabaseServer.rpc('sync_incoming_sms_to_submissions', {
-            p_company_id: String(targetCid),
-            p_txn_id: incoming.txn_id,
-            p_amount: Number(incoming.amount),
-            p_channel: incoming.mfs_channel,
-            p_sender_account: incoming.sender_account || '',
-            p_receiver_account: String(payload.receiver_account || '').trim(),
-            p_composite_user_id: payload.composite_user_id || null,
-            p_payment_datetime: incoming.payment_datetime || null
-        });
-        if (error) return null;
-        return Array.isArray(data) ? data[0] : data;
-    } catch (_) {
-        return null;
-    }
-}
-
-async function tryUpsertSmsPairRpc(targetCid, incoming, payload = {}, sourceTrusted = false) {
-    try {
-        const { data, error } = await supabaseServer.rpc('sms_pair_upsert_and_match', {
-            p_company_id: String(targetCid),
-            p_txn_id: incoming.txn_id,
-            p_direction: 'incoming',
-            p_raw_sms: incoming.incoming_sms,
-            p_amount: Number(incoming.amount),
-            p_expected_amount: Number(payload.expected_amount ?? incoming.amount),
-            p_channel: incoming.mfs_channel,
-            p_sender_account: incoming.sender_account || '',
-            p_receiver_account: String(payload.receiver_account || '').trim(),
-            p_sms_datetime_raw: incoming.payment_datetime || '',
-            p_source_trusted: Boolean(sourceTrusted)
-        });
-        if (error) return null;
-        return Array.isArray(data) ? data[0] : data;
-    } catch (_) {
-        return null;
-    }
-}
-
-async function consumePaymentIdempotent(targetCid, row, actorTag, sourceInboxId) {
-    const cleanTxn = normalizeTxnId(row.txn_id);
-    if (!cleanTxn) return { alreadyConsumed: false };
-
-    const { data: existing } = await supabaseServer
-        .from('payment_consumptions')
-        .select('id, status, source_inbox_id')
-        .eq('company_id', String(targetCid))
-        .or(`txn_id.eq.${cleanTxn},gateway_ref.eq.${cleanTxn}`)
-        .limit(1)
-        .maybeSingle();
-
-    if (existing) {
-        if (!existing.source_inbox_id && sourceInboxId) {
-            await supabaseServer
-                .from('payment_consumptions')
-                .update({ source_inbox_id: sourceInboxId })
-                .eq('id', existing.id);
-        }
-        return { alreadyConsumed: true, row: existing };
-    }
-
-    const { data: inserted, error: consumeErr } = await supabaseServer
-        .from('payment_consumptions')
-        .insert({
-            company_id: String(targetCid),
-            composite_user_id: row.composite_user_id || null,
-            context_type: `incoming_sms_${row.mfs_channel || 'nagad'}`,
-            gateway_ref: cleanTxn,
-            txn_id: cleanTxn,
-            mfs_channel: row.mfs_channel || 'nagad',
-            amount: Number(row.amount),
-            expected_amount: Number(row.expected_amount ?? row.amount),
-            verified_amount: Number(row.amount),
-            cross_check_status: row.cross_check_status || 'CROSS_MATCHED',
-            matched_outgoing_id: row.matched_outgoing_id || null,
-            source_inbox_id: sourceInboxId || row.id || null,
-            consumed_by: actorTag,
-            status: 'CONSUMED',
-            consumed_at: new Date().toISOString()
-        })
-        .select('id, status')
-        .maybeSingle();
-
-    if (consumeErr && consumeErr.code === '23505') {
-        return { alreadyConsumed: true };
-    }
-    if (consumeErr) throw consumeErr;
-    return { alreadyConsumed: false, row: inserted };
 }
 
 async function activateLinkedPendingLicense(targetCid, row) {
@@ -418,6 +337,7 @@ async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
     const txnId = normalizeTxnId(payload.txn_id || payload.trx_id || parsed.txn_id);
     const senderAccount = normalizePhone(payload.sender_account || parsed.sender_account);
     const amount = Number(payload.amount ?? parsed.amount);
+    const orderType = normalizeOrderType(payload.order_type || payload.request_type || 'New License');
 
     if (!txnId || !Number.isFinite(amount) || amount <= 0) {
         throw new Error('Valid txn_id এবং positive amount প্রয়োজন।');
@@ -425,6 +345,7 @@ async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
 
     const incoming = {
         company_id: String(targetCid),
+        order_type: orderType,
         mfs_channel: channel,
         sender_account: senderAccount,
         amount,
@@ -434,33 +355,17 @@ async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
         notes: String(payload.notes || '').slice(0, 300)
     };
 
-    const crossCheck = await crossCheckIncomingAgainstOutgoing(targetCid, incoming);
-    const rpcResult = await trySyncIncomingSmsRpc(targetCid, incoming, payload);
-    if (rpcResult?.cross_check_status) {
-        crossCheck.status = rpcResult.cross_check_status;
-        crossCheck.matched_outgoing_id = rpcResult.matched_outgoing_id ?? crossCheck.matched_outgoing_id;
-        crossCheck.outgoing_sms_created_at = rpcResult.outgoing_sms_created_at ?? null;
-    }
-
-    const pairRpc = await tryUpsertSmsPairRpc(targetCid, incoming, payload, Boolean(actor));
-    const isMatched = Boolean(
-        crossCheck.status === 'CROSS_MATCHED' ||
-        pairRpc?.auto_approved ||
-        pairRpc?.pair_status === 'AUTO_APPROVED'
-    );
-
+    const crossCheck = await crossCheckIncomingAgainstInbox(targetCid, incoming);
     const actorTag = actor?.composite_user_id || actor?.user_id || 'admin_auto_sms';
+
     const record = {
         ...incoming,
         expected_amount: crossCheck.expected_amount,
-        cross_check_status: isMatched ? 'CROSS_MATCHED' : crossCheck.status,
+        cross_check_status: crossCheck.status,
         cross_check_score: crossCheck.score,
         matched_outgoing_id: crossCheck.matched_outgoing_id,
-        outgoing_sms_created_at: crossCheck.outgoing_sms_created_at ?? null,
         stale_timestamp: crossCheck.stale_timestamp,
-        status: isMatched ? 'APPROVED' : 'PENDING',
-        decided_by: isMatched ? `auto:${actorTag}` : null,
-        decided_at: isMatched ? new Date().toISOString() : null,
+        status: 'wait_for_admin_approval',
         ingested_by: actorTag,
         updated_at: new Date().toISOString()
     };
@@ -473,17 +378,11 @@ async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
 
     if (error) throw error;
 
-    let activatedAccount = null;
-    if (isMatched) {
-        await consumePaymentIdempotent(targetCid, data, `auto:${actorTag}`, data.id);
-        activatedAccount = await activateLinkedPendingLicense(targetCid, data);
-    }
-
-    return { row: data, cross_check: crossCheck, auto_approved: isMatched, activated_account: activatedAccount };
+    return { row: data, cross_check: crossCheck, auto_approved: false, activated_account: null };
 }
 
 async function decideIncomingPaymentSms(targetCid, payload = {}, actor = null) {
-    const decision = String(payload.decision || '').trim() === 'Rejected' ? 'Rejected' : 'Approved';
+    const decision = normalizeDecision(payload.decision);
     const requestId = toPositiveInt(payload.id || payload.request_id);
     const txnId = normalizeTxnId(payload.txn_id || payload.trx_id);
 
@@ -495,19 +394,21 @@ async function decideIncomingPaymentSms(targetCid, payload = {}, actor = null) {
     const { data: row, error: fetchErr } = await query.single();
     if (fetchErr || !row) throw new Error('Incoming SMS রেকর্ড পাওয়া যায়নি।');
 
-    const actorTag = actor?.composite_user_id || actor?.user_id || 'admin';
-    let alreadyConsumed = false;
-    let activatedAccount = null;
+    const currentStatus = String(row.status || '').toUpperCase();
+    const alreadyConsumed = decision === 'Approved' && currentStatus === 'APPROVED';
 
-    if (decision === 'Approved') {
-        const consRes = await consumePaymentIdempotent(targetCid, row, actorTag, row.id);
-        alreadyConsumed = Boolean(consRes.alreadyConsumed);
+    const actorTag = actor?.composite_user_id || actor?.user_id || 'admin';
+    const orderType = normalizeOrderType(payload.order_type || row.order_type || 'New License');
+
+    let activatedAccount = null;
+    if (decision === 'Approved' && orderType === 'New License') {
         activatedAccount = await activateLinkedPendingLicense(targetCid, row);
     }
 
     const { data: updated, error: updErr } = await supabaseServer
         .from('mobile_banking_sms_inbox')
         .update({
+            order_type: orderType,
             status: decision === 'Approved' ? 'APPROVED' : 'REJECTED',
             decided_by: actorTag,
             decided_at: new Date().toISOString(),
@@ -611,10 +512,11 @@ export default async function handler(req, res) {
             }
 
             case 'decide_incoming_sms': {
+                const decision = normalizeDecision(srcPayload.decision);
                 const resDec = await decideIncomingPaymentSms(targetCid, srcPayload, actor);
                 return res.status(200).json({
                     success: true,
-                    decision: String(srcPayload.decision || 'Approved') === 'Rejected' ? 'Rejected' : 'Approved',
+                    decision,
                     already_consumed: resDec.alreadyConsumed,
                     activated_account: resDec.activatedAccount,
                     message: resDec.updated
