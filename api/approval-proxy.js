@@ -113,8 +113,8 @@ function verifySessionToken(token) {
 
 function normalizeRole(role) {
     const r = String(role || '').trim().toLowerCase();
-    if (r === 'superadmin' || r === 'super_admin') return 'SuperAdmin';
-    if (r === 'admin' || r === 'company_admin') return 'Admin';
+    if (['superadmin', 'super_admin', 'super-admin', 'root', 'owner'].includes(r)) return 'SuperAdmin';
+    if (['admin', 'company_admin', 'company-admin', 'administrator'].includes(r)) return 'Admin';
     return String(role || '').trim();
 }
 
@@ -144,7 +144,8 @@ function resolveCompanyScope(actor, requestedCompanyId, fallbackCompanyId = '101
 async function getAuthorizedAdmin(req, body, payload) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const token = bearerToken || String(body?.session_token || '').trim();
+    const headerSession = String(req.headers?.['x-sigma-session'] || '').trim();
+    const token = bearerToken || headerSession || String(body?.session_token || '').trim();
     if (!token) return { error: 'Unauthorized: Bearer authorization header required.' };
 
     const session = verifySessionToken(token);
@@ -187,7 +188,8 @@ async function getAuthorizedAdmin(req, body, payload) {
         return { error: 'Session expired. Please sign in again.' };
     }
 
-    return { account: { ...account, role: normalizeRole(account.role) } };
+    const resolvedRole = normalizeRole(account.role || role);
+    return { account: { ...account, role: resolvedRole } };
 }
 
 async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
@@ -540,7 +542,11 @@ export default async function handler(req, res) {
         const targetCid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
         const scopeCheck = assertAdminScope(actor, targetCid);
         if (!scopeCheck.ok) {
-            return res.status(scopeCheck.status).json({ success: false, message: scopeCheck.message });
+            return res.status(scopeCheck.status).json({
+                success: false,
+                message: scopeCheck.message,
+                actor_role: actor?.role || null
+            });
         }
 
         const isSuper = normalizeRole(actor.role) === 'SuperAdmin';
