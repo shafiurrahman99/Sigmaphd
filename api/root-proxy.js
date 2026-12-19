@@ -12,10 +12,10 @@ const supabaseServiceKey =
 const SESSION_SECRET = String(process.env.SESSION_SECRET || '').trim();
 
 if (!supabaseUrl || !supabaseServiceKey) {
-    console.error('[PROXY CONFIG CRITICAL]: Missing database URL or service role key.');
+    console.error('[ROOT-PROXY CONFIG CRITICAL]: Missing database URL or service role key.');
 }
 if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
-    console.error('[PROXY SECURITY CRITICAL]: SESSION_SECRET is missing or shorter than 32 characters.');
+    console.error('[ROOT-PROXY SECURITY CRITICAL]: SESSION_SECRET is missing or shorter than 32 characters.');
 }
 
 const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '', {
@@ -26,6 +26,18 @@ const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
 const ALLOW_MEMORY_RATE_LIMIT_FALLBACK =
     String(process.env.ALLOW_MEMORY_RATE_LIMIT_FALLBACK || 'true').toLowerCase() === 'true';
+
+const ORDER_TYPE_OPTIONS = [
+    { value: 'single', label: 'New License' },
+    { value: 'lot', label: 'Buy Lot' },
+    { value: 'validity', label: 'Buy Validity' }
+];
+
+const ORDER_TYPE_LABELS = {
+    single: 'New License',
+    lot: 'Buy Lot',
+    validity: 'Buy Validity'
+};
 
 const rateLimitStore = new Map();
 
@@ -152,6 +164,15 @@ function verifySessionToken(token) {
     }
 }
 
+function toSafeNumber(val, fallback = 0) {
+    const num = Number(val);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function roundMoney(val) {
+    return Number(toSafeNumber(val, 0).toFixed(2));
+}
+
 function getValidityExpiryMs(accountRow = {}) {
     if (accountRow.validity_expires_at) {
         const ts = new Date(accountRow.validity_expires_at).getTime();
@@ -252,17 +273,8 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
 }
 
 // ---------------------------------------------------------------------------
-// Credentials, Formatting & Pricing Rules
+// Credentials, Formatting & Inbox Reference
 // ---------------------------------------------------------------------------
-
-function toSafeNumber(val, fallback = 0) {
-    const num = Number(val);
-    return Number.isFinite(num) ? num : fallback;
-}
-
-function roundMoney(val) {
-    return Number(toSafeNumber(val, 0).toFixed(2));
-}
 
 function isTruthyActive(val) {
     if (val === false || val === 0) return false;
@@ -288,14 +300,29 @@ function normalizePhoneDigits(phone) {
 
 function normalizeOrderKind(payload = {}) {
     const raw = String(
-        payload.order_type || payload.request_type || payload.context_type || payload.flow || ''
+        payload.order_kind ||
+            payload.order_type ||
+            payload.request_type ||
+            payload.context_type ||
+            payload.flow ||
+            ''
     )
         .trim()
-        .toUpperCase();
-    if (['SINGLE', 'LICENSE', 'NEW_LICENSE', 'MFS_NEW_LICENSE', 'SINGLE_LICENSE'].includes(raw)) return 'single';
-    if (['LOT', 'BUY_LOT', 'BULK_LOT'].includes(raw)) return 'lot';
-    if (['VALIDITY', 'EXTENSION', 'BUY_VALIDITY', 'VALIDITY_EXTENSION'].includes(raw)) return 'validity';
+        .toLowerCase();
+
+    if (['single', 'new license', 'license', 'new_license', 'mfs_new_license', 'single_license'].includes(raw)) {
+        return 'single';
+    }
+    if (['lot', 'buy lot', 'buy_lot', 'bulk_lot'].includes(raw)) return 'lot';
+    if (['validity', 'buy validity', 'extension', 'buy_validity', 'validity_extension'].includes(raw)) {
+        return 'validity';
+    }
     return '';
+}
+
+function getOrderTypeLabel(orderKind = 'single') {
+    const key = String(orderKind || 'single').trim().toLowerCase();
+    return ORDER_TYPE_LABELS[key] || 'New License';
 }
 
 function computeFixedCouponCode(userId, fallbackMobile = '') {
@@ -397,6 +424,57 @@ async function safeSendEmail(fn, params, label) {
     }
 }
 
+async function recordSmsInboxReference({
+    companyId,
+    compositeUserId = null,
+    txnId,
+    orderKind = 'single',
+    senderAccount = null,
+    receiverAccount = null,
+    amount = 0,
+    expectedAmount = null,
+    ingestedBy = 'root-proxy.js',
+    notes = null
+}) {
+    const cleanTxn = String(txnId || '').trim().toUpperCase();
+    if (!cleanTxn) return;
+
+    const normalizedKind = ['single', 'lot', 'validity'].includes(String(orderKind || '').toLowerCase())
+        ? String(orderKind).toLowerCase()
+        : 'single';
+    const orderTypeLabel = getOrderTypeLabel(normalizedKind);
+
+    const { error } = await supabaseServer
+        .from('mobile_banking_sms_inbox')
+        .upsert(
+            [
+                {
+                    company_id: String(companyId || '101'),
+                    composite_user_id: compositeUserId,
+                    txn_id: cleanTxn,
+                    order_type: orderTypeLabel,
+                    sender_account: senderAccount,
+                    receiver_account: receiverAccount,
+                    amount: roundMoney(amount),
+                    expected_amount: expectedAmount != null ? roundMoney(expectedAmount) : null,
+                    status: 'wait_for_admin_approval',
+                    ingested_by: ingestedBy,
+                    notes: notes || orderTypeLabel,
+                    updated_at: new Date().toISOString()
+                }
+            ],
+            { onConflict: 'company_id,txn_id' }
+        );
+
+    if (error) {
+        console.warn('[SMS INBOX REF WARN]:', error.message || error);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pricing Rules & Wallet Deduction / Rollback
+// ---------------------------------------------------------------------------
+
 async function loadPricingRules(companyId = '101') {
     const cid = String(companyId || '101').trim() || '101';
     const { data, error } = await supabaseServer
@@ -485,6 +563,131 @@ function calculateSingleIdWithRules(pricing = {}) {
     return { quantity: 1, unitPrice, paymentRequired: false };
 }
 
+async function deductWalletBalanceAtomic({
+    companyId,
+    compositeUserId,
+    amount,
+    orderType,
+    referenceId
+}) {
+    const debitAmount = roundMoney(amount);
+    if (debitAmount <= 0) {
+        return { ok: true, skipped: true, debitedAmount: 0, previousBalance: null, newBalance: null };
+    }
+
+    try {
+        const { data, error } = await supabaseServer.rpc('deduct_wallet_balance_atomic', {
+            p_company_id: String(companyId || '101'),
+            p_composite_user_id: String(compositeUserId),
+            p_amount: debitAmount,
+            p_order_type: String(orderType || ''),
+            p_reference_id: String(referenceId || '')
+        });
+        if (!error && data) {
+            const row = Array.isArray(data) ? data[0] : data;
+            if (row && row.ok === false) {
+                return { ok: false, message: row.message || 'ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।' };
+            }
+            if (row && (row.ok === true || typeof row.new_balance !== 'undefined')) {
+                return {
+                    ok: true,
+                    debitedAmount: debitAmount,
+                    previousBalance: row.previous_balance ?? null,
+                    newBalance: roundMoney(row.new_balance ?? 0)
+                };
+            }
+        }
+    } catch (_) {
+        // Fallback to conditional update below
+    }
+
+    const { data: acc, error: fetchErr } = await supabaseServer
+        .from('accounts_master')
+        .select('id, wallet_balance')
+        .eq('company_id', String(companyId || '101'))
+        .eq('composite_user_id', String(compositeUserId))
+        .single();
+
+    if (fetchErr || !acc) {
+        return { ok: false, message: 'ওয়ালেট অ্যাকাউন্ট খুঁজে পাওয়া যায়নি।' };
+    }
+
+    const currentBalance = roundMoney(acc.wallet_balance);
+    if (currentBalance < debitAmount) {
+        return {
+            ok: false,
+            message: `ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই (প্রয়োজন: ${debitAmount}, আছে: ${currentBalance})।`
+        };
+    }
+
+    const nextBalance = roundMoney(currentBalance - debitAmount);
+    const { data: updated, error: updErr } = await supabaseServer
+        .from('accounts_master')
+        .update({ wallet_balance: nextBalance })
+        .eq('id', acc.id)
+        .eq('wallet_balance', acc.wallet_balance)
+        .select('wallet_balance')
+        .single();
+
+    if (updErr || !updated) {
+        return { ok: false, message: 'ওয়ালেট ব্যালেন্স আপডেট কনফ্লিক্ট হয়েছে। আবার চেষ্টা করুন।' };
+    }
+
+    return {
+        ok: true,
+        debitedAmount: debitAmount,
+        previousBalance: currentBalance,
+        newBalance: roundMoney(updated.wallet_balance)
+    };
+}
+
+async function refundWalletBalanceAtomic({
+    companyId,
+    compositeUserId,
+    amount,
+    orderType,
+    referenceId
+}) {
+    const refundAmount = roundMoney(amount);
+    if (refundAmount <= 0 || !compositeUserId) return false;
+
+    try {
+        const { data, error } = await supabaseServer.rpc('refund_wallet_balance_atomic', {
+            p_company_id: String(companyId || '101'),
+            p_composite_user_id: String(compositeUserId),
+            p_amount: refundAmount,
+            p_order_type: String(orderType || ''),
+            p_reference_id: String(referenceId || '')
+        });
+        if (!error && data) {
+            const row = Array.isArray(data) ? data[0] : data;
+            if (row && row.ok === true) return true;
+        }
+    } catch (_) {
+        // Fallback to direct restore below
+    }
+
+    try {
+        const { data: acc } = await supabaseServer
+            .from('accounts_master')
+            .select('id, wallet_balance')
+            .eq('company_id', String(companyId || '101'))
+            .eq('composite_user_id', String(compositeUserId))
+            .single();
+        if (!acc) return false;
+
+        const restored = roundMoney(toSafeNumber(acc.wallet_balance, 0) + refundAmount);
+        const { error } = await supabaseServer
+            .from('accounts_master')
+            .update({ wallet_balance: restored })
+            .eq('id', acc.id);
+        return !error;
+    } catch (err) {
+        console.error('[WALLET ROLLBACK ERROR]:', err);
+        return false;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Action Handlers
 // ---------------------------------------------------------------------------
@@ -493,7 +696,16 @@ async function handlePreviewLot(actor, srcPayload, fallbackCompanyId) {
     const cid = actor.company_id || fallbackCompanyId;
     const pricing = await loadPricingRules(cid);
     const summary = calculateLotWithRules(srcPayload.quantity, pricing);
-    return { status: 200, body: { success: true, pricing_config: pricing, payment_disabled: true, summary } };
+    return {
+        status: 200,
+        body: {
+            success: true,
+            order_type: 'Buy Lot',
+            order_type_options: ORDER_TYPE_OPTIONS,
+            pricing_config: pricing,
+            summary
+        }
+    };
 }
 
 async function handleBuyLot(req, body, srcPayload, actor, fallbackCompanyId) {
@@ -513,7 +725,27 @@ async function handleBuyLot(req, body, srcPayload, actor, fallbackCompanyId) {
         return { status: 400, body: { success: false, message: 'Lot ID প্রয়োজন।' } };
     }
 
+    const pricing = await loadPricingRules(cid);
+    const lotCalc = calculateLotWithRules(qty, pricing);
+    const totalAmount = roundMoney(lotCalc.quantity * lotCalc.unitPrice);
+
+    let walletDebited = false;
+    let insertedUserIds = [];
+
     try {
+        const debitRes = await deductWalletBalanceAtomic({
+            companyId: cid,
+            compositeUserId: compUserId,
+            amount: totalAmount,
+            orderType: 'Buy Lot',
+            referenceId: lotId
+        });
+        if (!debitRes.ok) {
+            await releaseIdempotencyKey(idemKey);
+            return { status: 400, body: { success: false, message: debitRes.message } };
+        }
+        walletDebited = !debitRes.skipped;
+
         const plainCredentials = [];
         const rows = Array.from({ length: qty }, (_, i) => {
             const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
@@ -528,7 +760,7 @@ async function handleBuyLot(req, body, srcPayload, actor, fallbackCompanyId) {
                 coupon_code: computeFixedCouponCode(generatedUserId),
                 role: 'User',
                 status: 'Lot_Pending',
-                request_type: 'Lot',
+                request_type: 'Buy Lot',
                 lot_id: lotId,
                 owner_id: compUserId,
                 upline_id: compUserId,
@@ -547,6 +779,20 @@ async function handleBuyLot(req, body, srcPayload, actor, fallbackCompanyId) {
         if (error) throw error;
 
         const finalSubAccounts = insertedRows || [];
+        insertedUserIds = finalSubAccounts.map((r) => r.user_id);
+
+        await recordSmsInboxReference({
+            companyId: cid,
+            compositeUserId: compUserId,
+            txnId: idemKey || lotId,
+            orderKind: 'lot',
+            receiverAccount: compUserId || null,
+            amount: totalAmount,
+            expectedAmount: totalAmount,
+            ingestedBy: 'buy_lot',
+            notes: `Buy Lot | lot_id=${lotId}, qty=${finalSubAccounts.length}, amount=${totalAmount}`
+        });
+
         const buyerMail = resolveVerifiedEmail(actor.buyer_email, srcPayload.buyer_email);
         await safeSendEmail(
             sendNewLotEmail,
@@ -558,15 +804,43 @@ async function handleBuyLot(req, body, srcPayload, actor, fallbackCompanyId) {
             status: 200,
             body: {
                 success: true,
-                payment_disabled: true,
-                message: 'Lot submitted for admin approval (payment logic removed).',
+                order_type: 'Buy Lot',
+                message: 'Buy Lot submitted for admin approval.',
+                wallet_deducted: walletDebited,
+                debited_amount: totalAmount,
+                wallet_balance: debitRes.newBalance,
                 created_count: finalSubAccounts.length,
                 data: finalSubAccounts
             }
         };
     } catch (txErr) {
+        if (insertedUserIds.length > 0) {
+            await supabaseServer
+                .from('accounts_master')
+                .delete()
+                .eq('company_id', cid)
+                .eq('lot_id', lotId)
+                .in('user_id', insertedUserIds);
+        }
+        const rolledBack = walletDebited
+            ? await refundWalletBalanceAtomic({
+                  companyId: cid,
+                  compositeUserId: compUserId,
+                  amount: totalAmount,
+                  orderType: 'Buy Lot',
+                  referenceId: lotId
+              })
+            : false;
         await releaseIdempotencyKey(idemKey);
-        return { status: 400, body: { success: false, message: txErr?.message || 'Lot তৈরি ব্যর্থ হয়েছে।' } };
+
+        return {
+            status: 400,
+            body: {
+                success: false,
+                rollback_applied: rolledBack,
+                message: txErr?.message || 'Buy Lot তৈরি ব্যর্থ হয়েছে; ওয়ালেট রোলব্যাক করা হয়েছে।'
+            }
+        };
     }
 }
 
@@ -574,7 +848,16 @@ async function handlePreviewSingleLicense(fallbackCompanyId) {
     const cid = String(fallbackCompanyId || '101');
     const pricing = await loadPricingRules(cid);
     const summary = calculateSingleIdWithRules(pricing);
-    return { status: 200, body: { success: true, pricing_config: pricing, payment_disabled: true, summary } };
+    return {
+        status: 200,
+        body: {
+            success: true,
+            order_type: 'New License',
+            order_type_options: ORDER_TYPE_OPTIONS,
+            pricing_config: pricing,
+            summary
+        }
+    };
 }
 
 async function handleRegisterNewLicense(req, body, srcPayload, actor, fallbackCompanyId) {
@@ -618,6 +901,18 @@ async function handleRegisterNewLicense(req, body, srcPayload, actor, fallbackCo
         if (rpcErr) throw rpcErr;
 
         const activated = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+        const compositeUserId = activated?.composite_user_id || `${cid}:${generatedUserId}`;
+
+        await recordSmsInboxReference({
+            companyId: cid,
+            compositeUserId,
+            txnId: idemKey || generatedUserId,
+            orderKind: 'single',
+            senderAccount: normalizePhoneDigits(mobile) || null,
+            ingestedBy: 'register_new_license',
+            notes: `New License | user_name=${activated?.user_name || generatedUserName}`
+        });
+
         const verifiedNewRecipient = resolveVerifiedEmail(email);
         const emailSent = await safeSendEmail(
             sendNewLicenseEmail,
@@ -634,12 +929,12 @@ async function handleRegisterNewLicense(req, body, srcPayload, actor, fallbackCo
             status: 200,
             body: {
                 success: true,
-                payment_disabled: true,
+                order_type: 'New License',
                 auto_activated: true,
                 email_sent: emailSent,
                 message: emailSent
-                    ? 'লাইসেন্স অ্যাক্টিভ হয়েছে এবং ইমেইলে আইডি-পাসওয়ার্ড পাঠানো হয়েছে।'
-                    : 'লাইসেন্স অ্যাক্টিভ হয়েছে।',
+                    ? 'New License অ্যাক্টিভ হয়েছে এবং ইমেইলে আইডি-পাসওয়ার্ড পাঠানো হয়েছে।'
+                    : 'New License অ্যাক্টিভ হয়েছে।',
                 data: activated,
                 processed_account: {
                     user_id: activated?.user_id || generatedUserId,
@@ -647,7 +942,7 @@ async function handleRegisterNewLicense(req, body, srcPayload, actor, fallbackCo
                     coupon_code: activated?.coupon_code || computeFixedCouponCode(generatedUserId, mobile),
                     status: activated?.status || 'Active',
                     validity_expires_at: activated?.validity_expires_at || null,
-                    request_type: 'Single'
+                    request_type: 'New License'
                 }
             }
         };
@@ -655,7 +950,7 @@ async function handleRegisterNewLicense(req, body, srcPayload, actor, fallbackCo
         await releaseIdempotencyKey(idemKey);
         return {
             status: 400,
-            body: { success: false, message: txErr?.message || 'নতুন লাইসেন্স অ্যাক্টিভেশন ব্যর্থ হয়েছে।' }
+            body: { success: false, message: txErr?.message || 'New License অ্যাক্টিভেশন ব্যর্থ হয়েছে।' }
         };
     }
 }
@@ -668,8 +963,9 @@ async function handlePreviewValidityCart(actor, srcPayload, fallbackCompanyId) {
         status: 200,
         body: {
             success: true,
+            order_type: 'Buy Validity',
+            order_type_options: ORDER_TYPE_OPTIONS,
             pricing_config: pricing,
-            payment_disabled: true,
             summary: {
                 ...summary,
                 pendingDays: Number(actor.pending_validity_days || 0),
@@ -696,10 +992,27 @@ async function handleBuyValidity(req, body, srcPayload, actor, fallbackCompanyId
         return { status: 400, body: { success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' } };
     }
 
+    const totalAmount = roundMoney((calc.totalDays / 30) * RATE_PER_MONTH);
     const prevPendingDays = Number(actor.pending_validity_days || 0);
     const prevApprovalStatus = actor.validity_approval_status || 'NONE';
 
+    let walletDebited = false;
+    let createdRequestId = null;
+
     try {
+        const debitRes = await deductWalletBalanceAtomic({
+            companyId: cid,
+            compositeUserId: compUserId,
+            amount: totalAmount,
+            orderType: 'Buy Validity',
+            referenceId: idemKey || `VAL_${compUserId}`
+        });
+        if (!debitRes.ok) {
+            await releaseIdempotencyKey(idemKey);
+            return { status: 400, body: { success: false, message: debitRes.message } };
+        }
+        walletDebited = !debitRes.skipped;
+
         const { data: reqRow, error: reqErr } = await supabaseServer
             .from('validity_extension_requests')
             .insert({
@@ -713,6 +1026,7 @@ async function handleBuyValidity(req, body, srcPayload, actor, fallbackCompanyId
             .select()
             .single();
         if (reqErr) throw reqErr;
+        createdRequestId = reqRow.id;
 
         const nextPendingDays = prevPendingDays + calc.totalDays;
         const { error: accErr } = await supabaseServer
@@ -721,11 +1035,26 @@ async function handleBuyValidity(req, body, srcPayload, actor, fallbackCompanyId
             .eq('id', actor.id);
         if (accErr) throw accErr;
 
+        await recordSmsInboxReference({
+            companyId: cid,
+            compositeUserId: compUserId,
+            txnId: idemKey || `VAL_${reqRow.id}`,
+            orderKind: 'validity',
+            receiverAccount: compUserId || null,
+            amount: totalAmount,
+            expectedAmount: totalAmount,
+            ingestedBy: 'buy_validity',
+            notes: `Buy Validity | validity_request_id=${reqRow.id}, days=${calc.totalDays}, amount=${totalAmount}`
+        });
+
         return {
             status: 200,
             body: {
                 success: true,
-                payment_disabled: true,
+                order_type: 'Buy Validity',
+                wallet_deducted: walletDebited,
+                debited_amount: totalAmount,
+                wallet_balance: debitRes.newBalance,
                 request: reqRow,
                 awaiting_validity_approval: true,
                 open_validity_modal: true,
@@ -734,14 +1063,32 @@ async function handleBuyValidity(req, body, srcPayload, actor, fallbackCompanyId
             }
         };
     } catch (txErr) {
+        if (createdRequestId != null) {
+            await supabaseServer.from('validity_extension_requests').delete().eq('id', createdRequestId);
+        }
         await supabaseServer
             .from('accounts_master')
             .update({ pending_validity_days: prevPendingDays, validity_approval_status: prevApprovalStatus })
             .eq('id', actor.id);
+
+        const rolledBack = walletDebited
+            ? await refundWalletBalanceAtomic({
+                  companyId: cid,
+                  compositeUserId: compUserId,
+                  amount: totalAmount,
+                  orderType: 'Buy Validity',
+                  referenceId: idemKey || `VAL_${createdRequestId || compUserId}`
+              })
+            : false;
+
         await releaseIdempotencyKey(idemKey);
         return {
             status: 400,
-            body: { success: false, message: txErr?.message || 'Validity extension ব্যর্থ হয়েছে।' }
+            body: {
+                success: false,
+                rollback_applied: rolledBack,
+                message: txErr?.message || 'Buy Validity ব্যর্থ হয়েছে; ওয়ালেট রোলব্যাক করা হয়েছে।'
+            }
         };
     }
 }
@@ -844,7 +1191,7 @@ export default async function handler(req, res) {
 
         return res.status(result.status).json(result.body);
     } catch (error) {
-        console.error('[PROXY ERROR]:', error);
+        console.error('[ROOT-PROXY ERROR]:', error);
         return res.status(500).json({ success: false, message: 'Internal server error.' });
     }
 }
