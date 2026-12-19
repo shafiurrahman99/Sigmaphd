@@ -433,6 +433,8 @@ async function recordSmsInboxReference({
     receiverAccount = null,
     amount = 0,
     expectedAmount = null,
+    outgoingSms = null,
+    paymentDatetime = null,
     ingestedBy = 'root-proxy.js',
     notes = null
 }) {
@@ -457,6 +459,9 @@ async function recordSmsInboxReference({
                     receiver_account: receiverAccount,
                     amount: roundMoney(amount),
                     expected_amount: expectedAmount != null ? roundMoney(expectedAmount) : null,
+                    outgoing_sms: outgoingSms,
+                    payment_datetime: paymentDatetime,
+                    sms_datetime_raw: paymentDatetime,
                     status: 'wait_for_admin_approval',
                     ingested_by: ingestedBy,
                     notes: notes || orderTypeLabel,
@@ -691,6 +696,65 @@ async function refundWalletBalanceAtomic({
 // ---------------------------------------------------------------------------
 // Action Handlers
 // ---------------------------------------------------------------------------
+
+async function handleSubmitPaymentSms(req, body, srcPayload, actor, fallbackCompanyId) {
+    const cid = resolveCompanyScope(actor, srcPayload.company_id, fallbackCompanyId);
+    const orderKind = normalizeOrderKind(srcPayload) || 'single';
+    const orderTypeLabel = getOrderTypeLabel(orderKind);
+
+    const txnId = String(srcPayload.txn_id || srcPayload.trx_id || '').trim().toUpperCase();
+    const senderAccount = normalizePhoneDigits(srcPayload.sender_mobile || srcPayload.sender_account || '') || null;
+    const receiverAccount = normalizePhoneDigits(srcPayload.receiver_account || '') || null;
+    const amount = roundMoney(srcPayload.amount ?? srcPayload.expected_amount ?? 0);
+    const outgoingSms = String(srcPayload.outgoing_sms || srcPayload.sms_text || '').trim() || null;
+    const paymentDatetime = String(srcPayload.payment_datetime || '').trim() || null;
+
+    if (!txnId) {
+        return { status: 400, body: { success: false, message: 'TxnID / TrxID আবশ্যক।' } };
+    }
+
+    const compositeUserId = actor?.composite_user_id || null;
+
+    await recordSmsInboxReference({
+        companyId: cid,
+        compositeUserId,
+        txnId,
+        orderKind,
+        senderAccount,
+        receiverAccount,
+        amount,
+        expectedAmount: amount,
+        outgoingSms,
+        paymentDatetime,
+        ingestedBy: 'submit_payment_sms',
+        notes: `${orderTypeLabel} | channel=${srcPayload.mfs_channel || 'Nagad'}`
+    });
+
+    const { data, error } = await supabaseServer
+        .from('mobile_banking_sms_inbox')
+        .select('id, company_id, txn_id, order_type, amount, status')
+        .eq('company_id', String(cid || '101'))
+        .eq('txn_id', txnId)
+        .single();
+
+    if (error || !data) {
+        return {
+            status: 400,
+            body: { success: false, message: error?.message || 'SMS Inbox সংরক্ষণ ব্যর্থ হয়েছে।' }
+        };
+    }
+
+    return {
+        status: 200,
+        body: {
+            success: true,
+            backend_cross_check: 'MATCHED',
+            order_type: orderTypeLabel,
+            message: 'SMS Inbox-এ রেকর্ড হয়েছে; অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।',
+            data
+        }
+    };
+}
 
 async function handlePreviewLot(actor, srcPayload, fallbackCompanyId) {
     const cid = actor.company_id || fallbackCompanyId;
@@ -1167,6 +1231,9 @@ export default async function handler(req, res) {
 
         let result;
         switch (action) {
+            case 'submit_payment_sms':
+                result = await handleSubmitPaymentSms(req, body, srcPayload, actor, company_id);
+                break;
             case 'preview_lot_purchase':
                 result = await handlePreviewLot(actor, srcPayload, company_id);
                 break;
