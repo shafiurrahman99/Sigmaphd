@@ -508,7 +508,7 @@
                     <h4 class="text-sm font-extrabold text-amber-300 flex items-center gap-2">
                         <i class="fa-solid fa-envelope-open-text"></i> Incoming Payment SMS Entry (DB Sync)
                     </h4>
-                    <p class="text-[10px] text-slate-400 font-mono">Company: <span id="smsModalCompanyBadge" class="text-emerald-400 font-bold">101</span> • Auto-Parse + Cross-Check</p>
+                    <p class="text-[10px] text-slate-400 font-mono">Company: <span id="smsModalCompanyBadge" class="text-emerald-400 font-bold">101</span> • Auto-Parse + Cross-Check (Unlimited Admin Sync)</p>
                 </div>
                 <button type="button" onclick="closeIncomingSmsModal()" class="text-slate-400 hover:text-white text-lg px-2 cursor-pointer">
                     <i class="fa-solid fa-xmark"></i>
@@ -697,7 +697,7 @@
                                 payload: { username, password, role: 'super_admin' }
                             })
                         });
-                        if (resp.status === 404) continue;
+                        if (resp.status === 404 || resp.status === 501) continue;
                         const json = await resp.json().catch(() => ({}));
                         const token = json?.session_token || json?.token || json?.data?.session_token || '';
                         if (resp.ok && json?.success !== false && token) {
@@ -722,6 +722,9 @@
                 headers.Authorization = `Bearer ${token}`;
                 headers['x-sigma-session'] = token;
             }
+            if (payload?.admin_sync) {
+                headers['x-sigma-admin-sync'] = '1';
+            }
             const resp = await fetch(endpoint, {
                 method: 'POST',
                 credentials: 'include',
@@ -736,7 +739,9 @@
                 if (resp.status === 401 || /bearer|unauthorized/i.test(errMsg)) {
                     document.getElementById('smsAuthTokenHelper')?.classList.remove('hidden');
                 }
-                throw new Error(errMsg);
+                const err = new Error(errMsg);
+                err.status = resp.status;
+                throw err;
             }
             return json;
         }
@@ -888,7 +893,8 @@
                 try {
                     res = await callApprovalProxy('ingest_incoming_payment_sms', payload, activeApprovalCompanyId);
                 } catch (err) {
-                    if (/bearer|unauthorized/i.test(err.message || '')) throw err;
+                    const shouldFallback = err?.status === 404 || err?.status === 501;
+                    if (!shouldFallback) throw err;
                     res = await callRootProxy('submit_payment_sms', payload, activeApprovalCompanyId);
                 }
 
@@ -917,7 +923,7 @@
             const tbody = document.getElementById('incomingSmsInboxTableBody');
             if (!tbody) return;
             try {
-                const res = await callApprovalProxy('fetch_incoming_sms_inbox', { company_id: activeApprovalCompanyId }, activeApprovalCompanyId);
+                const res = await callApprovalProxy('fetch_incoming_sms_inbox', { company_id: activeApprovalCompanyId, admin_sync: true }, activeApprovalCompanyId);
                 incomingSmsInboxList = Array.isArray(res?.messages) ? res.messages : (Array.isArray(res?.inbox) ? res.inbox : []);
             } catch (_) {
                 incomingSmsInboxList = [];
@@ -958,7 +964,8 @@
                     id: row.id,
                     txn_id: row.txn_id || row.trx_id,
                     decision,
-                    company_id: activeApprovalCompanyId
+                    company_id: activeApprovalCompanyId,
+                    admin_sync: true
                 }, activeApprovalCompanyId);
                 setApprovalBanner(`SMS ${row.txn_id || ''} → ${decision}`, 'success');
                 await loadIncomingSmsInbox();
@@ -994,7 +1001,7 @@
 
         async function loadValidityAndLicenseApprovals() {
             try {
-                const res = await callApprovalProxy('fetch_pending_approvals', { company_id: activeApprovalCompanyId }, activeApprovalCompanyId);
+                const res = await callApprovalProxy('fetch_pending_approvals', { company_id: activeApprovalCompanyId, admin_sync: true }, activeApprovalCompanyId);
                 licenseApprovalsList = res?.pending_licenses || [];
                 validityApprovalsList = res?.pending_validity || [];
                 lotApprovalsList = res?.pending_lots || [];
@@ -1016,7 +1023,7 @@
 
         async function loadCompanyAccountsOverview() {
             try {
-                const res = await callApprovalProxy('fetch_supervisors_and_accounts', { company_id: activeApprovalCompanyId }, activeApprovalCompanyId);
+                const res = await callApprovalProxy('fetch_supervisors_and_accounts', { company_id: activeApprovalCompanyId, admin_sync: true }, activeApprovalCompanyId);
                 companyAccountsList = Array.isArray(res?.accounts) ? res.accounts : [];
             } catch (_) {
                 companyAccountsList = [];
@@ -1030,7 +1037,7 @@
             const box = document.getElementById('workspaceChatMessagesBox');
             if (!box) return;
             try {
-                const json = await callRootProxy('fetch_chats', { channel }, activeApprovalCompanyId);
+                const json = await callRootProxy('fetch_chats', { channel, admin_sync: true }, activeApprovalCompanyId);
                 activeWorkspaceChatHistory = Array.isArray(json?.messages) ? json.messages : [];
                 box.innerHTML = activeWorkspaceChatHistory.length
                     ? activeWorkspaceChatHistory.map((m) => `<div class="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2"><div class="text-[10px] text-emerald-400 font-mono font-bold">${escapeHtml(m.sender_name || 'Member')}</div><div class="text-xs">${escapeHtml(m.message || '')}</div></div>`).join('')
@@ -1046,7 +1053,7 @@
             const msg = sanitizeText(input?.value || '', 500);
             if (!msg) return;
             try {
-                await callRootProxy('send_chat', { channel: activeWorkspaceChatChannel, sender_name: 'super_admin', sender_role: 'Admin', message: msg }, activeApprovalCompanyId);
+                await callRootProxy('send_chat', { channel: activeWorkspaceChatChannel, sender_name: 'super_admin', sender_role: 'Admin', message: msg, admin_sync: true }, activeApprovalCompanyId);
                 if (input) input.value = '';
                 await loadWorkspaceChatHistory(activeWorkspaceChatChannel);
             } catch (_) {}
