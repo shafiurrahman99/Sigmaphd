@@ -1,8 +1,16 @@
 case 'submit_payment_sms': {
-    const cid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
+    const cid = String(resolveCompanyScope(actor, srcPayload.company_id, company_id));
     const targetCompUserId = actor?.composite_user_id || srcPayload.composite_user_id || null;
+
+    // TODO: Replace with server-side order/plan/lot/validity lookup
+    const serverComputedAmount = await resolveServerExpectedAmount({
+        supabaseServer,
+        companyId: cid,
+        compositeUserId: targetCompUserId,
+        payload: srcPayload
+    });
     const expectedAmount = roundMoney(
-        Number(srcPayload.net_payable ?? srcPayload.amount ?? 0)
+        Number(serverComputedAmount ?? srcPayload.net_payable ?? srcPayload.amount ?? 0)
     );
 
     if (!(expectedAmount > 0)) {
@@ -16,22 +24,29 @@ case 'submit_payment_sms': {
     const outgoingSms = String(srcPayload.outgoing_sms || '').trim();
     const incomingSms = String(srcPayload.incoming_sms || '').trim();
     const crossCheck = crossCheckSmsPair(outgoingSms, incomingSms, expectedAmount);
-    const merged = crossCheck.merged_fields;
+    const merged = crossCheck.merged_fields || {};
 
-    // Trusted webhook/forwarder signature flag (never trust client boolean alone)
-    const sourceTrusted = Boolean(srcPayload._verified_receiver_webhook === true);
+    // Never trust client-supplied _verified_receiver_webhook boolean
+    const sourceTrusted = Boolean(req.headers['x-sigma-webhook-verified'] === '1' && srcPayload._verified_receiver_webhook === true);
+
+    const normalizedTxn = normalizeTxnId(merged.txn_id || srcPayload.txn_id || srcPayload.trx_id || '');
+    const normalizedSender = normalizePhone(merged.sender_account || srcPayload.sender_account || '');
+    const normalizedReceiver = normalizePhone(merged.receiver_account || srcPayload.receiver_account || '');
+    const normalizedAmount = roundMoney(Number(merged.amount ?? expectedAmount));
+    const mfsChannel = detectMfsChannel(`${outgoingSms} ${incomingSms}`, srcPayload.mfs_channel || merged.channel);
 
     const mfsInfo = await consumeMobileBankingSmsPayment({
         supabaseServer,
         payload: {
             ...srcPayload,
+            mfs_channel: mfsChannel,
             outgoing_sms: outgoingSms,
             incoming_sms: incomingSms,
-            sender_account: merged.sender_account || srcPayload.sender_account || '',
-            receiver_account: merged.receiver_account || srcPayload.receiver_account || '',
-            txn_id: merged.txn_id || srcPayload.txn_id || '',
-            amount: merged.amount ?? expectedAmount,
-            sms_datetime_raw: merged.datetime || '',
+            sender_account: normalizedSender,
+            receiver_account: normalizedReceiver,
+            txn_id: normalizedTxn,
+            amount: normalizedAmount,
+            sms_datetime_raw: merged.datetime || srcPayload.payment_datetime || '',
             cross_check_status: crossCheck.status,
             cross_check_score: crossCheck.score
         },
@@ -40,38 +55,59 @@ case 'submit_payment_sms': {
         compositeUserId: targetCompUserId
     });
 
-    if (!mfsInfo.verified) {
+    if (!mfsInfo?.verified) {
         return res.status(400).json({
             ok: false,
             success: false,
             cross_check: crossCheck,
-            message: mfsInfo.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
+            message: mfsInfo?.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
         });
     }
 
-    const effectiveTxnId = String(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '').trim().toUpperCase();
+    const effectiveTxnId = normalizeTxnId(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '');
     const effectiveStatus = sourceTrusted && crossCheck.status === 'CROSS_MATCHED'
         ? 'verified'
         : 'wait_for_admin_approval';
 
-    // Save parsed columns (without balance) for audit & cross-check
     if (effectiveTxnId) {
+        // 1) Record outgoing submission so approval-proxy cross-check can match it
+        const { error: subErr } = await supabaseServer
+            .from('payment_submissions')
+            .upsert([{
+                company_id: cid,
+                composite_user_id: targetCompUserId,
+                mfs_channel: mfsChannel,
+                sender_account: normalizedSender || null,
+                receiver_account: normalizedReceiver || null,
+                amount: normalizedAmount,
+                txn_id: effectiveTxnId,
+                status: effectiveStatus
+            }], { onConflict: 'company_id,txn_id' });
+
+        if (subErr) {
+            console.warn('[PAYMENT SUBMISSION UPSERT WARNING]:', subErr.message || subErr);
+        }
+
+        // 2) Tenant-scoped inbox audit record
         const { error: inboxErr } = await supabaseServer
             .from('mobile_banking_sms_inbox')
             .upsert([{
                 company_id: cid,
                 composite_user_id: targetCompUserId,
-                sender_account: merged.sender_account || null,
-                receiver_account: merged.receiver_account || null,
+                mfs_channel: mfsChannel,
+                sender_account: normalizedSender || null,
+                receiver_account: normalizedReceiver || null,
                 txn_id: effectiveTxnId,
-                amount: merged.amount ?? expectedAmount,
-                sms_datetime_raw: merged.datetime || null,
+                amount: normalizedAmount,
+                expected_amount: expectedAmount,
+                sms_datetime_raw: merged.datetime || srcPayload.payment_datetime || null,
                 outgoing_sms: outgoingSms || null,
                 incoming_sms: incomingSms || null,
                 cross_check_status: crossCheck.status,
+                cross_check_score: crossCheck.score ?? 0,
                 source_trusted: sourceTrusted,
                 status: effectiveStatus
-            }], { onConflict: 'txn_id' });
+            }], { onConflict: 'company_id,txn_id' });
 
         if (inboxErr) {
             console.warn('[SMS INBOX UPSERT WARNING]:', inboxErr.message || inboxErr);
@@ -86,7 +122,7 @@ case 'submit_payment_sms': {
         trx_id: effectiveTxnId,
         status: effectiveStatus,
         cross_check: crossCheck,
-        parsed: merged,
+        parsed: { ...merged, txn_id: effectiveTxnId, sender_account: normalizedSender, receiver_account: normalizedReceiver },
         message: effectiveStatus === 'verified'
             ? 'Mobile Banking SMS ক্রস-চেক ও ভেরিফাই সম্পন্ন হয়েছে।'
             : 'Mobile Banking SMS সাবমিট হয়েছে — Wait for Admin Approval।',
