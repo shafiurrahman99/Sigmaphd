@@ -28,6 +28,7 @@ const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '',
 const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
 const MAX_CHAT_LENGTH = 1000;
+const SMS_STALE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ALLOWED_CHAT_CHANNELS = new Set(['Public_Forum', 'Support_Forum']);
 const ALLOW_MEMORY_RATE_LIMIT_FALLBACK = String(process.env.ALLOW_MEMORY_RATE_LIMIT_FALLBACK || 'false').toLowerCase() === 'true';
 
@@ -126,11 +127,7 @@ function hashPassword(plainPassword) {
 function verifyPassword(plainPassword, storedPassword) {
     const plain = String(plainPassword ?? '');
     const stored = String(storedPassword ?? '').trim();
-    if (!plain || !stored) return false;
-
-    if (!stored.startsWith('scrypt:')) {
-        return false;
-    }
+    if (!plain || !stored || !stored.startsWith('scrypt:')) return false;
 
     const parts = stored.split(':');
     if (parts.length !== 3) return false;
@@ -178,13 +175,9 @@ async function safeSendEmail(fn, params, label) {
 
 function resolveVerifiedEmail(primaryEmail, fallbackEmail = '') {
     const cleanPrimary = String(primaryEmail || '').trim();
-    if (cleanPrimary && isValidEmailFormat(cleanPrimary)) {
-        return cleanPrimary;
-    }
+    if (cleanPrimary && isValidEmailFormat(cleanPrimary)) return cleanPrimary;
     const cleanFallback = String(fallbackEmail || '').trim();
-    if (cleanFallback && isValidEmailFormat(cleanFallback)) {
-        return cleanFallback;
-    }
+    if (cleanFallback && isValidEmailFormat(cleanFallback)) return cleanFallback;
     return '';
 }
 
@@ -273,13 +266,22 @@ function isStrongPassword8(pw) {
 
 function normalizePhoneDigits(phone) {
     const digits = String(phone ?? '').replace(/\D/g, '');
-    if (digits.startsWith('880') && digits.length > 10) {
-        return digits.slice(3);
-    }
-    if (digits.startsWith('0') && digits.length === 11) {
-        return digits.slice(1);
-    }
+    if (digits.startsWith('880') && digits.length > 10) return digits.slice(3);
+    if (digits.startsWith('0') && digits.length === 11) return digits.slice(1);
     return digits;
+}
+
+function parseSmsDateTimeMs(dateStr = '', timeStr = '') {
+    const m = String(dateStr || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!m) return null;
+    const day = parseInt(m[1], 10);
+    const month = parseInt(m[2], 10) - 1;
+    const year = parseInt(m[3], 10);
+    const tm = String(timeStr || '00:00').match(/^(\d{1,2}):(\d{2})$/);
+    const hour = tm ? parseInt(tm[1], 10) : 0;
+    const minute = tm ? parseInt(tm[2], 10) : 0;
+    const ts = new Date(year, month, day, hour, minute, 0).getTime();
+    return Number.isNaN(ts) ? null : ts;
 }
 
 function parseMobileBankingSms(smsText = '') {
@@ -288,7 +290,6 @@ function parseMobileBankingSms(smsText = '') {
 
     const receivedMatch = text.match(/received\s+from\s+['"]?([0-9+\-\s]{7,20})/i);
     const paymentToMatch = text.match(/payment\s+to\s+['"]?([0-9+\-\s]{7,20})/i);
-
     const amountMatch = text.match(/amount\s*[:\-]?\s*(?:tk|bdt)?\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
     const txnMatch = text.match(/(?:txnid|trxid|txn\s*id|trx\s*id)\s*[:\-]?\s*([A-Z0-9_-]+)/i);
     const dtMatch = text.match(/(\d{1,2}\/\d{1,2}\/\d{4})\s+(\d{1,2}:\d{2})/);
@@ -309,6 +310,8 @@ function parseMobileBankingSms(smsText = '') {
     const txnId = txnMatch ? txnMatch[1].trim().toUpperCase() : '';
     const dateStr = dtMatch ? dtMatch[1] : '';
     const timeStr = dtMatch ? dtMatch[2] : '';
+    const dtMs = parseSmsDateTimeMs(dateStr, timeStr);
+    const staleTimestamp = dtMs !== null ? (Date.now() - dtMs > SMS_STALE_WINDOW_MS) : true;
 
     return {
         direction,
@@ -319,6 +322,7 @@ function parseMobileBankingSms(smsText = '') {
         date: dateStr,
         time: timeStr,
         datetime: dateStr && timeStr ? `${dateStr} ${timeStr}` : '',
+        stale_timestamp: staleTimestamp,
         valid: Boolean(direction !== 'unknown' && amount && txnId)
     };
 }
@@ -326,6 +330,12 @@ function parseMobileBankingSms(smsText = '') {
 function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expectedAmount = null) {
     const outParsed = parseMobileBankingSms(senderSmsText);
     const inParsed = parseMobileBankingSms(receiverSmsText);
+
+    const receiverMatch = Boolean(
+        outParsed.receiver_account &&
+        inParsed.receiver_account &&
+        outParsed.receiver_account === inParsed.receiver_account
+    );
 
     const checks = {
         direction_ok: outParsed.direction === 'outgoing' && inParsed.direction === 'incoming',
@@ -340,6 +350,7 @@ function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expectedAmo
             (inParsed.amount !== null && roundMoney(inParsed.amount) === roundMoney(expectedAmount))
     };
 
+    const staleTimestamp = Boolean(outParsed.stale_timestamp || inParsed.stale_timestamp);
     const score = Object.values(checks).filter(Boolean).length;
     const status =
         checks.direction_ok && checks.txn_match && checks.amount_match && checks.expected_amount_match
@@ -349,6 +360,8 @@ function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expectedAmo
     return {
         status,
         score,
+        receiver_match: receiverMatch,
+        stale_timestamp: staleTimestamp,
         checks,
         merged_fields: {
             sender_account: inParsed.sender_account || outParsed.sender_account || '',
@@ -468,7 +481,8 @@ async function processMobileBankingFlow({
             amount: merged.amount ?? expectedAmount,
             sms_datetime_raw: merged.datetime || '',
             cross_check_status: crossCheck.status,
-            cross_check_score: crossCheck.score
+            cross_check_score: crossCheck.score,
+            stale_timestamp: crossCheck.stale_timestamp
         },
         expectedAmount,
         companyId,
@@ -485,9 +499,13 @@ async function processMobileBankingFlow({
     const atomicConsumed = Boolean(mfsInfo.consumed ?? mfsInfo.atomic_consumed ?? true);
     const effectiveTxnId = String(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '').trim().toUpperCase();
     const sourceTrusted = Boolean(reqHeaders['x-sigma-webhook-verified'] === '1');
-    const effectiveStatus = sourceTrusted && crossCheck.status === 'CROSS_MATCHED' && atomicConsumed
-        ? 'verified'
-        : 'wait_for_admin_approval';
+    const effectiveStatus =
+        sourceTrusted &&
+        crossCheck.status === 'CROSS_MATCHED' &&
+        !crossCheck.stale_timestamp &&
+        atomicConsumed
+            ? 'verified'
+            : 'wait_for_admin_approval';
 
     if (effectiveTxnId) {
         const { error: inboxErr } = await supabaseServer
@@ -570,12 +588,8 @@ function assertAdminScope(actor, requestedCompanyId) {
     if (role !== 'SuperAdmin') {
         const actorCid = String(actor.company_id || '').trim();
         const reqCid = String(requestedCompanyId || '').trim();
-        if (!actorCid) {
-            return { ok: false, status: 403, message: 'Forbidden: Missing company scope.' };
-        }
-        if (reqCid && actorCid !== reqCid) {
-            return { ok: false, status: 403, message: 'Forbidden: Company scope mismatch.' };
-        }
+        if (!actorCid) return { ok: false, status: 403, message: 'Forbidden: Missing company scope.' };
+        if (reqCid && actorCid !== reqCid) return { ok: false, status: 403, message: 'Forbidden: Company scope mismatch.' };
     }
     return { ok: true };
 }
@@ -585,9 +599,7 @@ function resolveCompanyScope(actor, requestedCompanyId, fallbackCompanyId = '101
     const reqCid = String(requestedCompanyId || '').trim();
     const fbCid = String(fallbackCompanyId || '101').trim() || '101';
 
-    if (actor?.role === 'SuperAdmin') {
-        return reqCid || actorCid || fbCid;
-    }
+    if (actor?.role === 'SuperAdmin') return reqCid || actorCid || fbCid;
     return actorCid || reqCid || fbCid;
 }
 
@@ -618,13 +630,7 @@ function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = [])
             : 'Unknown';
 
         if (!buckets.has(period)) {
-            buckets.set(period, {
-                period,
-                total_income: 0,
-                total_expense: 0,
-                total_invest: 0,
-                net_surplus: 0
-            });
+            buckets.set(period, { period, total_income: 0, total_expense: 0, total_invest: 0, net_surplus: 0 });
         }
         return buckets.get(period);
     };
@@ -635,16 +641,12 @@ function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = [])
         const amt = toSafeNumber(row.income_expense_amount ?? row.amount ?? 0, 0);
         const b = getBucket(row.income_expense_date || row.entry_date || row.date);
 
-        if (type === 'income') {
-            b.total_income += amt;
-        } else if (type === 'incomededuction') {
-            b.total_income -= amt;
-        } else if (type === 'expense' && status === 'paid') {
+        if (type === 'income') b.total_income += amt;
+        else if (type === 'incomededuction') b.total_income -= amt;
+        else if (type === 'expense' && status === 'paid') {
             if (row.id != null) seenExpenseIds.add(String(row.id));
             b.total_expense += amt;
-        } else if (type === 'invest') {
-            b.total_invest += amt;
-        }
+        } else if (type === 'invest') b.total_invest += amt;
     }
 
     for (const exp of (Array.isArray(dailyExpenseRows) ? dailyExpenseRows : [])) {
@@ -659,25 +661,17 @@ function buildProxyMonthlySummary(incomeExpenseRows = [], dailyExpenseRows = [])
 
     return Array.from(buckets.values())
         .sort((a, b) => b.period.localeCompare(a.period))
-        .map((b) => {
-            const totalIncome = roundMoney(b.total_income);
-            const totalExpense = roundMoney(b.total_expense);
-            const totalInvest = roundMoney(b.total_invest);
-            const netSurplus = roundMoney(totalIncome - totalExpense + totalInvest);
-            return {
-                period: b.period,
-                total_income: totalIncome,
-                total_expense: totalExpense,
-                total_invest: totalInvest,
-                net_surplus: netSurplus
-            };
-        });
+        .map((b) => ({
+            period: b.period,
+            total_income: roundMoney(b.total_income),
+            total_expense: roundMoney(b.total_expense),
+            total_invest: roundMoney(b.total_invest),
+            net_surplus: roundMoney(b.total_income - b.total_expense + b.total_invest)
+        }));
 }
 
 async function fetchMonthlySummaryWithFallback(compositeUserId, incExpRows = [], marketExpRows = []) {
-    const { data, error } = await supabaseServer.rpc('get_monthly_summary', {
-        p_composite_user_id: compositeUserId
-    });
+    const { data, error } = await supabaseServer.rpc('get_monthly_summary', { p_composite_user_id: compositeUserId });
     if (!error && Array.isArray(data)) {
         return data.map((row) => ({
             period: String(row.period || 'Unknown'),
@@ -698,9 +692,7 @@ function getValidityExpiryMs(accountRow = {}) {
     if (accountRow.activated_at) {
         const baseTs = new Date(accountRow.activated_at).getTime();
         const days = toSafeNumber(accountRow.validity_days, 0);
-        if (!Number.isNaN(baseTs) && days > 0) {
-            return baseTs + days * 24 * 60 * 60 * 1000;
-        }
+        if (!Number.isNaN(baseTs) && days > 0) return baseTs + days * 24 * 60 * 60 * 1000;
     }
     return 0;
 }
@@ -736,13 +728,7 @@ async function loadPricingRules(companyId = '101') {
         .order('target_value', { ascending: true });
 
     if (error || !Array.isArray(data)) {
-        return {
-            vatPct: 0,
-            calcMode: 'AFTER_WALLET',
-            validityRules: [],
-            lotRules: [],
-            singleRule: null
-        };
+        return { vatPct: 0, calcMode: 'AFTER_WALLET', validityRules: [], lotRules: [], singleRule: null };
     }
 
     const rows = data.filter((r) => isTruthyActive(r.is_active));
@@ -795,15 +781,7 @@ function finalizePricingTotals(subtotalRaw, pricing = {}, useCouponWallet = fals
     const vatAmount = roundMoney((afterWalletAmount * vatPct) / 100);
     const payableAmount = roundMoney(afterWalletAmount + vatAmount);
 
-    return {
-        subtotal,
-        walletDeducted,
-        afterWalletAmount,
-        vatPct,
-        vatAmount,
-        payableAmount,
-        calcMode: 'AFTER_WALLET'
-    };
+    return { subtotal, walletDeducted, afterWalletAmount, vatPct, vatAmount, payableAmount, calcMode: 'AFTER_WALLET' };
 }
 
 function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWallet = false, walletBalance = 0) {
@@ -830,16 +808,9 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
         const unitDays = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : months * 30;
         const days = unitDays * qty;
 
-        const matchedRule =
-            ruleMap.get(unitDays) ||
-            ruleMap.get(months * 30) ||
-            ruleMap.get(days) ||
-            null;
-
+        const matchedRule = ruleMap.get(unitDays) || ruleMap.get(months * 30) || ruleMap.get(days) || null;
         const discountPct = matchedRule ? matchedRule.discountPct : 0;
-        const unitBase = matchedRule && matchedRule.baseAmount > 0
-            ? matchedRule.baseAmount
-            : (unitDays / 30) * RATE_PER_MONTH;
+        const unitBase = matchedRule && matchedRule.baseAmount > 0 ? matchedRule.baseAmount : (unitDays / 30) * RATE_PER_MONTH;
 
         const itemBase = roundMoney(unitBase * qty);
         const itemDiscount = roundMoney((itemBase * discountPct) / 100);
@@ -863,27 +834,15 @@ function calculateValidityWithRules(cartItems = [], pricing = {}, useCouponWalle
 
     const cleanBaseTotal = roundMoney(baseTotal);
     const cleanDiscountTotal = roundMoney(discountTotal);
-    const totals = finalizePricingTotals(
-        Math.max(0, cleanBaseTotal - cleanDiscountTotal),
-        pricing,
-        useCouponWallet,
-        walletBalance
-    );
+    const totals = finalizePricingTotals(Math.max(0, cleanBaseTotal - cleanDiscountTotal), pricing, useCouponWallet, walletBalance);
 
-    return {
-        items,
-        totalDays,
-        baseTotal: cleanBaseTotal,
-        discountTotal: cleanDiscountTotal,
-        ...totals
-    };
+    return { items, totalDays, baseTotal: cleanBaseTotal, discountTotal: cleanDiscountTotal, ...totals };
 }
 
 function calculateLotWithRules(quantity = 10, pricing = {}, useCouponWallet = false, walletBalance = 0) {
     const parsedQty = parseInt(quantity, 10);
     const qty = Math.min(2000, Math.max(1, Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1));
-    const sortedSlabs = [...(pricing.lotRules || [])]
-        .sort((a, b) => toSafeNumber(b.target_value, 0) - toSafeNumber(a.target_value, 0));
+    const sortedSlabs = [...(pricing.lotRules || [])].sort((a, b) => toSafeNumber(b.target_value, 0) - toSafeNumber(a.target_value, 0));
     const matchedSlab = sortedSlabs.find((s) => qty >= toSafeNumber(s.target_value, 0)) || null;
 
     const discountPct = matchedSlab ? Math.min(100, Math.max(0, toSafeNumber(matchedSlab.rate_pct, 0))) : 0;
@@ -892,21 +851,9 @@ function calculateLotWithRules(quantity = 10, pricing = {}, useCouponWallet = fa
 
     const baseTotal = roundMoney(qty * unitPrice);
     const discountTotal = roundMoney((baseTotal * discountPct) / 100);
-    const totals = finalizePricingTotals(
-        Math.max(0, baseTotal - discountTotal),
-        pricing,
-        useCouponWallet,
-        walletBalance
-    );
+    const totals = finalizePricingTotals(Math.max(0, baseTotal - discountTotal), pricing, useCouponWallet, walletBalance);
 
-    return {
-        quantity: qty,
-        unitPrice,
-        discountPct,
-        baseTotal,
-        discountTotal,
-        ...totals
-    };
+    return { quantity: qty, unitPrice, discountPct, baseTotal, discountTotal, ...totals };
 }
 
 function calculateSingleIdWithRules(pricing = {}, useCouponWallet = false, walletBalance = 0) {
@@ -917,21 +864,9 @@ function calculateSingleIdWithRules(pricing = {}, useCouponWallet = false, walle
 
     const baseTotal = roundMoney(unitPrice);
     const discountTotal = roundMoney((baseTotal * discountPct) / 100);
-    const totals = finalizePricingTotals(
-        Math.max(0, baseTotal - discountTotal),
-        pricing,
-        useCouponWallet,
-        walletBalance
-    );
+    const totals = finalizePricingTotals(Math.max(0, baseTotal - discountTotal), pricing, useCouponWallet, walletBalance);
 
-    return {
-        quantity: 1,
-        unitPrice,
-        discountPct,
-        baseTotal,
-        discountTotal,
-        ...totals
-    };
+    return { quantity: 1, unitPrice, discountPct, baseTotal, discountTotal, ...totals };
 }
 
 function extractDeleteIds(body, payload) {
@@ -954,18 +889,12 @@ async function approveSingleLicenseRequest(payload = {}, scopedCompanyId = null,
     const decision = String(payload.decision || 'Approved').trim() === 'Rejected' ? 'Rejected' : 'Approved';
 
     let query = supabaseServer.from('accounts_master').select('*');
-    if (requestId) {
-        query = query.eq('id', requestId);
-    } else if (compUserId) {
-        query = query.eq('composite_user_id', compUserId);
-    } else {
-        throw new Error('request_id অথবা composite_user_id প্রয়োজন।');
-    }
+    if (requestId) query = query.eq('id', requestId);
+    else if (compUserId) query = query.eq('composite_user_id', compUserId);
+    else throw new Error('request_id অথবা composite_user_id প্রয়োজন।');
 
     const { data: targetAcc, error: fetchErr } = await query.single();
-    if (fetchErr || !targetAcc) {
-        throw new Error('পেন্ডিং লাইসেন্স অ্যাকাউন্ট খুঁজে পাওয়া যায়নি।');
-    }
+    if (fetchErr || !targetAcc) throw new Error('পেন্ডিং লাইসেন্স অ্যাকাউন্ট খুঁজে পাওয়া যায়নি।');
 
     if (!isSuperAdmin && scopedCompanyId && String(targetAcc.company_id || '').trim() !== String(scopedCompanyId).trim()) {
         throw new Error('Forbidden: Target account belongs to another company.');
@@ -973,11 +902,7 @@ async function approveSingleLicenseRequest(payload = {}, scopedCompanyId = null,
 
     if (decision === 'Rejected') {
         const { data: rejectedRow, error: rejErr } = await supabaseServer
-            .from('accounts_master')
-            .update({ status: 'Rejected' })
-            .eq('id', targetAcc.id)
-            .select()
-            .single();
+            .from('accounts_master').update({ status: 'Rejected' }).eq('id', targetAcc.id).select().single();
         if (rejErr) throw rejErr;
         return rejectedRow;
     }
@@ -997,9 +922,7 @@ async function approveSingleLicenseRequest(payload = {}, scopedCompanyId = null,
             validity_expires_at: expiresAtIso,
             validity_approval_status: 'Approved'
         })
-        .eq('id', targetAcc.id)
-        .select()
-        .single();
+        .eq('id', targetAcc.id).select().single();
 
     if (updErr) throw updErr;
     return approvedRow;
@@ -1007,33 +930,21 @@ async function approveSingleLicenseRequest(payload = {}, scopedCompanyId = null,
 
 async function applyValidityExtensionDirect(requestId, scopedCompanyId = null, isSuperAdmin = false) {
     const validRequestId = toPositiveInt(requestId);
-    if (!validRequestId) {
-        throw new Error('Invalid validity extension request ID.');
-    }
+    if (!validRequestId) throw new Error('Invalid validity extension request ID.');
 
     const { data: reqItem, error: rErr } = await supabaseServer
-        .from('validity_extension_requests')
-        .select('*')
-        .eq('id', validRequestId)
-        .single();
-    if (rErr || !reqItem) {
-        throw new Error('Validity extension request খুঁজে পাওয়া যায়নি।');
-    }
+        .from('validity_extension_requests').select('*').eq('id', validRequestId).single();
+    if (rErr || !reqItem) throw new Error('Validity extension request খুঁজে পাওয়া যায়নি।');
 
     if (!isSuperAdmin && scopedCompanyId && String(reqItem.company_id || '').trim() !== String(scopedCompanyId).trim()) {
         throw new Error('Forbidden: Validity request belongs to another company.');
     }
 
     let accQuery = supabaseServer.from('accounts_master').select('*');
-    if (reqItem.account_id) {
-        accQuery = accQuery.eq('id', reqItem.account_id);
-    } else {
-        accQuery = accQuery.eq('composite_user_id', reqItem.composite_user_id);
-    }
+    if (reqItem.account_id) accQuery = accQuery.eq('id', reqItem.account_id);
+    else accQuery = accQuery.eq('composite_user_id', reqItem.composite_user_id);
     const { data: accItem, error: aErr } = await accQuery.single();
-    if (aErr || !accItem) {
-        throw new Error('Target account খুঁজে পাওয়া যায়নি।');
-    }
+    if (aErr || !accItem) throw new Error('Target account খুঁজে পাওয়া যায়নি।');
 
     const addedDays = Math.max(1, Number(reqItem.days_requested || 30));
     const nowMs = Date.now();
@@ -1041,24 +952,17 @@ async function applyValidityExtensionDirect(requestId, scopedCompanyId = null, i
     const baseMs = Math.max(nowMs, Number.isNaN(curExpMs) ? 0 : curExpMs);
     const nextExpIso = new Date(baseMs + addedDays * 24 * 60 * 60 * 1000).toISOString();
 
-    await supabaseServer
-        .from('accounts_master')
-        .update({
-            status: 'Active',
-            activated_at: accItem.activated_at || new Date(nowMs).toISOString(),
-            validity_days: Number(accItem.validity_days || 30) + addedDays,
-            validity_expires_at: nextExpIso,
-            pending_validity_days: Math.max(0, Number(accItem.pending_validity_days || 0) - addedDays),
-            validity_approval_status: 'Approved'
-        })
-        .eq('id', accItem.id);
+    await supabaseServer.from('accounts_master').update({
+        status: 'Active',
+        activated_at: accItem.activated_at || new Date(nowMs).toISOString(),
+        validity_days: Number(accItem.validity_days || 30) + addedDays,
+        validity_expires_at: nextExpIso,
+        pending_validity_days: Math.max(0, Number(accItem.pending_validity_days || 0) - addedDays),
+        validity_approval_status: 'Approved'
+    }).eq('id', accItem.id);
 
     const { data: updatedReq, error: uErr } = await supabaseServer
-        .from('validity_extension_requests')
-        .update({ status: 'Approved' })
-        .eq('id', validRequestId)
-        .select()
-        .single();
+        .from('validity_extension_requests').update({ status: 'Approved' }).eq('id', validRequestId).select().single();
     if (uErr) throw uErr;
 
     return updatedReq;
@@ -1067,15 +971,10 @@ async function applyValidityExtensionDirect(requestId, scopedCompanyId = null, i
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-
-    if (!bearerToken) {
-        return { error: 'Unauthorized: Bearer authorization header required.' };
-    }
+    if (!bearerToken) return { error: 'Unauthorized: Bearer authorization header required.' };
 
     const session = verifySessionToken(bearerToken);
-    if (!session) {
-        return { error: 'Unauthorized: Invalid or expired session token.' };
-    }
+    if (!session) return { error: 'Unauthorized: Invalid or expired session token.' };
 
     if (session?.role === 'SuperAdmin') {
         return {
@@ -1095,11 +994,7 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
     if (!targetId) return { error: 'Unauthorized: Missing user context.' };
 
     const { data: account, error } = await supabaseServer
-        .from('accounts_master')
-        .select('*')
-        .eq('composite_user_id', targetId)
-        .single();
-
+        .from('accounts_master').select('*').eq('composite_user_id', targetId).single();
     if (error || !account) return { error: 'Account not found.' };
     if (account.status === 'Pending') return { error: 'Account is pending approval.' };
 
@@ -1235,20 +1130,12 @@ export default async function handler(req, res) {
                     walletBalance: Number(actor?.wallet_balance || 0)
                 });
                 if (!serverPrice.ok) {
-                    return res.status(400).json({
-                        ok: false,
-                        success: false,
-                        message: serverPrice.message || 'order_type অথবা request_type আবশ্যক।'
-                    });
+                    return res.status(400).json({ ok: false, success: false, message: serverPrice.message || 'order_type অথবা request_type আবশ্যক।' });
                 }
 
                 const expectedAmount = roundMoney(Number(serverPrice.amount ?? 0));
                 if (!(expectedAmount > 0)) {
-                    return res.status(400).json({
-                        ok: false,
-                        success: false,
-                        message: 'সঠিক Net Payable অ্যামাউন্ট প্রয়োজন।'
-                    });
+                    return res.status(400).json({ ok: false, success: false, message: 'সঠিক Net Payable অ্যামাউন্ট প্রয়োজন।' });
                 }
 
                 const payRes = await processMobileBankingFlow({
@@ -1258,13 +1145,8 @@ export default async function handler(req, res) {
                     companyId: cid,
                     compositeUserId: targetCompUserId
                 });
-
                 if (!payRes.ok) {
-                    return res.status(400).json({
-                        ok: false,
-                        success: false,
-                        message: payRes.message
-                    });
+                    return res.status(400).json({ ok: false, success: false, message: payRes.message });
                 }
 
                 return res.status(200).json({
@@ -1287,9 +1169,7 @@ export default async function handler(req, res) {
 
             case 'request_email_change_otp': {
                 const newEmail = String(srcPayload.new_email || srcPayload.email || '').trim().toLowerCase();
-                if (!isValidEmailFormat(newEmail)) {
-                    return res.status(400).json({ success: false, message: 'সঠিক নতুন ইমেইল ঠিকানা দিন।' });
-                }
+                if (!isValidEmailFormat(newEmail)) return res.status(400).json({ success: false, message: 'সঠিক নতুন ইমেইল ঠিকানা দিন।' });
 
                 const currentEmail = String(actor.buyer_email || '').trim().toLowerCase();
                 if (currentEmail && currentEmail === newEmail) {
@@ -1298,94 +1178,60 @@ export default async function handler(req, res) {
 
                 const rl = await checkRateLimit(`email_change_otp:${compUserId}`, 5, 10 * 60 * 1000);
                 if (!rl.allowed) {
-                    return res.status(429).json({
-                        success: false,
-                        message: `অতিরিক্ত OTP অনুরোধ পাঠানো হয়েছে। ${rl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
-                    });
+                    return res.status(429).json({ success: false, message: `অতিরিক্ত OTP অনুরোধ পাঠানো হয়েছে। ${rl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।` });
                 }
 
                 const otpCode = generateOtpCode6();
                 const otpHash = hashOtpCode(otpCode, compUserId, newEmail);
-                const expiresAtMs = Date.now() + 10 * 60 * 1000;
-                const expiresAt = new Date(expiresAtMs).toISOString();
+                const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
-                await supabaseServer
-                    .from('email_change_otps')
-                    .update({ consumed_at: new Date().toISOString() })
-                    .eq('composite_user_id', compUserId)
-                    .is('consumed_at', null);
+                await supabaseServer.from('email_change_otps').update({ consumed_at: new Date().toISOString() })
+                    .eq('composite_user_id', compUserId).is('consumed_at', null);
 
-                const { error: insErr } = await supabaseServer
-                    .from('email_change_otps')
-                    .insert([{
-                        composite_user_id: compUserId,
-                        company_id: String(actor.company_id || company_id || '101'),
-                        new_email: newEmail,
-                        otp_hash: otpHash,
-                        attempts: 0,
-                        max_attempts: 5,
-                        expires_at: expiresAt
-                    }]);
+                const { error: insErr } = await supabaseServer.from('email_change_otps').insert([{
+                    composite_user_id: compUserId,
+                    company_id: String(actor.company_id || company_id || '101'),
+                    new_email: newEmail,
+                    otp_hash: otpHash,
+                    attempts: 0,
+                    max_attempts: 5,
+                    expires_at: expiresAt
+                }]);
                 if (insErr) throw insErr;
 
-                const sentToNew = await safeSendEmail(
-                    sendSystemEmail,
-                    {
-                        toEmail: newEmail,
-                        subject: 'আপনার ইমেইল পরিবর্তনের OTP কোড',
-                        text: `আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন করে ${newEmail} করার জন্য নিচের ৬-ডিজিট OTP কোডটি ব্যবহার করুন:\n\nOTP: ${otpCode}\n\nএই কোডটি ১০ মিনিট পর্যন্ত কার্যকর থাকবে।`
-                    },
-                    'request_email_change_otp_new'
-                );
+                const sentToNew = await safeSendEmail(sendSystemEmail, {
+                    toEmail: newEmail,
+                    subject: 'আপনার ইমেইল পরিবর্তনের OTP কোড',
+                    text: `আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন করে ${newEmail} করার জন্য নিচের ৬-ডিজিট OTP কোডটি ব্যবহার করুন:\n\nOTP: ${otpCode}\n\nএই কোডটি ১০ মিনিট পর্যন্ত কার্যকর থাকবে।`
+                }, 'request_email_change_otp_new');
 
                 if (!sentToNew) {
-                    return res.status(502).json({
-                        success: false,
-                        message: 'নতুন ইমেইলে OTP পাঠানো যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
-                    });
+                    return res.status(502).json({ success: false, message: 'নতুন ইমেইলে OTP পাঠানো যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।' });
                 }
 
                 if (currentEmail && isValidEmailFormat(currentEmail)) {
-                    await safeSendEmail(
-                        sendSystemEmail,
-                        {
-                            toEmail: currentEmail,
-                            subject: 'অ্যাকাউন্টের ইমেইল পরিবর্তনের অনুরোধ',
-                            text: `আপনার অ্যাকাউন্টের রেজিস্টার্ড ইমেইল পরিবর্তন করে ${newEmail} করার জন্য একটি OTP অনুরোধ করা হয়েছে। এটি আপনি না করে থাকলে অবিলম্বে পাসওয়ার্ড পরিবর্তন করুন।`
-                        },
-                        'request_email_change_otp_old_alert'
-                    );
+                    await safeSendEmail(sendSystemEmail, {
+                        toEmail: currentEmail,
+                        subject: 'অ্যাকাউন্টের ইমেইল পরিবর্তনের অনুরোধ',
+                        text: `আপনার অ্যাকাউন্টের রেজিস্টার্ড ইমেইল পরিবর্তন করে ${newEmail} করার জন্য একটি OTP অনুরোধ করা হয়েছে। এটি আপনি না করে থাকলে অবিলম্বে পাসওয়ার্ড পরিবর্তন করুন।`
+                    }, 'request_email_change_otp_old_alert');
                 }
 
-                return res.status(200).json({
-                    success: true,
-                    message: `নতুন ইমেইল (${newEmail}) এ ৬-ডিজিট OTP পাঠানো হয়েছে। ১০ মিনিটের মধ্যে যাচাই করুন।`,
-                    expires_at: expiresAt
-                });
+                return res.status(200).json({ success: true, message: `নতুন ইমেইল (${newEmail}) এ ৬-ডিজিট OTP পাঠানো হয়েছে। ১০ মিনিটের মধ্যে যাচাই করুন।`, expires_at: expiresAt });
             }
 
             case 'verify_email_change_otp': {
                 const newEmail = String(srcPayload.new_email || srcPayload.email || '').trim().toLowerCase();
                 const otpCode = String(srcPayload.otp || srcPayload.otp_code || '').trim();
-
                 if (!isValidEmailFormat(newEmail) || !/^\d{6}$/.test(otpCode)) {
                     return res.status(400).json({ success: false, message: 'সঠিক নতুন ইমেইল এবং ৬-ডিজিট OTP দিন।' });
                 }
 
-                const { data: otpRow, error: otpErr } = await supabaseServer
-                    .from('email_change_otps')
-                    .select('*')
-                    .eq('composite_user_id', compUserId)
-                    .eq('new_email', newEmail)
-                    .is('consumed_at', null)
-                    .order('created_at', { ascending: false })
-                    .limit(1)
-                    .maybeSingle();
-
+                const { data: otpRow, error: otpErr } = await supabaseServer.from('email_change_otps').select('*')
+                    .eq('composite_user_id', compUserId).eq('new_email', newEmail).is('consumed_at', null)
+                    .order('created_at', { ascending: false }).limit(1).maybeSingle();
                 if (otpErr) throw otpErr;
-                if (!otpRow) {
-                    return res.status(400).json({ success: false, message: 'সক্রিয় কোনো OTP অনুরোধ পাওয়া যায়নি। নতুন OTP অনুরোধ করুন।' });
-                }
+                if (!otpRow) return res.status(400).json({ success: false, message: 'সক্রিয় কোনো OTP অনুরোধ পাওয়া যায়নি। নতুন OTP অনুরোধ করুন।' });
                 if (Date.now() > new Date(otpRow.expires_at).getTime()) {
                     await supabaseServer.from('email_change_otps').update({ consumed_at: new Date().toISOString() }).eq('id', otpRow.id);
                     return res.status(400).json({ success: false, message: 'OTP-এর মেয়াদ শেষ হয়ে গেছে। নতুন OTP অনুরোধ করুন।' });
@@ -1402,33 +1248,25 @@ export default async function handler(req, res) {
                     }).eq('id', otpRow.id);
                     return res.status(400).json({ success: false, message: 'ভুল OTP কোড দিয়েছেন।' });
                 }
-                const { data: consumedRow } = await supabaseServer
-                    .from('email_change_otps')
-                    .update({ consumed_at: new Date().toISOString() })
-                    .eq('id', otpRow.id).is('consumed_at', null).select('id').maybeSingle();
-                if (!consumedRow) {
-                    return res.status(400).json({ success: false, message: 'এই OTP ইতিমধ্যে ব্যবহৃত হয়েছে।' });
-                }
+
+                const { data: consumedRow } = await supabaseServer.from('email_change_otps')
+                    .update({ consumed_at: new Date().toISOString() }).eq('id', otpRow.id).is('consumed_at', null).select('id').maybeSingle();
+                if (!consumedRow) return res.status(400).json({ success: false, message: 'এই OTP ইতিমধ্যে ব্যবহৃত হয়েছে।' });
 
                 const previousEmail = String(actor.buyer_email || '').trim();
                 const nextTokenVersion = Number(actor.token_version || 1) + 1;
 
-                const { error: updErr } = await supabaseServer
-                    .from('accounts_master')
+                const { error: updErr } = await supabaseServer.from('accounts_master')
                     .update({ buyer_email: newEmail, token_version: nextTokenVersion })
                     .eq('id', actor.id).eq('composite_user_id', compUserId);
                 if (updErr) throw updErr;
 
                 if (previousEmail && isValidEmailFormat(previousEmail) && previousEmail.toLowerCase() !== newEmail) {
-                    await safeSendEmail(
-                        sendSystemEmail,
-                        {
-                            toEmail: previousEmail,
-                            subject: 'আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন সম্পন্ন হয়েছে',
-                            text: `আপনার অ্যাকাউন্টের রেজিস্টার্ড ইমেইল পরিবর্তন করে ${newEmail} করা হয়েছে।`
-                        },
-                        'verify_email_change_otp_old_confirm'
-                    );
+                    await safeSendEmail(sendSystemEmail, {
+                        toEmail: previousEmail,
+                        subject: 'আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন সম্পন্ন হয়েছে',
+                        text: `আপনার অ্যাকাউন্টের রেজিস্টার্ড ইমেইল পরিবর্তন করে ${newEmail} করা হয়েছে।`
+                    }, 'verify_email_change_otp_old_confirm');
                 }
 
                 return res.status(200).json({ success: true, message: 'ইমেইল সফলভাবে ভেরিফাই ও আপডেট হয়েছে।', buyer_email: newEmail });
@@ -1445,38 +1283,25 @@ export default async function handler(req, res) {
 
                 const acctRl = await checkRateLimit(`recover_password:${cid}:${userName.toLowerCase()}`, 5, 15 * 60 * 1000);
                 if (!acctRl.allowed) {
-                    return res.status(429).json({
-                        success: false,
-                        ok: false,
-                        error: `এই অ্যাকাউন্টের জন্য অতিরিক্ত রিকোয়েস্ট হয়েছে। ${acctRl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
-                    });
+                    return res.status(429).json({ success: false, ok: false, error: `এই অ্যাকাউন্টের জন্য অতিরিক্ত রিকোয়েস্ট হয়েছে। ${acctRl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।` });
                 }
 
                 const reqDigits = normalizePhoneDigits(buyerMobile);
                 if (reqDigits.length >= 7) {
                     const phoneRl = await checkRateLimit(`recover_password_phone:${reqDigits}`, 5, 15 * 60 * 1000);
                     if (!phoneRl.allowed) {
-                        return res.status(429).json({
-                            success: false,
-                            ok: false,
-                            error: `এই মোবাইল নম্বরের জন্য অতিরিক্ত রিকোয়েস্ট হয়েছে। ${phoneRl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
-                        });
+                        return res.status(429).json({ success: false, ok: false, error: `এই মোবাইল নম্বরের জন্য অতিরিক্ত রিকোয়েস্ট হয়েছে। ${phoneRl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।` });
                     }
                 }
 
-                const { data: candidates, error: recErr } = await supabaseServer
-                    .from('accounts_master')
+                const { data: candidates, error: recErr } = await supabaseServer.from('accounts_master')
                     .select('id, user_id, user_name, password, buyer_email, buyer_mobile, status, token_version')
-                    .eq('company_id', cid)
-                    .ilike('user_name', userName);
+                    .eq('company_id', cid).ilike('user_name', userName);
                 if (recErr) throw recErr;
 
                 const matched = (candidates || []).find((acc) => {
                     const accDigits = normalizePhoneDigits(acc.buyer_mobile);
-                    return (
-                        String(acc.buyer_mobile || '').trim() === buyerMobile ||
-                        (reqDigits.length >= 7 && accDigits.endsWith(reqDigits.slice(-10)))
-                    );
+                    return String(acc.buyer_mobile || '').trim() === buyerMobile || (reqDigits.length >= 7 && accDigits.endsWith(reqDigits.slice(-10)));
                 });
 
                 if (!matched) {
@@ -1487,12 +1312,9 @@ export default async function handler(req, res) {
                 const hashedPassword = hashPassword(nextPassword);
                 const nextTokenVersion = Number(matched.token_version || 1) + 1;
 
-                const { data: updatedAcc, error: updErr } = await supabaseServer
-                    .from('accounts_master')
+                const { data: updatedAcc, error: updErr } = await supabaseServer.from('accounts_master')
                     .update({ password: hashedPassword, token_version: nextTokenVersion })
-                    .eq('id', matched.id)
-                    .select('id, user_id, user_name, buyer_email, buyer_mobile')
-                    .single();
+                    .eq('id', matched.id).select('id, user_id, user_name, buyer_email, buyer_mobile').single();
                 if (updErr) throw updErr;
 
                 const targetEmail = resolveVerifiedEmail(updatedAcc?.buyer_email, matched.buyer_email);
@@ -1500,11 +1322,11 @@ export default async function handler(req, res) {
                 let emailSent = false;
 
                 if (targetEmail) {
-                    emailSent = await safeSendEmail(
-                        sendPasswordChangedEmail,
-                        { toEmail: targetEmail, newUserName: updatedAcc?.user_name || matched.user_name, newPassword: nextPassword },
-                        'recover_password'
-                    );
+                    emailSent = await safeSendEmail(sendPasswordChangedEmail, {
+                        toEmail: targetEmail,
+                        newUserName: updatedAcc?.user_name || matched.user_name,
+                        newPassword: nextPassword
+                    }, 'recover_password');
                 }
 
                 return res.status(200).json({
@@ -1512,9 +1334,7 @@ export default async function handler(req, res) {
                     ok: true,
                     password_reset: true,
                     email_sent: emailSent,
-                    message: emailSent
-                        ? `নতুন পাসওয়ার্ড সেট করা হয়েছে এবং রেজিস্টার্ড ইমেইল (${maskedEmail}) এ পাঠানো হয়েছে।`
-                        : 'নতুন পাসওয়ার্ড সেট করা হয়েছে।',
+                    message: emailSent ? `নতুন পাসওয়ার্ড সেট করা হয়েছে এবং রেজিস্টার্ড ইমেইল (${maskedEmail}) এ পাঠানো হয়েছে।` : 'নতুন পাসওয়ার্ড সেট করা হয়েছে।',
                     user_name: updatedAcc?.user_name || matched.user_name,
                     buyer_email_masked: maskedEmail
                 });
@@ -1523,9 +1343,7 @@ export default async function handler(req, res) {
             case 'auth_login': {
                 const username = String(srcPayload.username || srcPayload.user_name || '').trim();
                 const password = String(srcPayload.password || '').trim();
-                if (!username || !password) {
-                    return res.status(400).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড দিন।' });
-                }
+                if (!username || !password) return res.status(400).json({ success: false, message: 'ইউজারনেম এবং পাসওয়ার্ড দিন।' });
 
                 const { data: vaultRow } = await supabaseServer.from('super_admin_vault').select('*').eq('admin_id', username).maybeSingle();
                 const isVaultAdmin = Boolean(vaultRow && verifySuperAdminCredential(password, vaultRow.password));
@@ -1558,12 +1376,7 @@ export default async function handler(req, res) {
                 const pricing = await loadPricingRules(cid);
                 const meta = authCtx?.meta || getValidityStateMeta(actor);
                 const initialItems = Array.isArray(srcPayload.items) ? srcPayload.items : [];
-                const cartPreview = calculateValidityWithRules(
-                    initialItems,
-                    pricing,
-                    Boolean(srcPayload.use_coupon_wallet),
-                    Number(actor.wallet_balance || 0)
-                );
+                const cartPreview = calculateValidityWithRules(initialItems, pricing, Boolean(srcPayload.use_coupon_wallet), Number(actor.wallet_balance || 0));
 
                 return res.status(200).json({
                     success: true,
@@ -1950,9 +1763,7 @@ export default async function handler(req, res) {
                     companyId: cid,
                     compositeUserId: compUserId
                 });
-                if (!payRes.ok) {
-                    return res.status(400).json({ success: false, message: payRes.message });
-                }
+                if (!payRes.ok) return res.status(400).json({ success: false, message: payRes.message });
 
                 let nextWalletBal = roundMoney(currentWallet);
                 if (useWallet && calc.walletDeducted > 0) {
@@ -2091,9 +1902,7 @@ export default async function handler(req, res) {
                     companyId: cid,
                     compositeUserId: null
                 });
-                if (!payRes.ok) {
-                    return res.status(400).json({ success: false, message: payRes.message });
-                }
+                if (!payRes.ok) return res.status(400).json({ success: false, message: payRes.message });
 
                 const adminId = `${cid}_admin`;
                 const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
@@ -2189,9 +1998,7 @@ export default async function handler(req, res) {
                     companyId: cid,
                     compositeUserId: compUserId
                 });
-                if (!payRes.ok) {
-                    return res.status(400).json({ success: false, message: payRes.message });
-                }
+                if (!payRes.ok) return res.status(400).json({ success: false, message: payRes.message });
 
                 let nextWalletBal = roundMoney(walletBalance);
                 if (useWallet && calc.walletDeducted > 0) {
