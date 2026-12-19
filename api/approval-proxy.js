@@ -36,10 +36,15 @@ function toBigIntOrNull(val) {
     return Number.isSafeInteger(n) ? n : digits;
 }
 
+function sanitizeFilterValue(val) {
+    return String(val || '').replace(/[^a-zA-Z0-9_@.-]/g, '').slice(0, 64);
+}
+
 function normalizeTxnId(raw) {
     return String(raw || '')
         .trim()
         .toUpperCase()
+        .replace(/(BALANCE|TK|BDT)$/i, '')
         .replace(/[^A-Z0-9_-]/g, '')
         .slice(0, 40);
 }
@@ -112,7 +117,6 @@ async function handleAdminLogin(body, srcPayload, requestedCompanyId) {
         return { status: 400, json: { success: false, message: 'Username এবং password আবশ্যক।' } };
     }
 
-    // 1) SuperAdmin master credentials
     if (safeEqual(username, SUPER_ADMIN_USER) && safeEqual(password, SUPER_ADMIN_PASS)) {
         const token = signSessionToken({
             composite_user_id: 'super_admin',
@@ -133,11 +137,11 @@ async function handleAdminLogin(body, srcPayload, requestedCompanyId) {
         };
     }
 
-    // 2) Company Admin / SuperAdmin from accounts_master (if password column exists)
+    const safeUser = sanitizeFilterValue(username);
     const { data: acc } = await supabaseServer
         .from('accounts_master')
         .select('id, company_id, user_id, composite_user_id, role, status, password, token_version')
-        .or(`composite_user_id.eq.${username},user_id.eq.${username}`)
+        .or(`composite_user_id.eq.${safeUser},user_id.eq.${safeUser}`)
         .limit(1)
         .maybeSingle();
 
@@ -172,7 +176,6 @@ function assertAdminScope(actor) {
     if (!['Admin', 'SuperAdmin'].includes(role)) {
         return { ok: false, status: 403, message: 'Forbidden: Admin access required.', actor_role: role || null };
     }
-    // Login & password verified: all permissions & company scopes enabled for Admin/SuperAdmin
     return { ok: true };
 }
 
@@ -215,7 +218,7 @@ function parseIncomingSms(rawText, fallbackChannel = 'nagad') {
     const channel = detectMfsChannel(clean, fallbackChannel);
     const fromMatch = clean.match(/\b(?:from|sender|a\/c)\s*[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i);
     const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-    const trxMatch = clean.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
+    const trxMatch = clean.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,20})(?=$|\s|BALANCE|TK|BDT)/i);
     const dtMatch = clean.match(/(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?:\s+[01]?\d:[0-5]\d(?::[0-5]\d)?(?:\s*(?:AM|PM))?)?)/i);
 
     return {
@@ -259,7 +262,7 @@ async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
     const channelMatch = String(out.mfs_channel || '').toLowerCase() === String(incoming.channel || '').toLowerCase();
     const senderMatch = !incoming.sender_account || !out.sender_account || normalizePhone(incoming.sender_account) === normalizePhone(out.sender_account);
 
-    let score = 50 + (amountMatch ? 25 : 0) + (channelMatch ? 15 : 0) + (senderMatch ? 10 : 0);
+    const score = 50 + (amountMatch ? 25 : 0) + (channelMatch ? 15 : 0) + (senderMatch ? 10 : 0);
     return {
         status: amountMatch && channelMatch ? 'CROSS_MATCHED' : 'AMOUNT_MISMATCH',
         score,
@@ -270,6 +273,25 @@ async function crossCheckIncomingAgainstOutgoing(targetCid, incoming) {
         sender_match: senderMatch,
         stale_timestamp: false
     };
+}
+
+async function trySyncIncomingSmsRpc(targetCid, incoming, payload = {}) {
+    try {
+        const { data, error } = await supabaseServer.rpc('sync_incoming_sms_to_submissions', {
+            p_company_id: String(targetCid),
+            p_txn_id: incoming.txn_id,
+            p_amount: Number(incoming.amount),
+            p_channel: incoming.mfs_channel,
+            p_sender_account: incoming.sender_account || '',
+            p_receiver_account: String(payload.receiver_account || '').trim(),
+            p_composite_user_id: payload.composite_user_id || null,
+            p_payment_datetime: incoming.payment_datetime || null
+        });
+        if (error) return null;
+        return Array.isArray(data) ? data[0] : data;
+    } catch (_) {
+        return null;
+    }
 }
 
 async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
@@ -315,6 +337,14 @@ async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
         .single();
 
     if (error) throw error;
+
+    const rpcResult = await trySyncIncomingSmsRpc(targetCid, incoming, payload);
+    if (rpcResult?.cross_check_status) {
+        crossCheck.status = rpcResult.cross_check_status;
+        crossCheck.matched_outgoing_id = rpcResult.matched_outgoing_id ?? crossCheck.matched_outgoing_id;
+        crossCheck.outgoing_sms_created_at = rpcResult.outgoing_sms_created_at ?? null;
+    }
+
     return { row: data, cross_check: crossCheck };
 }
 
@@ -335,12 +365,18 @@ async function decideIncomingPaymentSms(targetCid, payload = {}, actor = null) {
     if (decision === 'Approved') {
         const { error: consumeErr } = await supabaseServer.from('payment_consumptions').insert({
             company_id: String(targetCid),
-            composite_user_id: null,
-            context_type: `incoming_sms_${row.mfs_channel}`,
+            composite_user_id: row.composite_user_id || null,
+            context_type: `incoming_sms_${row.mfs_channel || 'nagad'}`,
             gateway_ref: row.txn_id,
+            txn_id: row.txn_id,
+            mfs_channel: row.mfs_channel || 'nagad',
+            amount: Number(row.amount),
             expected_amount: Number(row.expected_amount ?? row.amount),
             verified_amount: Number(row.amount),
             cross_check_status: row.cross_check_status || 'PENDING_OUTGOING',
+            matched_outgoing_id: row.matched_outgoing_id || null,
+            source_inbox_id: row.id,
+            consumed_by: actorTag,
             status: 'CONSUMED',
             consumed_at: new Date().toISOString()
         });
@@ -368,7 +404,7 @@ async function decideIncomingPaymentSms(targetCid, payload = {}, actor = null) {
 
 export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-sigma-session');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-sigma-session, x-sigma-admin-sync');
 
     if (req.method === 'OPTIONS') return res.status(204).end();
     if (req.method !== 'POST') {
@@ -385,7 +421,6 @@ export default async function handler(req, res) {
         const { action, company_id = '101', payload = {} } = body;
         const srcPayload = (payload && Object.keys(payload).length > 0) ? payload : body;
 
-        // Public login routes (NO pre-auth Bearer required)
         if (action === 'auth_login' || action === 'admin_login') {
             const loginRes = await handleAdminLogin(body, srcPayload, company_id);
             return res.status(loginRes.status).json(loginRes.json);
