@@ -84,6 +84,34 @@ function getClientIp(req) {
     return req.socket?.remoteAddress || 'unknown';
 }
 
+function getIdempotencyKey(req, body, payload) {
+    const raw =
+        req.headers?.['idempotency-key'] ||
+        req.headers?.['x-idempotency-key'] ||
+        body?.idempotency_key ||
+        payload?.idempotency_key ||
+        '';
+    const clean = String(raw).trim().replace(/[^a-zA-Z0-9_:-]/g, '').slice(0, 128);
+    return clean || null;
+}
+
+async function acquireIdempotencyKey(key, companyId, actorId, actionName) {
+    if (!key) return { ok: false, message: 'idempotency_key আবশ্যক।' };
+    const { error } = await supabaseServer
+        .from('idempotency_keys')
+        .insert([{
+            idempotency_key: key,
+            company_id: String(companyId || '101'),
+            actor_id: String(actorId || 'anonymous'),
+            action_name: String(actionName || '')
+        }]);
+    if (error && error.code === '23505') {
+        return { ok: true, duplicate: true };
+    }
+    if (error) throw error;
+    return { ok: true, duplicate: false };
+}
+
 function hashPassword(plainPassword) {
     const plain = String(plainPassword ?? '');
     if (!plain) throw new Error('Password cannot be empty.');
@@ -388,7 +416,28 @@ function sanitizeChatMessage(rawMessage) {
         .trim();
 }
 
+async function resolveServerExpectedAmount({ companyId, payload = {}, walletBalance = 0 }) {
+    const pricing = await loadPricingRules(companyId);
+    const kind = String(payload.order_type || payload.request_type || payload.flow || '').trim().toLowerCase();
+    const useWallet = Boolean(payload.use_coupon_wallet);
+
+    if (kind === 'lot') {
+        const calc = calculateLotWithRules(payload.quantity, pricing, useWallet, walletBalance);
+        return calc.payableAmount;
+    }
+    if (kind === 'validity') {
+        const calc = calculateValidityWithRules(payload.items || [], pricing, useWallet, walletBalance);
+        return calc.payableAmount;
+    }
+    if (kind === 'single' || kind === 'license') {
+        const calc = calculateSingleIdWithRules(pricing, false, 0);
+        return calc.payableAmount;
+    }
+    return null;
+}
+
 async function processMobileBankingFlow({
+    reqHeaders = {},
     srcPayload = {},
     expectedAmount,
     companyId,
@@ -426,7 +475,7 @@ async function processMobileBankingFlow({
     }
 
     const effectiveTxnId = String(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '').trim().toUpperCase();
-    const sourceTrusted = Boolean(srcPayload._verified_receiver_webhook === true);
+    const sourceTrusted = Boolean(reqHeaders['x-sigma-webhook-verified'] === '1');
     const effectiveStatus = sourceTrusted && crossCheck.status === 'CROSS_MATCHED'
         ? 'verified'
         : 'wait_for_admin_approval';
@@ -435,7 +484,7 @@ async function processMobileBankingFlow({
         const { error: inboxErr } = await supabaseServer
             .from('mobile_banking_sms_inbox')
             .upsert([{
-                company_id: companyId,
+                company_id: String(companyId),
                 composite_user_id: compositeUserId,
                 sender_account: merged.sender_account || null,
                 receiver_account: merged.receiver_account || null,
@@ -447,7 +496,7 @@ async function processMobileBankingFlow({
                 cross_check_status: crossCheck.status,
                 source_trusted: sourceTrusted,
                 status: effectiveStatus
-            }], { onConflict: 'txn_id' });
+            }], { onConflict: 'company_id,txn_id' });
 
         if (inboxErr) {
             console.warn('[SMS INBOX UPSERT WARNING]:', inboxErr.message || inboxErr);
@@ -1144,8 +1193,13 @@ export default async function handler(req, res) {
             case 'submit_payment_sms': {
                 const cid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
                 const targetCompUserId = actor?.composite_user_id || srcPayload.composite_user_id || null;
+                const serverExpected = await resolveServerExpectedAmount({
+                    companyId: cid,
+                    payload: srcPayload,
+                    walletBalance: Number(actor?.wallet_balance || 0)
+                });
                 const expectedAmount = roundMoney(
-                    Number(srcPayload.net_payable ?? srcPayload.amount ?? 0)
+                    Number(serverExpected ?? srcPayload.net_payable ?? srcPayload.amount ?? 0)
                 );
 
                 if (!(expectedAmount > 0)) {
@@ -1157,6 +1211,7 @@ export default async function handler(req, res) {
                 }
 
                 const payRes = await processMobileBankingFlow({
+                    reqHeaders: req.headers || {},
                     srcPayload,
                     expectedAmount,
                     companyId: cid,
@@ -1375,6 +1430,27 @@ export default async function handler(req, res) {
                     return res.status(400).json({ success: false, ok: false, error: 'user_name এবং buyer_mobile দুটোই আবশ্যক।' });
                 }
 
+                const acctRl = await checkRateLimit(`recover_password:${cid}:${userName.toLowerCase()}`, 5, 15 * 60 * 1000);
+                if (!acctRl.allowed) {
+                    return res.status(429).json({
+                        success: false,
+                        ok: false,
+                        error: `এই অ্যাকাউন্টের জন্য অতিরিক্ত রিকোয়েস্ট হয়েছে। ${acctRl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
+                    });
+                }
+
+                const reqDigits = normalizePhoneDigits(buyerMobile);
+                if (reqDigits.length >= 7) {
+                    const phoneRl = await checkRateLimit(`recover_password_phone:${reqDigits}`, 5, 15 * 60 * 1000);
+                    if (!phoneRl.allowed) {
+                        return res.status(429).json({
+                            success: false,
+                            ok: false,
+                            error: `এই মোবাইল নম্বরের জন্য অতিরিক্ত রিকোয়েস্ট হয়েছে। ${phoneRl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
+                        });
+                    }
+                }
+
                 const { data: candidates, error: recErr } = await supabaseServer
                     .from('accounts_master')
                     .select('id, user_id, user_name, password, buyer_email, buyer_mobile, status, token_version')
@@ -1382,7 +1458,6 @@ export default async function handler(req, res) {
                     .ilike('user_name', userName);
                 if (recErr) throw recErr;
 
-                const reqDigits = normalizePhoneDigits(buyerMobile);
                 const matched = (candidates || []).find((acc) => {
                     const accDigits = normalizePhoneDigits(acc.buyer_mobile);
                     return (
@@ -1840,17 +1915,23 @@ export default async function handler(req, res) {
             }
 
             case 'buy_lot': {
+                const cid = actor.company_id || company_id;
+                const idemKey = getIdempotencyKey(req, body, srcPayload);
+                const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, action);
+                if (!idem.ok) return res.status(400).json({ success: false, message: idem.message });
+                if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
+
                 const qty = Math.min(2000, Math.max(1, parseInt(srcPayload.quantity, 10) || 1));
                 const lotId = String(srcPayload.lot_id || '').trim();
                 if (!lotId) return res.status(400).json({ success: false, message: 'Lot ID প্রয়োজন।' });
 
-                const cid = actor.company_id || company_id;
                 const pricing = await loadPricingRules(cid);
                 const useWallet = Boolean(srcPayload.use_coupon_wallet);
                 const currentWallet = Number(actor.wallet_balance || 0);
                 const calc = calculateLotWithRules(qty, pricing, useWallet, currentWallet);
 
                 const payRes = await processMobileBankingFlow({
+                    reqHeaders: req.headers || {},
                     srcPayload,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
@@ -1991,6 +2072,7 @@ export default async function handler(req, res) {
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
 
                 const payRes = await processMobileBankingFlow({
+                    reqHeaders: req.headers || {},
                     srcPayload,
                     expectedAmount: summary.payableAmount,
                     companyId: cid,
@@ -2076,6 +2158,11 @@ export default async function handler(req, res) {
 
             case 'buy_validity': {
                 const cid = actor.company_id || company_id;
+                const idemKey = getIdempotencyKey(req, body, srcPayload);
+                const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, action);
+                if (!idem.ok) return res.status(400).json({ success: false, message: idem.message });
+                if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
+
                 const pricing = await loadPricingRules(cid);
                 const useWallet = Boolean(srcPayload.use_coupon_wallet);
                 const walletBalance = Number(actor.wallet_balance || 0);
@@ -2083,6 +2170,7 @@ export default async function handler(req, res) {
                 if (calc.totalDays <= 0) return res.status(400).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
 
                 const payRes = await processMobileBankingFlow({
+                    reqHeaders: req.headers || {},
                     srcPayload,
                     expectedAmount: calc.payableAmount,
                     companyId: cid,
@@ -2159,6 +2247,12 @@ export default async function handler(req, res) {
             }
 
             case 'balance_transfer': {
+                const cid = actor.company_id || company_id;
+                const idemKey = getIdempotencyKey(req, body, srcPayload);
+                const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, action);
+                if (!idem.ok) return res.status(400).json({ success: false, message: idem.message });
+                if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
+
                 const amount = roundMoney(Number(srcPayload.amount || 0));
                 const recipientId = String(srcPayload.recipient_id || '').trim().replace(/[^a-zA-Z0-9_@.-]/g, '');
                 if (!(amount > 0) || !recipientId) return res.status(400).json({ success: false, message: 'সঠিক প্রাপক এবং অ্যামাউন্ট দিন।' });
