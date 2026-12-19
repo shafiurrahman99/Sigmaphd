@@ -96,7 +96,7 @@ function getIdempotencyKey(req, body, payload) {
 }
 
 async function acquireIdempotencyKey(key, companyId, actorId, actionName) {
-    if (!key) return { ok: false, message: 'idempotency_key আবশ্যক।' };
+    if (!key) return { ok: false, status: 400, message: 'idempotency_key আবশ্যক।' };
     const { error } = await supabaseServer
         .from('idempotency_keys')
         .insert([{
@@ -108,7 +108,10 @@ async function acquireIdempotencyKey(key, companyId, actorId, actionName) {
     if (error && error.code === '23505') {
         return { ok: true, duplicate: true };
     }
-    if (error) throw error;
+    if (error) {
+        console.error('[IDEMPOTENCY DB ERROR]:', error);
+        return { ok: false, status: 503, message: 'Idempotency storage unavailable. Run database migration.' };
+    }
     return { ok: true, duplicate: false };
 }
 
@@ -417,23 +420,28 @@ function sanitizeChatMessage(rawMessage) {
 }
 
 async function resolveServerExpectedAmount({ companyId, payload = {}, walletBalance = 0 }) {
-    const pricing = await loadPricingRules(companyId);
     const kind = String(payload.order_type || payload.request_type || payload.flow || '').trim().toLowerCase();
+    if (!kind) {
+        return { ok: true, amount: null, source: 'none' };
+    }
+
+    const pricing = await loadPricingRules(companyId);
     const useWallet = Boolean(payload.use_coupon_wallet);
 
     if (kind === 'lot') {
         const calc = calculateLotWithRules(payload.quantity, pricing, useWallet, walletBalance);
-        return calc.payableAmount;
+        return { ok: true, amount: calc.payableAmount, source: 'server_lot_rules' };
     }
     if (kind === 'validity') {
         const calc = calculateValidityWithRules(payload.items || [], pricing, useWallet, walletBalance);
-        return calc.payableAmount;
+        return { ok: true, amount: calc.payableAmount, source: 'server_validity_rules' };
     }
     if (kind === 'single' || kind === 'license') {
         const calc = calculateSingleIdWithRules(pricing, false, 0);
-        return calc.payableAmount;
+        return { ok: true, amount: calc.payableAmount, source: 'server_single_rules' };
     }
-    return null;
+
+    return { ok: false, amount: null, message: 'অসমর্থিত order_type / request_type।' };
 }
 
 async function processMobileBankingFlow({
@@ -467,16 +475,17 @@ async function processMobileBankingFlow({
         compositeUserId
     });
 
-    if (!mfsInfo.verified) {
+    if (!mfsInfo?.verified) {
         return {
             ok: false,
-            message: mfsInfo.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
+            message: mfsInfo?.message || 'Mobile Banking SMS ভেরিফিকেশন ব্যর্থ হয়েছে।'
         };
     }
 
+    const atomicConsumed = Boolean(mfsInfo.consumed ?? mfsInfo.atomic_consumed ?? true);
     const effectiveTxnId = String(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '').trim().toUpperCase();
     const sourceTrusted = Boolean(reqHeaders['x-sigma-webhook-verified'] === '1');
-    const effectiveStatus = sourceTrusted && crossCheck.status === 'CROSS_MATCHED'
+    const effectiveStatus = sourceTrusted && crossCheck.status === 'CROSS_MATCHED' && atomicConsumed
         ? 'verified'
         : 'wait_for_admin_approval';
 
@@ -509,10 +518,12 @@ async function processMobileBankingFlow({
         gatewayRef: mfsInfo.gateway_ref,
         txnId: effectiveTxnId,
         status: effectiveStatus,
+        atomicConsumed,
         crossCheck,
         parsed: merged,
         gatewayInfo: {
             ...mfsInfo,
+            consumed: atomicConsumed,
             trx_id: effectiveTxnId,
             status: effectiveStatus,
             cross_check: crossCheck
@@ -1193,13 +1204,21 @@ export default async function handler(req, res) {
             case 'submit_payment_sms': {
                 const cid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
                 const targetCompUserId = actor?.composite_user_id || srcPayload.composite_user_id || null;
-                const serverExpected = await resolveServerExpectedAmount({
+                const serverPrice = await resolveServerExpectedAmount({
                     companyId: cid,
                     payload: srcPayload,
                     walletBalance: Number(actor?.wallet_balance || 0)
                 });
+                if (!serverPrice.ok) {
+                    return res.status(400).json({
+                        ok: false,
+                        success: false,
+                        message: serverPrice.message || 'অসমর্থিত order_type।'
+                    });
+                }
+
                 const expectedAmount = roundMoney(
-                    Number(serverExpected ?? srcPayload.net_payable ?? srcPayload.amount ?? 0)
+                    Number(serverPrice.amount ?? srcPayload.net_payable ?? srcPayload.amount ?? 0)
                 );
 
                 if (!(expectedAmount > 0)) {
@@ -1233,6 +1252,8 @@ export default async function handler(req, res) {
                     gateway_ref: payRes.gatewayRef,
                     trx_id: payRes.txnId,
                     status: payRes.status,
+                    pricing_source: serverPrice.source,
+                    atomic_consumed: payRes.atomicConsumed,
                     cross_check: payRes.crossCheck,
                     parsed: payRes.parsed,
                     message: payRes.status === 'verified'
@@ -1266,27 +1287,24 @@ export default async function handler(req, res) {
                 const expiresAtMs = Date.now() + 10 * 60 * 1000;
                 const expiresAt = new Date(expiresAtMs).toISOString();
 
-                let storedInDb = false;
-                try {
-                    await supabaseServer
-                        .from('email_change_otps')
-                        .update({ consumed_at: new Date().toISOString() })
-                        .eq('composite_user_id', compUserId)
-                        .is('consumed_at', null);
+                await supabaseServer
+                    .from('email_change_otps')
+                    .update({ consumed_at: new Date().toISOString() })
+                    .eq('composite_user_id', compUserId)
+                    .is('consumed_at', null);
 
-                    const { error: insErr } = await supabaseServer
-                        .from('email_change_otps')
-                        .insert([{
-                            composite_user_id: compUserId,
-                            company_id: String(actor.company_id || company_id || '101'),
-                            new_email: newEmail,
-                            otp_hash: otpHash,
-                            attempts: 0,
-                            max_attempts: 5,
-                            expires_at: expiresAt
-                        }]);
-                    if (!insErr) storedInDb = true;
-                } catch (_) {}
+                const { error: insErr } = await supabaseServer
+                    .from('email_change_otps')
+                    .insert([{
+                        composite_user_id: compUserId,
+                        company_id: String(actor.company_id || company_id || '101'),
+                        new_email: newEmail,
+                        otp_hash: otpHash,
+                        attempts: 0,
+                        max_attempts: 5,
+                        expires_at: expiresAt
+                    }]);
+                if (insErr) throw insErr;
 
                 const sentToNew = await safeSendEmail(
                     sendSystemEmail,
@@ -1317,84 +1335,57 @@ export default async function handler(req, res) {
                     );
                 }
 
-                const otpChallengeToken = storedInDb
-                    ? null
-                    : signSessionToken({
-                        purpose: 'email_change_otp',
-                        composite_user_id: compUserId,
-                        new_email: newEmail,
-                        otp_hash: otpHash,
-                        exp: expiresAtMs
-                    });
-
                 return res.status(200).json({
                     success: true,
                     message: `নতুন ইমেইল (${newEmail}) এ ৬-ডিজিট OTP পাঠানো হয়েছে। ১০ মিনিটের মধ্যে যাচাই করুন।`,
-                    expires_at: expiresAt,
-                    otp_challenge_token: otpChallengeToken
+                    expires_at: expiresAt
                 });
             }
 
             case 'verify_email_change_otp': {
                 const newEmail = String(srcPayload.new_email || srcPayload.email || '').trim().toLowerCase();
                 const otpCode = String(srcPayload.otp || srcPayload.otp_code || '').trim();
-                const challengeToken = String(srcPayload.otp_challenge_token || '').trim();
 
                 if (!isValidEmailFormat(newEmail) || !/^\d{6}$/.test(otpCode)) {
                     return res.status(400).json({ success: false, message: 'সঠিক নতুন ইমেইল এবং ৬-ডিজিট OTP দিন।' });
                 }
 
-                let verifiedOtp = false;
-                try {
-                    const { data: otpRow, error: otpErr } = await supabaseServer
-                        .from('email_change_otps')
-                        .select('*')
-                        .eq('composite_user_id', compUserId)
-                        .eq('new_email', newEmail)
-                        .is('consumed_at', null)
-                        .order('created_at', { ascending: false })
-                        .limit(1)
-                        .maybeSingle();
+                const { data: otpRow, error: otpErr } = await supabaseServer
+                    .from('email_change_otps')
+                    .select('*')
+                    .eq('composite_user_id', compUserId)
+                    .eq('new_email', newEmail)
+                    .is('consumed_at', null)
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                    .maybeSingle();
 
-                    if (!otpErr && otpRow) {
-                        if (Date.now() > new Date(otpRow.expires_at).getTime()) {
-                            await supabaseServer.from('email_change_otps').update({ consumed_at: new Date().toISOString() }).eq('id', otpRow.id);
-                            return res.status(400).json({ success: false, message: 'OTP-এর মেয়াদ শেষ হয়ে গেছে। নতুন OTP অনুরোধ করুন।' });
-                        }
-                        if (Number(otpRow.attempts || 0) >= Number(otpRow.max_attempts || 5)) {
-                            await supabaseServer.from('email_change_otps').update({ consumed_at: new Date().toISOString() }).eq('id', otpRow.id);
-                            return res.status(429).json({ success: false, message: 'সর্বোচ্চ চেষ্টা সীমা অতিক্রম করেছে। নতুন OTP অনুরোধ করুন।' });
-                        }
-                        if (!verifyOtpHash(otpCode, compUserId, newEmail, otpRow.otp_hash)) {
-                            const nextAttempts = Number(otpRow.attempts || 0) + 1;
-                            await supabaseServer.from('email_change_otps').update({
-                                attempts: nextAttempts,
-                                consumed_at: nextAttempts >= Number(otpRow.max_attempts || 5) ? new Date().toISOString() : null
-                            }).eq('id', otpRow.id);
-                            return res.status(400).json({ success: false, message: 'ভুল OTP কোড দিয়েছেন।' });
-                        }
-                        const { data: consumedRow } = await supabaseServer
-                            .from('email_change_otps')
-                            .update({ consumed_at: new Date().toISOString() })
-                            .eq('id', otpRow.id).is('consumed_at', null).select('id').maybeSingle();
-                        if (!consumedRow) {
-                            return res.status(400).json({ success: false, message: 'এই OTP ইতিমধ্যে ব্যবহৃত হয়েছে।' });
-                        }
-                        verifiedOtp = true;
-                    }
-                } catch (_) {}
-
-                if (!verifiedOtp) {
-                    const parsedChallenge = verifySessionToken(challengeToken);
-                    if (
-                        !parsedChallenge ||
-                        parsedChallenge.purpose !== 'email_change_otp' ||
-                        String(parsedChallenge.composite_user_id) !== String(compUserId) ||
-                        String(parsedChallenge.new_email).toLowerCase() !== newEmail ||
-                        !verifyOtpHash(otpCode, compUserId, newEmail, parsedChallenge.otp_hash)
-                    ) {
-                        return res.status(400).json({ success: false, message: 'OTP যাচাই করা যায়নি বা মেয়াদ শেষ হয়ে গেছে।' });
-                    }
+                if (otpErr) throw otpErr;
+                if (!otpRow) {
+                    return res.status(400).json({ success: false, message: 'সক্রিয় কোনো OTP অনুরোধ পাওয়া যায়নি। নতুন OTP অনুরোধ করুন।' });
+                }
+                if (Date.now() > new Date(otpRow.expires_at).getTime()) {
+                    await supabaseServer.from('email_change_otps').update({ consumed_at: new Date().toISOString() }).eq('id', otpRow.id);
+                    return res.status(400).json({ success: false, message: 'OTP-এর মেয়াদ শেষ হয়ে গেছে। নতুন OTP অনুরোধ করুন।' });
+                }
+                if (Number(otpRow.attempts || 0) >= Number(otpRow.max_attempts || 5)) {
+                    await supabaseServer.from('email_change_otps').update({ consumed_at: new Date().toISOString() }).eq('id', otpRow.id);
+                    return res.status(429).json({ success: false, message: 'সর্বোচ্চ চেষ্টা সীমা অতিক্রম করেছে। নতুন OTP অনুরোধ করুন।' });
+                }
+                if (!verifyOtpHash(otpCode, compUserId, newEmail, otpRow.otp_hash)) {
+                    const nextAttempts = Number(otpRow.attempts || 0) + 1;
+                    await supabaseServer.from('email_change_otps').update({
+                        attempts: nextAttempts,
+                        consumed_at: nextAttempts >= Number(otpRow.max_attempts || 5) ? new Date().toISOString() : null
+                    }).eq('id', otpRow.id);
+                    return res.status(400).json({ success: false, message: 'ভুল OTP কোড দিয়েছেন।' });
+                }
+                const { data: consumedRow } = await supabaseServer
+                    .from('email_change_otps')
+                    .update({ consumed_at: new Date().toISOString() })
+                    .eq('id', otpRow.id).is('consumed_at', null).select('id').maybeSingle();
+                if (!consumedRow) {
+                    return res.status(400).json({ success: false, message: 'এই OTP ইতিমধ্যে ব্যবহৃত হয়েছে।' });
                 }
 
                 const previousEmail = String(actor.buyer_email || '').trim();
@@ -1918,7 +1909,7 @@ export default async function handler(req, res) {
                 const cid = actor.company_id || company_id;
                 const idemKey = getIdempotencyKey(req, body, srcPayload);
                 const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, action);
-                if (!idem.ok) return res.status(400).json({ success: false, message: idem.message });
+                if (!idem.ok) return res.status(idem.status || 400).json({ success: false, message: idem.message });
                 if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
 
                 const qty = Math.min(2000, Math.max(1, parseInt(srcPayload.quantity, 10) || 1));
@@ -2160,7 +2151,7 @@ export default async function handler(req, res) {
                 const cid = actor.company_id || company_id;
                 const idemKey = getIdempotencyKey(req, body, srcPayload);
                 const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, action);
-                if (!idem.ok) return res.status(400).json({ success: false, message: idem.message });
+                if (!idem.ok) return res.status(idem.status || 400).json({ success: false, message: idem.message });
                 if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
 
                 const pricing = await loadPricingRules(cid);
@@ -2250,7 +2241,7 @@ export default async function handler(req, res) {
                 const cid = actor.company_id || company_id;
                 const idemKey = getIdempotencyKey(req, body, srcPayload);
                 const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, action);
-                if (!idem.ok) return res.status(400).json({ success: false, message: idem.message });
+                if (!idem.ok) return res.status(idem.status || 400).json({ success: false, message: idem.message });
                 if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
 
                 const amount = roundMoney(Number(srcPayload.amount || 0));
