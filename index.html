@@ -9,14 +9,9 @@
     <title>Sigma PhD™</title>
     <script>
         window.SIGMAPHD_PAYMENT_SMS_ROUTES = {
-            primary: '/api/submit-payment-sms',
-            candidates: [
-                '/api/submit-payment-sms',
-                '/api/root-proxy',
-                '/api/submitPaymentSMS',
-                '/api/sms'
-            ],
-            emailSenderEndpoint: '/api/email-sender'
+            primary: '/api/root-proxy',
+            candidates: ['/api/root-proxy'],
+            emailSenderEndpoint: '/api/root-proxy'
         };
         window.__SIGMA_SCRIPT_JS_FAILED = false;
     </script>
@@ -711,9 +706,17 @@
     <script src="mobile-banking-sms-modal.js" onerror="console.warn('[Sigma] mobile-banking-sms-modal.js not found')"></script>
     <script src="script.js" onerror="window.__SIGMA_SCRIPT_JS_FAILED = true; console.warn('[Sigma] script.js failed to load')"></script>
 
-    <!-- Core Auth & Modal Fallbacks (Works even if script.js fails or omits handlers) -->
+    <!-- Core Auth & Modal Fallbacks -->
     <script>
         (function initCoreAuthAndModalFallbacks() {
+            window.getSigmaSessionToken = function () {
+                try {
+                    return sessionStorage.getItem('SIGMA_SESSION_TOKEN') || localStorage.getItem('SIGMA_SESSION_TOKEN') || '';
+                } catch (_) {
+                    return '';
+                }
+            };
+
             window.showToast = window.showToast || function (msg, variant = 'success') {
                 const toast = document.getElementById('toast');
                 const text = document.getElementById('toast-text');
@@ -766,39 +769,27 @@
                     }
 
                     if (btn) { btn.disabled = true; btn.classList.add('opacity-70'); }
-                    const endpoints = ['/api/root-proxy', '/api/auth-proxy', '/api/login'];
-                    let lastError = 'লগইন ব্যর্থ হয়েছে।';
-
                     try {
-                        for (const url of endpoints) {
-                            try {
-                                const res = await fetch(url, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({
-                                        action: 'login',
-                                        company_id: '101',
-                                        user_name: userName,
-                                        password,
-                                        payload: { user_name: userName, password }
-                                    })
-                                });
-                                if (res.status === 404) continue;
-                                const data = await res.json().catch(() => ({}));
-                                if (res.ok && data.success !== false && data.ok !== false) {
-                                    const token = data.session_token || data.token || data.data?.session_token || '';
-                                    const compId = data.composite_user_id || data.data?.composite_user_id || '';
-                                    showPage2ForUser(userName, token, compId);
-                                    window.showToast('সফলভাবে লগইন হয়েছে।', 'success');
-                                    return;
-                                }
-                                lastError = data.message || data.error || lastError;
-                                break;
-                            } catch (err) {
-                                lastError = err?.message || lastError;
-                            }
+                        const res = await fetch('/api/root-proxy', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                action: 'authenticate_user',
+                                company_id: '101',
+                                payload: { user_name: userName, password }
+                            })
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (res.ok && data.success !== false && data.ok !== false) {
+                            const token = data.session_token || data.token || data.data?.session_token || '';
+                            const compId = data.user?.composite_user_id || data.composite_user_id || '';
+                            showPage2ForUser(userName, token, compId);
+                            window.showToast('সফলভাবে লগইন হয়েছে।', 'success');
+                            return;
                         }
-                        window.showToast(lastError, 'error');
+                        window.showToast(data.message || data.error || 'লগইন ব্যর্থ হয়েছে।', 'error');
+                    } catch (err) {
+                        window.showToast(err?.message || 'লগইন ব্যর্থ হয়েছে।', 'error');
                     } finally {
                         if (btn) { btn.disabled = false; btn.classList.remove('opacity-70'); }
                     }
@@ -832,10 +823,7 @@
     <!-- Buy New ID Modal Payment Flow Controller -->
     <script>
         (function initLandingBuyPaymentFlow() {
-            const PAYMENT_SMS_ENDPOINTS = Array.isArray(window.SIGMAPHD_PAYMENT_SMS_ROUTES?.candidates) &&
-                window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates.length > 0
-                ? window.SIGMAPHD_PAYMENT_SMS_ROUTES.candidates
-                : ['/api/submit-payment-sms', '/api/root-proxy'];
+            const PAYMENT_SMS_ENDPOINTS = ['/api/root-proxy'];
 
             let selectedSourceKey = null;
             let loadedAccountsByChannel = { nagad: null, bkash: null, rocket: null };
@@ -895,32 +883,14 @@
                 if (loadingEl) loadingEl.textContent = 'ব্যাকএন্ড থেকে নাম্বার আনা হচ্ছে...';
 
                 try {
+                    const token = typeof window.getSigmaSessionToken === 'function' ? window.getSigmaSessionToken() : '';
+                    const headers = { 'Content-Type': 'application/json' };
+                    if (token) headers.Authorization = `Bearer ${token}`;
+
                     const res = await fetch('/api/root-proxy', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers,
                         body: JSON.stringify({ action: 'get_payment_accounts', company_id: '101', payload: { channel: channelKey } })
-                    });
-                    if (res.ok) {
-                        const data = await res.json().catch(() => ({}));
-                        const list = Array.isArray(data.accounts) ? data.accounts : [];
-                        const activeRow = list.find((item) => item && item.is_active !== false) || list[0] || null;
-                        if (activeRow && activeRow.account_number) {
-                            const normalized = {
-                                channel_type: channelKey,
-                                account_number: String(activeRow.account_number).trim(),
-                                account_name: String(activeRow.account_name || 'Sigma PhD').trim(),
-                                account_type: String(activeRow.account_type || 'personal').trim()
-                            };
-                            loadedAccountsByChannel[channelKey] = normalized;
-                            return normalized;
-                        }
-                    }
-                } catch (_) {}
-
-                try {
-                    const res = await fetch(`/api/payment-accounts?channel=${encodeURIComponent(channelKey)}`, {
-                        method: 'GET',
-                        headers: { 'Accept': 'application/json' }
                     });
                     if (res.ok) {
                         const data = await res.json().catch(() => ({}));
@@ -1155,6 +1125,8 @@
                 const senderMobile = document.getElementById('landingSenderMobileInput')?.value?.trim() || buyerMobile;
 
                 const bodyPayload = {
+                    order_type: 'single',
+                    request_type: 'Single',
                     role: 'sender',
                     direction: 'outgoing',
                     context: payload.context,
@@ -1171,40 +1143,27 @@
                     sender_mobile: senderMobile,
                     receiver_account: payload.receiver_account,
                     amount: payload.amount,
-                    net_payable: Number.isFinite(currentNetPayableAmount) ? currentNetPayableAmount : payload.amount,
                     payment_time: payload.payment_time,
                     payment_date: payload.payment_date,
                     outgoing_sms: payload.raw_message,
                     sms_text: payload.raw_message
                 };
 
-                let lastError = null;
-                for (const route of PAYMENT_SMS_ENDPOINTS) {
-                    try {
-                        const isProxy = route.endsWith('/root-proxy');
-                        const res = await fetch(route, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(
-                                isProxy
-                                    ? { action: 'submit_payment_sms', company_id: '101', payload: bodyPayload }
-                                    : bodyPayload
-                            )
-                        });
-                        const data = await res.json().catch(() => ({}));
-                        if (res.ok && data.ok !== false && data.success !== false) {
-                            return { ...data, routedVia: route };
-                        }
-                        if (res.status === 404) {
-                            lastError = new Error(`${route} -> HTTP 404`);
-                            continue;
-                        }
-                        throw new Error(data.message || data.error || `${route} -> HTTP ${res.status}`);
-                    } catch (err) {
-                        lastError = err;
-                    }
+                const token = typeof window.getSigmaSessionToken === 'function' ? window.getSigmaSessionToken() : '';
+                const headers = { 'Content-Type': 'application/json' };
+                if (token) headers.Authorization = `Bearer ${token}`;
+
+                const route = PAYMENT_SMS_ENDPOINTS[0];
+                const res = await fetch(route, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ action: 'submit_payment_sms', company_id: '101', payload: bodyPayload })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.ok !== false && data.success !== false) {
+                    return { ...data, routedVia: route };
                 }
-                throw lastError || new Error('All payment SMS routes failed');
+                throw new Error(data.message || data.error || `HTTP ${res.status}`);
             }
 
             async function submitSmsNow(payload) {
@@ -1400,10 +1359,24 @@
                 if (submitBtn) submitBtn.disabled = true;
 
                 try {
-                    if (typeof window.requestPasswordRecovery !== 'function') {
-                        throw new Error('requestPasswordRecovery পাওয়া যায়নি।');
+                    let result = null;
+                    if (typeof window.requestPasswordRecovery === 'function') {
+                        result = await window.requestPasswordRecovery({ user_name: cleanUserName, buyer_mobile: cleanedMobile });
+                    } else {
+                        const res = await fetch('/api/root-proxy', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                action: 'recover_password',
+                                company_id: '101',
+                                payload: { user_name: cleanUserName, buyer_mobile: cleanedMobile }
+                            })
+                        });
+                        result = await res.json().catch(() => ({}));
+                        if (!res.ok || result.success === false) {
+                            throw new Error(result.error || result.message || 'রিকভারি ব্যর্থ হয়েছে।');
+                        }
                     }
-                    const result = await window.requestPasswordRecovery({ user_name: cleanUserName, buyer_mobile: cleanedMobile });
                     if (statusBox) {
                         statusBox.classList.remove('hidden');
                         statusBox.className = 'bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-2.5 font-bengali text-[11px] text-emerald-300';
