@@ -422,7 +422,7 @@ function sanitizeChatMessage(rawMessage) {
 async function resolveServerExpectedAmount({ companyId, payload = {}, walletBalance = 0 }) {
     const kind = String(payload.order_type || payload.request_type || payload.flow || '').trim().toLowerCase();
     if (!kind) {
-        return { ok: true, amount: null, source: 'none' };
+        return { ok: false, amount: null, message: 'order_type অথবা request_type আবশ্যক।' };
     }
 
     const pricing = await loadPricingRules(companyId);
@@ -1213,14 +1213,11 @@ export default async function handler(req, res) {
                     return res.status(400).json({
                         ok: false,
                         success: false,
-                        message: serverPrice.message || 'অসমর্থিত order_type।'
+                        message: serverPrice.message || 'order_type অথবা request_type আবশ্যক।'
                     });
                 }
 
-                const expectedAmount = roundMoney(
-                    Number(serverPrice.amount ?? srcPayload.net_payable ?? srcPayload.amount ?? 0)
-                );
-
+                const expectedAmount = roundMoney(Number(serverPrice.amount ?? 0));
                 if (!(expectedAmount > 0)) {
                     return res.status(400).json({
                         ok: false,
