@@ -1156,7 +1156,8 @@ export default async function handler(req, res) {
             'authenticate_user',
             'register_new_license',
             'preview_single_license',
-            'recover_password'
+            'recover_password',
+            'get_payment_accounts'
         ];
         const validityAllowedActions = [
             'open_extend_validity_modal',
@@ -1166,9 +1167,12 @@ export default async function handler(req, res) {
             'submit_payment_sms'
         ];
 
-        if (publicActions.includes(action)) {
+        const orderKind = String(srcPayload.order_type || srcPayload.request_type || srcPayload.flow || '').trim().toLowerCase();
+        const isPublicSingleSms = action === 'submit_payment_sms' && (orderKind === 'single' || orderKind === 'license');
+
+        if (publicActions.includes(action) || isPublicSingleSms) {
             const ip = getClientIp(req);
-            const maxReq = action === 'preview_single_license' ? 30 : 15;
+            const maxReq = action === 'preview_single_license' || action === 'get_payment_accounts' ? 30 : 15;
             const rl = await checkRateLimit(`${action}:${ip}`, maxReq, 60 * 1000);
             if (!rl.allowed) {
                 return res.status(429).json({
@@ -1179,7 +1183,7 @@ export default async function handler(req, res) {
         }
 
         let authCtx = null;
-        if (!publicActions.includes(action)) {
+        if (!publicActions.includes(action) && !isPublicSingleSms) {
             authCtx = await getAuthorizedAccount(req, body, srcPayload, validityAllowedActions.includes(action));
             if (authCtx.error) {
                 return res.status(401).json({
@@ -1201,6 +1205,27 @@ export default async function handler(req, res) {
         const compUserId = actor?.composite_user_id;
 
         switch (action) {
+            case 'get_payment_accounts': {
+                const cid = String(srcPayload.company_id || company_id || '101').trim() || '101';
+                const channel = String(srcPayload.channel || '').trim().toLowerCase();
+                let q = supabaseServer.from('payment_accounts').select('*').eq('company_id', cid);
+                if (channel) q = q.ilike('channel_type', channel);
+                const { data, error } = await q;
+                if (error) {
+                    return res.status(200).json({
+                        success: true,
+                        accounts: [{
+                            channel_type: channel || 'nagad',
+                            account_number: '01818589423',
+                            account_name: 'Sigma PhD',
+                            account_type: 'personal',
+                            is_active: true
+                        }]
+                    });
+                }
+                return res.status(200).json({ success: true, accounts: data || [] });
+            }
+
             case 'submit_payment_sms': {
                 const cid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
                 const targetCompUserId = actor?.composite_user_id || srcPayload.composite_user_id || null;
