@@ -18,6 +18,7 @@
             ],
             emailSenderEndpoint: '/api/email-sender'
         };
+        window.__SIGMA_SCRIPT_JS_FAILED = false;
     </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -130,7 +131,7 @@
                 </div>
             </div>
 
-            <form onsubmit="handleMainSignIn(event)" class="space-y-4" autocomplete="off">
+            <form id="mainLoginForm" onsubmit="handleMainSignIn(event)" class="space-y-4" autocomplete="off">
                 <div>
                     <input type="text" id="mainUserName" required maxlength="64" pattern="[A-Za-z0-9_@.-]+" autocomplete="username" placeholder="Enter user_name"
                         class="w-full bg-[#080a0f] border border-slate-700/60 rounded-2xl py-3 px-4 text-emerald-400 font-medium tracking-wide focus:outline-none focus:border-emerald-500 transition-all text-sm">
@@ -141,7 +142,7 @@
                 </div>
 
                 <div class="grid grid-cols-2 gap-2.5 mt-2">
-                    <button type="submit"
+                    <button type="submit" id="mainSignInBtn"
                         class="w-full bg-[#0fa968] hover:bg-[#0c8e57] text-slate-950 font-bold py-3.5 px-3 rounded-2xl flex items-center justify-center space-x-1.5 transition-all active:scale-95 shadow-lg shadow-emerald-900/20 text-sm sm:text-base cursor-pointer">
                         <span>Sign In</span>
                         <i class="fa-solid fa-arrow-right text-xs sm:text-sm"></i>
@@ -157,7 +158,7 @@
 
             <div class="my-4 border-t border-slate-800"></div>
 
-            <button type="button" onclick="openBuyLicenseLandingModal()"
+            <button type="button" id="buyNewIdBtn" onclick="openBuyLicenseLandingModal()"
                 class="w-full buy-btn-gradient text-slate-950 font-extrabold py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 shadow-lg active:scale-95 text-base cursor-pointer">
                 <i class="fa-solid fa-credit-card text-base text-slate-900"></i>
                 <span>Buy New ID</span>
@@ -293,7 +294,7 @@
         </div>
     </div>
 
-    <!-- Buy License Landing Modal (Step-by-Step Mobile Banking + Outgoing SMS Auto-Fill) -->
+    <!-- Buy License Landing Modal -->
     <div id="buyLicenseLandingModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 text-xs max-h-[94vh] overflow-y-auto">
             <button type="button" onclick="closeBuyLicenseLandingModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer">
@@ -301,7 +302,7 @@
             </button>
             <h3 class="text-base font-bold text-white">Buy New ID / License</h3>
 
-            <!-- Step 1: Buyer Details + Net Payable + Pay by Mobile Banking -->
+            <!-- Step 1 -->
             <div id="landingStep1FormWrap" data-role="landing-initial-summary" class="space-y-2.5">
                 <form id="landingBuyForm" onsubmit="handleLandingBuySubmit(event)" novalidate class="space-y-2.5" autocomplete="off">
                     <div>
@@ -320,23 +321,23 @@
                     <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-1.5">
                         <div class="flex justify-between text-slate-300">
                             <span>Base Price:</span>
-                            <span id="singleBasePriceText" class="font-mono"></span>
+                            <span id="singleBasePriceText" class="font-mono">৳ 100.00</span>
                         </div>
                         <div class="flex justify-between text-emerald-400">
                             <span>Discount:</span>
-                            <span id="singleDiscountText" class="font-mono"></span>
+                            <span id="singleDiscountText" class="font-mono">৳ 0.00</span>
                         </div>
                         <div class="flex justify-between border-t border-slate-800 pt-1.5 font-semibold text-white">
                             <span>Subtotal:</span>
-                            <span id="singleSubtotalText" class="font-mono"></span>
+                            <span id="singleSubtotalText" class="font-mono">৳ 100.00</span>
                         </div>
                         <div class="flex justify-between text-sky-300">
                             <span>VAT:</span>
-                            <span id="singleVatText" class="font-mono"></span>
+                            <span id="singleVatText" class="font-mono">৳ 0.00</span>
                         </div>
                         <div class="flex justify-between border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
                             <span>Net Payable:</span>
-                            <span id="singlePayableText" class="font-mono"></span>
+                            <span id="singlePayableText" class="font-mono">৳ 100.00</span>
                         </div>
                     </div>
 
@@ -348,7 +349,7 @@
                 </form>
             </div>
 
-            <!-- Step 2: Select Channel & Copy -> Sender Mobile -> Outgoing SMS Auto-Fill -> Dual Cross-Check -->
+            <!-- Step 2 -->
             <div id="landingMobileBankingStepWrap" class="hidden space-y-2.5">
                 <div class="flex items-center justify-between bg-[#080a0f] border border-slate-800 rounded-xl px-3 py-2">
                     <button type="button" onclick="backToLandingStep1()" class="text-slate-300 hover:text-white text-[11px] font-bold cursor-pointer">
@@ -359,7 +360,6 @@
                     </span>
                 </div>
 
-                <!-- 2A. Select Channel & Copy Backend Receiver Account -->
                 <div id="landingSourceSelectorCard" class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2">
                     <div class="flex items-center justify-between">
                         <span class="text-[11px] font-bold text-slate-300">১. কোন অ্যাকাউন্টে পাঠাবেন (ব্যাকএন্ড):</span>
@@ -383,7 +383,6 @@
                     </div>
                 </div>
 
-                <!-- 2B. Sender Mobile Number -->
                 <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-1.5">
                     <label for="landingSenderMobileInput" class="block text-[11px] font-bold text-slate-300">
                         ২. আপনি কোন মোবাইল থেকে পাঠিয়েছেন? <span class="text-rose-400">*</span>
@@ -392,7 +391,6 @@
                         class="w-full bg-[#131822] border border-slate-700 focus:border-emerald-500 rounded-xl py-2 px-3 text-emerald-300 font-mono text-xs outline-none">
                 </div>
 
-                <!-- 2C. Outgoing SMS Box + Auto-Filled Columns (No Balance) -->
                 <div id="landingSmsBoxWrap" class="hidden bg-[#080a0f] border border-indigo-500/40 rounded-2xl p-3 space-y-2.5">
                     <div class="flex items-center justify-between">
                         <span id="landingSmsHeader" class="text-indigo-300 font-bold text-[11px]">
@@ -710,8 +708,126 @@
         </div>
     </div>
 
-    <script src="mobile-banking-sms-modal.js"></script>
-    <script src="script.js"></script>
+    <script src="mobile-banking-sms-modal.js" onerror="console.warn('[Sigma] mobile-banking-sms-modal.js not found')"></script>
+    <script src="script.js" onerror="window.__SIGMA_SCRIPT_JS_FAILED = true; console.warn('[Sigma] script.js failed to load')"></script>
+
+    <!-- Core Auth & Modal Fallbacks (Works even if script.js fails or omits handlers) -->
+    <script>
+        (function initCoreAuthAndModalFallbacks() {
+            window.showToast = window.showToast || function (msg, variant = 'success') {
+                const toast = document.getElementById('toast');
+                const text = document.getElementById('toast-text');
+                if (!toast || !text) return;
+                text.textContent = String(msg || '');
+                toast.className = toast.className.replace(/bg-(emerald|rose|amber)-600/g, '');
+                const colorClass = variant === 'error' ? 'bg-rose-600' : variant === 'warning' ? 'bg-amber-600' : 'bg-emerald-600';
+                toast.classList.add(colorClass);
+                toast.classList.remove('hidden');
+                clearTimeout(window.__sigmaToastTimer);
+                window.__sigmaToastTimer = setTimeout(() => toast.classList.add('hidden'), 3500);
+            };
+
+            window.hideToast = window.hideToast || function () {
+                document.getElementById('toast')?.classList.add('hidden');
+            };
+
+            function showPage2ForUser(userName, sessionToken, compositeUserId) {
+                const page1 = document.getElementById('page1');
+                const page2 = document.getElementById('page2');
+                const userEl = document.getElementById('currentLoggedInUser');
+                if (userEl) userEl.textContent = userName;
+                if (sessionToken) {
+                    try {
+                        sessionStorage.setItem('SIGMA_SESSION_TOKEN', sessionToken);
+                        localStorage.setItem('SIGMA_SESSION_TOKEN', sessionToken);
+                    } catch (_) {}
+                }
+                if (compositeUserId) window.ACTIVE_COMPOSITE_USER_ID = compositeUserId;
+                if (page1) page1.classList.add('hidden');
+                if (page2) page2.classList.remove('hidden');
+                if (typeof window.syncDashboardIframeUser === 'function') {
+                    window.syncDashboardIframeUser(`101_${userName}`, {
+                        user_name: userName,
+                        composite_user_id: compositeUserId || ''
+                    });
+                }
+            }
+
+            if (typeof window.handleMainSignIn !== 'function') {
+                window.handleMainSignIn = async function (event) {
+                    if (event) event.preventDefault();
+                    const userName = (document.getElementById('mainUserName')?.value || '').trim();
+                    const password = document.getElementById('mainUserPassword')?.value || '';
+                    const btn = document.getElementById('mainSignInBtn');
+
+                    if (!userName || !password) {
+                        window.showToast('user_name এবং Password দিন।', 'error');
+                        return;
+                    }
+
+                    if (btn) { btn.disabled = true; btn.classList.add('opacity-70'); }
+                    const endpoints = ['/api/root-proxy', '/api/auth-proxy', '/api/login'];
+                    let lastError = 'লগইন ব্যর্থ হয়েছে।';
+
+                    try {
+                        for (const url of endpoints) {
+                            try {
+                                const res = await fetch(url, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                        action: 'login',
+                                        company_id: '101',
+                                        user_name: userName,
+                                        password,
+                                        payload: { user_name: userName, password }
+                                    })
+                                });
+                                if (res.status === 404) continue;
+                                const data = await res.json().catch(() => ({}));
+                                if (res.ok && data.success !== false && data.ok !== false) {
+                                    const token = data.session_token || data.token || data.data?.session_token || '';
+                                    const compId = data.composite_user_id || data.data?.composite_user_id || '';
+                                    showPage2ForUser(userName, token, compId);
+                                    window.showToast('সফলভাবে লগইন হয়েছে।', 'success');
+                                    return;
+                                }
+                                lastError = data.message || data.error || lastError;
+                                break;
+                            } catch (err) {
+                                lastError = err?.message || lastError;
+                            }
+                        }
+                        window.showToast(lastError, 'error');
+                    } finally {
+                        if (btn) { btn.disabled = false; btn.classList.remove('opacity-70'); }
+                    }
+                };
+            }
+
+            if (typeof window.openBuyLicenseLandingModal !== 'function') {
+                window.openBuyLicenseLandingModal = function () {
+                    const modal = document.getElementById('buyLicenseLandingModal');
+                    if (!modal) return;
+                    if (typeof window.resetLandingPaymentFlow === 'function') {
+                        window.resetLandingPaymentFlow();
+                    }
+                    document.getElementById('landingStep1FormWrap')?.classList.remove('hidden');
+                    document.getElementById('landingMobileBankingStepWrap')?.classList.add('hidden');
+                    modal.classList.remove('hidden');
+                };
+            }
+
+            if (typeof window.closeBuyLicenseLandingModal !== 'function') {
+                window.closeBuyLicenseLandingModal = function () {
+                    document.getElementById('buyLicenseLandingModal')?.classList.add('hidden');
+                    if (typeof window.resetLandingPaymentFlow === 'function') {
+                        window.resetLandingPaymentFlow();
+                    }
+                };
+            }
+        })();
+    </script>
 
     <!-- Buy New ID Modal Payment Flow Controller -->
     <script>
