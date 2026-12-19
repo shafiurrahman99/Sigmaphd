@@ -77,7 +77,6 @@ async function checkRateLimit(key, maxRequests = 30, windowMs = 60 * 1000, bypas
         return checkMemoryRateLimit(key, maxRequests, windowMs);
     }
 
-    // Fail-open when atomic RPC is unavailable so live cross-check requests aren't bricked with 429
     return { allowed: true, retryAfterSec: 0 };
 }
 
@@ -276,6 +275,13 @@ function normalizePhoneDigits(phone) {
     return digits;
 }
 
+function normalizeTxnId(rawTxn = '') {
+    return String(rawTxn || '')
+        .trim()
+        .toUpperCase()
+        .replace(/(BALANCE|TK|BDT)$/i, '');
+}
+
 function parseSmsDateTimeMs(dateStr = '', timeStr = '') {
     const m = String(dateStr || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
     if (!m) return null;
@@ -312,9 +318,7 @@ function parseMobileBankingSms(smsText = '') {
     }
 
     const amount = amountMatch ? Number(amountMatch[1]) : null;
-    const txnId = txnMatch
-        ? txnMatch[1].trim().toUpperCase().replace(/(BALANCE|TK|BDT)$/i, '')
-        : '';
+    const txnId = txnMatch ? normalizeTxnId(txnMatch[1]) : '';
     const dateStr = dtMatch ? dtMatch[1] : '';
     const timeStr = dtMatch ? dtMatch[2] : '';
     const dtMs = parseSmsDateTimeMs(dateStr, timeStr);
@@ -380,6 +384,91 @@ function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expectedAmo
         outgoing: outParsed,
         incoming: inParsed
     };
+}
+
+async function resolveOrderIndependentSmsPair({
+    companyId,
+    txnId,
+    direction,
+    rawSms,
+    amount,
+    expectedAmount,
+    channel,
+    senderAccount,
+    receiverAccount,
+    smsDatetimeRaw,
+    sourceTrusted
+}) {
+    const cleanTxn = normalizeTxnId(txnId);
+    if (!cleanTxn) return null;
+
+    const { data, error } = await supabaseServer.rpc('sms_pair_upsert_and_match', {
+        p_company_id: String(companyId || '101'),
+        p_txn_id: cleanTxn,
+        p_direction: String(direction || 'unknown').toLowerCase(),
+        p_raw_sms: String(rawSms || ''),
+        p_amount: Number(amount || 0),
+        p_expected_amount: expectedAmount != null ? Number(expectedAmount) : null,
+        p_channel: String(channel || 'nagad').toLowerCase(),
+        p_sender_account: String(senderAccount || ''),
+        p_receiver_account: String(receiverAccount || ''),
+        p_sms_datetime_raw: String(smsDatetimeRaw || ''),
+        p_source_trusted: Boolean(sourceTrusted)
+    });
+
+    if (error) {
+        console.warn('[SMS PAIR RPC WARNING]:', error.message || error);
+        return null;
+    }
+    return Array.isArray(data) ? data[0] : data;
+}
+
+async function consumePaymentOnceIdempotent({
+    companyId,
+    txnId,
+    channel,
+    amount,
+    compositeUserId,
+    consumedBy
+}) {
+    const cleanTxn = normalizeTxnId(txnId);
+    if (!cleanTxn) return { ok: false, alreadyConsumed: false };
+
+    const { data: existing } = await supabaseServer
+        .from('payment_consumptions')
+        .select('id, status, consumed_by')
+        .eq('company_id', String(companyId || '101'))
+        .or(`txn_id.eq.${cleanTxn},gateway_ref.eq.${cleanTxn}`)
+        .limit(1)
+        .maybeSingle();
+
+    if (existing) {
+        return { ok: true, alreadyConsumed: true, row: existing };
+    }
+
+    const { data: inserted, error } = await supabaseServer
+        .from('payment_consumptions')
+        .insert([{
+            company_id: String(companyId || '101'),
+            txn_id: cleanTxn,
+            gateway_ref: cleanTxn,
+            mfs_channel: String(channel || 'nagad').toLowerCase(),
+            amount: Number(amount || 0),
+            status: 'CONSUMED',
+            composite_user_id: compositeUserId || null,
+            consumed_by: consumedBy || 'auto_sms_pair',
+            consumed_at: new Date().toISOString()
+        }])
+        .select()
+        .maybeSingle();
+
+    if (error && error.code === '23505') {
+        return { ok: true, alreadyConsumed: true };
+    }
+    if (error) {
+        console.warn('[CONSUMPTION INSERT WARNING]:', error.message || error);
+    }
+    return { ok: true, alreadyConsumed: false, row: inserted || null };
 }
 
 function toSafeNumber(val, fallback = 0) {
@@ -476,6 +565,7 @@ async function processMobileBankingFlow({
     const crossCheck = crossCheckSmsPair(outgoingSms, incomingSms, expectedAmount);
     const merged = crossCheck.merged_fields;
     const channel = String(srcPayload.mfs_channel || srcPayload.channel || 'nagad').trim().toLowerCase() || 'nagad';
+    const sourceTrusted = Boolean(reqHeaders['x-sigma-webhook-verified'] === '1');
 
     const mfsInfo = await consumeMobileBankingSmsPayment({
         supabaseServer,
@@ -506,18 +596,35 @@ async function processMobileBankingFlow({
     }
 
     const atomicConsumed = Boolean(mfsInfo.consumed ?? mfsInfo.atomic_consumed ?? true);
-    const effectiveTxnId = String(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '')
-        .trim()
-        .toUpperCase()
-        .replace(/(BALANCE|TK|BDT)$/i, '');
-    const sourceTrusted = Boolean(reqHeaders['x-sigma-webhook-verified'] === '1');
-    const effectiveStatus =
-        sourceTrusted &&
-        crossCheck.status === 'CROSS_MATCHED' &&
-        !crossCheck.stale_timestamp &&
-        atomicConsumed
+    const effectiveTxnId = normalizeTxnId(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '');
+
+    const outParsed = parseMobileBankingSms(outgoingSms);
+    const inParsed = parseMobileBankingSms(incomingSms);
+    const activeSmsParsed = inParsed.valid ? inParsed : outParsed;
+    const smsDirection = inParsed.valid ? 'incoming' : (outParsed.valid ? 'outgoing' : 'unknown');
+
+    const pairResult = effectiveTxnId
+        ? await resolveOrderIndependentSmsPair({
+            companyId,
+            txnId: effectiveTxnId,
+            direction: smsDirection,
+            rawSms: incomingSms || outgoingSms || '',
+            amount: activeSmsParsed.amount ?? merged.amount ?? expectedAmount,
+            expectedAmount,
+            channel,
+            senderAccount: merged.sender_account || srcPayload.sender_account || '',
+            receiverAccount: merged.receiver_account || srcPayload.receiver_account || '',
+            smsDatetimeRaw: merged.datetime || '',
+            sourceTrusted
+        })
+        : null;
+
+    const autoApproved = Boolean(pairResult?.auto_approved && !pairResult?.already_consumed);
+    const effectiveStatus = autoApproved
+        ? 'verified'
+        : (sourceTrusted && crossCheck.status === 'CROSS_MATCHED' && !crossCheck.stale_timestamp && atomicConsumed
             ? 'verified'
-            : 'wait_for_admin_approval';
+            : 'wait_for_admin_approval');
 
     let rpcSync = null;
     if (effectiveTxnId) {
@@ -534,7 +641,7 @@ async function processMobileBankingFlow({
                 sms_datetime_raw: merged.datetime || null,
                 outgoing_sms: outgoingSms || null,
                 incoming_sms: incomingSms || null,
-                cross_check_status: crossCheck.status,
+                cross_check_status: pairResult?.pair_status || crossCheck.status,
                 source_trusted: sourceTrusted,
                 status: effectiveStatus
             }], { onConflict: 'company_id,txn_id' });
@@ -564,10 +671,11 @@ async function processMobileBankingFlow({
 
     const finalCrossCheck = {
         ...crossCheck,
-        backend_matched: Boolean(rpcSync?.cross_check_status === 'CROSS_MATCHED' || rpcSync?.outgoing_id),
+        backend_matched: Boolean(autoApproved || rpcSync?.cross_check_status === 'CROSS_MATCHED' || rpcSync?.outgoing_id),
         matched_outgoing_id: rpcSync?.outgoing_id ?? null,
         outgoing_sms_created_at: rpcSync?.outgoing_sms_created_at ?? null,
-        status: rpcSync?.cross_check_status || crossCheck.status
+        pair_status: pairResult?.pair_status || crossCheck.status,
+        status: autoApproved ? 'AUTO_APPROVED' : (rpcSync?.cross_check_status || crossCheck.status)
     };
 
     return {
@@ -576,6 +684,8 @@ async function processMobileBankingFlow({
         gatewayRef: mfsInfo.gateway_ref,
         txnId: effectiveTxnId,
         status: effectiveStatus,
+        autoApproved,
+        pairResult,
         atomicConsumed,
         crossCheck: finalCrossCheck,
         parsed: merged,
@@ -1201,13 +1311,14 @@ export default async function handler(req, res) {
                     gateway_ref: payRes.gatewayRef,
                     trx_id: payRes.txnId,
                     status: payRes.status,
+                    auto_approved: payRes.autoApproved,
                     pricing_source: serverPrice.source,
                     atomic_consumed: payRes.atomicConsumed,
                     cross_check: payRes.crossCheck,
                     parsed: payRes.parsed,
                     message: payRes.status === 'verified'
-                        ? 'Mobile Banking SMS ক্রস-চেক ও ভেরিফাই সম্পন্ন হয়েছে।'
-                        : 'Mobile Banking SMS সাবমিট হয়েছে — Wait for Admin Approval।',
+                        ? 'Mobile Banking SMS ক্রস-চেক ও অটো-ভেরিফাই সম্পন্ন হয়েছে।'
+                        : 'Mobile Banking SMS সংরক্ষিত হয়েছে — ম্যাচ হলে অটো-অ্যাপ্রুভ হবে।',
                     gateway: payRes.gatewayInfo
                 });
             }
@@ -1949,6 +2060,10 @@ export default async function handler(req, res) {
                 });
                 if (!payRes.ok) return res.status(400).json({ success: false, message: payRes.message });
 
+                const isAutoActivated = Boolean(payRes.autoApproved);
+                const nowIso = new Date().toISOString();
+                const expiresAtIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+
                 const adminId = `${cid}_admin`;
                 const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
                 const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
@@ -1963,7 +2078,9 @@ export default async function handler(req, res) {
                     password: hashPassword(generatedPassword),
                     coupon_code: couponCode,
                     role: 'User',
-                    status: 'Pending',
+                    status: isAutoActivated ? 'Active' : 'Pending',
+                    activated_at: isAutoActivated ? nowIso : null,
+                    validity_expires_at: isAutoActivated ? expiresAtIso : null,
                     request_type: 'Single',
                     owner_id: adminId,
                     upline_id: adminId,
@@ -1973,13 +2090,34 @@ export default async function handler(req, res) {
                     wallet_balance: 0.0,
                     validity_days: 30,
                     pending_validity_days: 0,
-                    validity_approval_status: 'NONE',
+                    validity_approval_status: isAutoActivated ? 'Approved' : 'NONE',
                     token_version: 1
-                }]).select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance').single();
+                }]).select('id, company_id, user_id, user_name, coupon_code, role, status, activated_at, validity_expires_at, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance').single();
                 if (error) throw error;
 
+                if (isAutoActivated && payRes.txnId) {
+                    const compUid = `${cid}:${generatedUserId}`;
+                    await consumePaymentOnceIdempotent({
+                        companyId: cid,
+                        txnId: payRes.txnId,
+                        channel: srcPayload.mfs_channel || srcPayload.channel || 'nagad',
+                        amount: summary.payableAmount,
+                        compositeUserId: compUid,
+                        consumedBy: `auto_license:${createdRow.id}`
+                    });
+                    await supabaseServer
+                        .from('mobile_banking_sms_pairs')
+                        .update({
+                            pair_status: 'CONSUMED',
+                            consumed_at: nowIso,
+                            consumed_by_account_id: createdRow.id
+                        })
+                        .eq('company_id', cid)
+                        .eq('txn_id', payRes.txnId);
+                }
+
                 const verifiedNewRecipient = resolveVerifiedEmail(createdRow?.buyer_email, email);
-                await safeSendEmail(sendNewLicenseEmail, {
+                const emailSent = await safeSendEmail(sendNewLicenseEmail, {
                     toEmail: verifiedNewRecipient,
                     buyerName: name,
                     userName: createdRow?.user_name || generatedUserName,
@@ -1989,14 +2127,18 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     gateway_success: true,
+                    auto_activated: isAutoActivated,
+                    email_sent: emailSent,
                     payment_method: payRes.paymentMethod,
-                    message: `${payRes.paymentMethod} — Single license request submitted.`,
+                    message: isAutoActivated
+                        ? `${payRes.paymentMethod} — SMS ম্যাচ হওয়ায় লাইসেন্স অটো-অ্যাক্টিভ হয়েছে এবং মেইল পাঠানো হয়েছে।`
+                        : `${payRes.paymentMethod} — Single license request submitted.`,
                     data: createdRow,
                     processed_account: {
                         user_id: createdRow?.user_id || generatedUserId,
                         user_name: createdRow?.user_name || generatedUserName,
                         coupon_code: createdRow?.coupon_code || couponCode,
-                        status: createdRow?.status || 'Pending',
+                        status: createdRow?.status || (isAutoActivated ? 'Active' : 'Pending'),
                         request_type: 'Single'
                     },
                     summary: { ...summary, payment_method: payRes.paymentMethod },
