@@ -516,12 +516,22 @@
             </div>
 
             <form id="incomingSmsForm" onsubmit="submitIncomingSmsToDatabase(event)" class="space-y-3">
-                <div>
-                    <label class="block text-[11px] font-bold text-slate-300 mb-1">MFS Channel</label>
-                    <div class="grid grid-cols-3 gap-2">
-                        <button type="button" data-sms-ch="nagad" onclick="selectIncomingSmsChannel('nagad')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-amber-500/60 text-amber-300 font-bold cursor-pointer">Nagad</button>
-                        <button type="button" data-sms-ch="bkash" onclick="selectIncomingSmsChannel('bkash')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-slate-700 text-pink-300 font-bold cursor-pointer">bKash</button>
-                        <button type="button" data-sms-ch="rocket" onclick="selectIncomingSmsChannel('rocket')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-slate-700 text-indigo-300 font-bold cursor-pointer">Rocket</button>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-300 mb-1">MFS Channel</label>
+                        <div class="grid grid-cols-3 gap-1.5">
+                            <button type="button" data-sms-ch="nagad" onclick="selectIncomingSmsChannel('nagad')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-amber-500/60 text-amber-300 font-bold cursor-pointer">Nagad</button>
+                            <button type="button" data-sms-ch="bkash" onclick="selectIncomingSmsChannel('bkash')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-slate-700 text-pink-300 font-bold cursor-pointer">bKash</button>
+                            <button type="button" data-sms-ch="rocket" onclick="selectIncomingSmsChannel('rocket')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-slate-700 text-indigo-300 font-bold cursor-pointer">Rocket</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label for="incomingOrderTypeSelect" class="block text-[11px] font-bold text-slate-300 mb-1">Order / Request Type</label>
+                        <select id="incomingOrderTypeSelect" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-amber-300 outline-none">
+                            <option value="single">single (License)</option>
+                            <option value="lot">lot (Bulk Lot)</option>
+                            <option value="validity">validity (Extension)</option>
+                        </select>
                     </div>
                 </div>
 
@@ -554,7 +564,6 @@
                     <input type="text" id="incomingNotesInput" placeholder="User ID / Lot / Validity note..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none">
                 </div>
 
-                <!-- Inline Bearer Token Helper (shown when missing or unauthorized) -->
                 <div id="smsAuthTokenHelper" class="hidden bg-amber-950/50 border border-amber-500/40 rounded-xl p-2.5 space-y-2">
                     <p class="text-[11px] text-amber-200 font-bold">Bearer Session Token প্রয়োজন (Admin/Super Admin লগইন বা টোকেন দিন):</p>
                     <div class="flex gap-2">
@@ -583,9 +592,6 @@
         const PROXY_ENDPOINT = '/api/root-proxy';
         const APPROVAL_PROXY_ENDPOINT = '/api/approval-proxy';
 
-        let cachedCompaniesMap = {
-            '101': { company_id: 101, secret_pass: '101pass', layout_settings: { company_name: '101 কোম্পানি' } }
-        };
         let activeApprovalCompanyId = '101';
         let activeCompanyModule = 'blocks';
         let validityApprovalsList = [];
@@ -675,33 +681,35 @@
         }
 
         async function authenticateWithProxy(username, password) {
-            const endpoints = [PROXY_ENDPOINT, APPROVAL_PROXY_ENDPOINT];
-            for (const url of endpoints) {
-                try {
-                    const resp = await fetch(url, {
-                        method: 'POST',
-                        credentials: 'include',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            action: 'admin_login',
-                            company_id: activeApprovalCompanyId,
-                            username,
-                            password,
-                            payload: { username, password, role: 'super_admin' }
-                        })
-                    });
-                    if (resp.status === 404) continue;
-                    const json = await resp.json().catch(() => ({}));
-                    const token = json?.session_token || json?.token || json?.data?.session_token || '';
-                    if (resp.ok && json?.success !== false && token) {
-                        setSessionToken(token);
-                        return { ok: true, token };
+            const actionsToTry = ['auth_login', 'admin_login'];
+            for (const url of [PROXY_ENDPOINT, APPROVAL_PROXY_ENDPOINT]) {
+                for (const actionName of actionsToTry) {
+                    try {
+                        const resp = await fetch(url, {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                action: actionName,
+                                company_id: activeApprovalCompanyId,
+                                username,
+                                password,
+                                payload: { username, password, role: 'super_admin' }
+                            })
+                        });
+                        if (resp.status === 404) continue;
+                        const json = await resp.json().catch(() => ({}));
+                        const token = json?.session_token || json?.token || json?.data?.session_token || '';
+                        if (resp.ok && json?.success !== false && token) {
+                            setSessionToken(token);
+                            return { ok: true, token };
+                        }
+                        if (resp.status === 401) {
+                            return { ok: false, message: json?.message || json?.error || 'ভুল এডমিন আইডি বা পাসওয়ার্ড!' };
+                        }
+                    } catch (err) {
+                        return { ok: false, message: err?.message || 'Network error during authentication' };
                     }
-                    if (!resp.ok || json?.success === false) {
-                        return { ok: false, message: json?.message || json?.error || `Auth failed (${resp.status})` };
-                    }
-                } catch (err) {
-                    return { ok: false, message: err?.message || 'Network error during authentication' };
                 }
             }
             return { ok: false, message: 'Auth endpoint returned no session token.' };
@@ -843,6 +851,7 @@
             const dtText = sanitizeText(document.getElementById('incomingDateTimeInput')?.value || '', 40);
             const rawSms = sanitizeText(document.getElementById('incomingSmsRawInput')?.value || '', 600);
             const notes = sanitizeText(document.getElementById('incomingNotesInput')?.value || '', 200);
+            const orderType = sanitizeText(document.getElementById('incomingOrderTypeSelect')?.value || 'single', 20).toLowerCase();
 
             if (!senderAccount || !Number.isFinite(amount) || amount <= 0 || !txnId) return;
 
@@ -858,6 +867,9 @@
 
             submitBtn.disabled = true;
             const payload = {
+                admin_sync: true,
+                order_type: orderType,
+                request_type: orderType,
                 role: 'receiver',
                 direction: 'incoming',
                 company_id: activeApprovalCompanyId,
