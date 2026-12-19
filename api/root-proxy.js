@@ -452,7 +452,7 @@ async function consumePaymentOnceIdempotent({
             company_id: String(companyId || '101'),
             txn_id: cleanTxn,
             gateway_ref: cleanTxn,
-            mfs_channel: String(channel || 'nagad').toLowerCase(),
+            payment_method: String(channel || 'nagad').toLowerCase(),
             amount: Number(amount || 0),
             status: 'CONSUMED',
             composite_user_id: compositeUserId || null,
@@ -576,6 +576,7 @@ async function processMobileBankingFlow({
         payload: {
             ...srcPayload,
             mfs_channel: channel,
+            payment_method: channel,
             outgoing_sms: outgoingSms,
             incoming_sms: incomingSms,
             sender_account: merged.sender_account || srcPayload.sender_account || '',
@@ -637,7 +638,7 @@ async function processMobileBankingFlow({
             .upsert([{
                 company_id: String(companyId),
                 composite_user_id: compositeUserId,
-                mfs_channel: channel,
+                payment_method: channel,
                 sender_account: merged.sender_account || null,
                 receiver_account: merged.receiver_account || null,
                 txn_id: effectiveTxnId,
@@ -2052,10 +2053,11 @@ export default async function handler(req, res) {
                 }
 
                 const cid = String(company_id || '101');
+                const channel = String(srcPayload.mfs_channel || srcPayload.channel || 'nagad').trim().toLowerCase() || 'nagad';
                 const pricing = await loadPricingRules(cid);
                 const summary = calculateSingleIdWithRules(pricing, false, 0);
 
-                // ১. পেমেন্ট কনফার্ম/ভেরিফাই (SMS/Gateway)
+                // ১. মোবাইল ব্যাংকিং পেমেন্ট কনফার্ম/ভেরিফাই
                 const payRes = await processMobileBankingFlow({
                     reqHeaders: req.headers || {},
                     srcPayload,
@@ -2065,62 +2067,48 @@ export default async function handler(req, res) {
                 });
                 if (!payRes.ok) return res.status(400).json({ success: false, message: payRes.message });
 
-                // ২. সরাসরি Active লাইসেন্স, আইডি-পাসওয়ার্ড ও কুপন তৈরি
-                const nowIso = new Date().toISOString();
+                // ২. ক্রেডেনশিয়াল ও ডাইরেক্ট Active লাইসেন্স RPC কল
                 const validityDays = 30;
-                const expiresAtIso = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000).toISOString();
-
-                const adminId = `${cid}_admin`;
                 const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
                 const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
                 const requestedPw = String(srcPayload.password || srcPayload.initial_password || '').trim();
                 const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
-                const couponCode = computeFixedCouponCode(generatedUserId, mobile);
-                const compUid = `${cid}:${generatedUserId}`;
+                const gatewayRef = normalizeTxnId(payRes.txnId || payRes.gatewayRef || `MFS_${Date.now()}`);
 
-                const { data: createdRow, error } = await supabaseServer.from('accounts_master').insert([{
-                    company_id: cid,
-                    user_id: generatedUserId,
-                    user_name: generatedUserName,
-                    password: hashPassword(generatedPassword),
-                    coupon_code: couponCode,
-                    role: 'User',
-                    status: 'Active',
-                    activated_at: nowIso,
-                    validity_expires_at: expiresAtIso,
-                    request_type: 'Single',
-                    owner_id: adminId,
-                    upline_id: adminId,
-                    buyer_name: name,
-                    buyer_mobile: mobile,
-                    buyer_email: email,
-                    wallet_balance: 0.0,
-                    validity_days: validityDays,
-                    pending_validity_days: 0,
-                    validity_approval_status: 'Approved',
-                    token_version: 1
-                }]).select('id, company_id, user_id, user_name, coupon_code, role, status, activated_at, validity_expires_at, request_type, owner_id, upline_id, buyer_name, buyer_mobile, buyer_email, wallet_balance').single();
-                if (error) throw error;
+                const { data: rpcData, error: rpcErr } = await supabaseServer.rpc('activate_new_license_direct', {
+                    p_company_id: cid,
+                    p_user_id: generatedUserId,
+                    p_user_name: generatedUserName,
+                    p_hashed_password: hashPassword(generatedPassword),
+                    p_buyer_name: name,
+                    p_buyer_mobile: mobile,
+                    p_buyer_email: email || null,
+                    p_gateway_ref: gatewayRef,
+                    p_amount: summary.payableAmount,
+                    p_validity_days: validityDays,
+                    p_payment_method: channel
+                });
+                if (rpcErr) throw rpcErr;
 
-                // ৩. ডুপ্লিকেট ঠেকাতে পেমেন্ট রেফারেন্স একবার CONSUMED লক করো
-                const refKey = normalizeTxnId(payRes.txnId || payRes.gatewayRef || '');
-                if (refKey) {
-                    await consumePaymentOnceIdempotent({
-                        companyId: cid,
-                        txnId: refKey,
-                        channel: srcPayload.mfs_channel || srcPayload.channel || 'nagad',
-                        amount: summary.payableAmount,
-                        compositeUserId: compUid,
-                        consumedBy: `direct_license:${createdRow.id}`
-                    });
-                }
+                const activated = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+                const compUid = activated?.composite_user_id || `${cid}:${generatedUserId}`;
+
+                // ৩. payment_consumptions-এ একবার CONSUMED লক
+                await consumePaymentOnceIdempotent({
+                    companyId: cid,
+                    txnId: gatewayRef,
+                    channel,
+                    amount: summary.payableAmount,
+                    compositeUserId: compUid,
+                    consumedBy: `direct_license:${activated?.account_id || generatedUserId}`
+                });
 
                 // ৪. অ্যাক্টিভ হওয়ার সাথে সাথেই ইমেইলে আইডি-পাসওয়ার্ড পাঠাও
-                const verifiedNewRecipient = resolveVerifiedEmail(createdRow?.buyer_email, email);
+                const verifiedNewRecipient = resolveVerifiedEmail(email);
                 const emailSent = await safeSendEmail(sendNewLicenseEmail, {
                     toEmail: verifiedNewRecipient,
                     buyerName: name,
-                    userName: createdRow?.user_name || generatedUserName,
+                    userName: activated?.user_name || generatedUserName,
                     password: generatedPassword
                 }, 'register_new_license');
 
@@ -2133,13 +2121,13 @@ export default async function handler(req, res) {
                     message: emailSent
                         ? `${payRes.paymentMethod} — পেমেন্ট কনফার্ম হওয়ায় লাইসেন্স অ্যাক্টিভ হয়েছে এবং ইমেইলে আইডি-পাসওয়ার্ড পাঠানো হয়েছে।`
                         : `${payRes.paymentMethod} — পেমেন্ট কনফার্ম হওয়ায় লাইসেন্স অ্যাক্টিভ হয়েছে।`,
-                    data: createdRow,
+                    data: activated,
                     processed_account: {
-                        user_id: createdRow?.user_id || generatedUserId,
-                        user_name: createdRow?.user_name || generatedUserName,
-                        coupon_code: createdRow?.coupon_code || couponCode,
-                        status: createdRow?.status || 'Active',
-                        validity_expires_at: createdRow?.validity_expires_at || expiresAtIso,
+                        user_id: activated?.user_id || generatedUserId,
+                        user_name: activated?.user_name || generatedUserName,
+                        coupon_code: activated?.coupon_code || computeFixedCouponCode(generatedUserId, mobile),
+                        status: activated?.status || 'Active',
+                        validity_expires_at: activated?.validity_expires_at || null,
                         request_type: 'Single'
                     },
                     summary: { ...summary, payment_method: payRes.paymentMethod },
