@@ -56,6 +56,63 @@ const expandedSummaryYears = {};
 const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /* =========================================================================
+ * SAFE CLIENT FALLBACKS (IF EXTERNAL HELPERS ARE NOT LOADED YET)
+ * ========================================================================= */
+function safeEscapeHtml(str = '') {
+    if (typeof escapeHtml === 'function') return escapeHtml(str);
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function safeSanitizeText(val = '', maxLen = 200) {
+    if (typeof sanitizeTextInput === 'function') return sanitizeTextInput(val, maxLen);
+    return String(val ?? '').trim().slice(0, maxLen);
+}
+
+function safeFormatMoney(val = 0) {
+    if (typeof formatMoney === 'function') return formatMoney(val);
+    return `৳ ${roundClientMoney(val).toFixed(2)}`;
+}
+
+function safeShowToast(msg, type = 'info') {
+    if (typeof showToast === 'function') return showToast(msg, type);
+    console.warn(`[${type}]`, msg);
+}
+
+function safeOpenModal(id) {
+    if (typeof openModal === 'function') return openModal(id);
+    document.getElementById(id)?.classList.remove('hidden');
+}
+
+function safeCloseModal(id) {
+    if (typeof closeModal === 'function') return closeModal(id);
+    document.getElementById(id)?.classList.add('hidden');
+}
+
+function safeGetSessionToken(actionName = '') {
+    if (typeof getSessionToken === 'function') return getSessionToken(actionName);
+    return '';
+}
+
+function createClientIdempotencyKey(prefix = 'sms') {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return `${prefix}_${crypto.randomUUID()}`;
+    }
+    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function mapContextToOrderType(contextType = '') {
+    const k = String(contextType || '').toLowerCase();
+    if (k.includes('lot')) return { order_type: 'lot', request_type: 'Lot' };
+    if (k.includes('validity')) return { order_type: 'validity', request_type: 'Validity' };
+    return { order_type: 'single', request_type: 'Single' };
+}
+
+/* =========================================================================
  * PRICING NORMALIZATION & CALCULATION HELPERS (AFTER_WALLET VAT)
  * ========================================================================= */
 function roundClientMoney(val) {
@@ -226,7 +283,7 @@ function ensureMobileBankingSmsModal() {
         <div class="bg-[#131822] border border-slate-700 w-full max-w-lg rounded-2xl p-5 shadow-2xl space-y-3 text-xs text-slate-200">
             <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
                 <div>
-                    <h3 class="text-sm font-bold text-white">${escapeHtml(SIGMA_MOBILE_BANKING_CONFIG.label)}</h3>
+                    <h3 class="text-sm font-bold text-white">${safeEscapeHtml(SIGMA_MOBILE_BANKING_CONFIG.label)}</h3>
                     <p class="text-[11px] text-slate-400">Net Payable: <span id="smsModalExpectedAmount" class="text-emerald-400 font-mono font-bold">৳ 0.00</span> • Context: <span id="smsModalContextType" class="text-indigo-300 font-mono"></span></p>
                 </div>
                 <button type="button" id="closeSmsCrossCheckModalBtn" class="text-slate-400 hover:text-white text-base font-bold px-2 cursor-pointer">✕</button>
@@ -282,21 +339,52 @@ function ensureMobileBankingSmsModal() {
 }
 
 async function submitSmsToRootProxy(payload) {
-    const token = getSessionToken('submit_payment_sms');
-    const res = await fetch(PROXY_URL, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({
-            action: 'submit_payment_sms',
-            company_id: GLOBAL_COMPANY_ID,
-            session_token: token,
-            payload
-        })
-    });
-    return res.json().catch(() => ({ success: false, message: 'SMS যাচাই ব্যর্থ হয়েছে।' }));
+    const token = safeGetSessionToken('submit_payment_sms');
+    const mapped = mapContextToOrderType(payload?.context_type || payload?.meta?.contextType);
+    const idempotencyKey = payload?.idempotency_key || createClientIdempotencyKey('sms');
+
+    const enrichedPayload = {
+        ...mapped,
+        ...payload,
+        order_type: payload?.order_type || mapped.order_type,
+        request_type: payload?.request_type || mapped.request_type,
+        idempotency_key: idempotencyKey
+    };
+
+    try {
+        const res = await fetch(PROXY_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Idempotency-Key': idempotencyKey,
+                ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({
+                action: 'submit_payment_sms',
+                company_id: GLOBAL_COMPANY_ID,
+                session_token: token,
+                idempotency_key: idempotencyKey,
+                payload: enrichedPayload
+            })
+        });
+
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+            return {
+                success: false,
+                ok: false,
+                status_code: res.status,
+                message: data?.message || `সার্ভার ত্রুটি (${res.status})।`
+            };
+        }
+        return data || { success: false, ok: false, message: 'SMS যাচাই ব্যর্থ হয়েছে।' };
+    } catch (err) {
+        return {
+            success: false,
+            ok: false,
+            message: err?.message || 'নেটওয়ার্ক ত্রুটি: SMS সার্ভারে সংযোগ করা যায়নি।'
+        };
+    }
 }
 
 function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubmit }) {
@@ -312,8 +400,7 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
                         const result = await onSubmit({
                             ...mfsPayload,
                             payment_method: SIGMA_MOBILE_BANKING_CONFIG.label,
-                            mobile_banking: true,
-                            sms_verified: true
+                            mobile_banking: true
                         });
                         resolve(result);
                         return result;
@@ -327,7 +414,7 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
     }
 
     const modal = ensureMobileBankingSmsModal();
-    document.getElementById('smsModalExpectedAmount').textContent = formatMoney(amount);
+    document.getElementById('smsModalExpectedAmount').textContent = safeFormatMoney(amount);
     document.getElementById('smsModalContextType').textContent = String(contextType || 'MOBILE_BANKING_SMS');
 
     const outEl = document.getElementById('smsOutgoingInput');
@@ -338,6 +425,7 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
     const amtEl = document.getElementById('smsAmountInput');
     const dtEl = document.getElementById('smsDatetimeInput');
     const badgeEl = document.getElementById('smsCrossCheckBadge');
+    const submitBtn = document.getElementById('submitSmsCrossCheckBtn');
 
     outEl.value = '';
     inEl.value = '';
@@ -346,6 +434,10 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
     txnEl.value = '';
     amtEl.value = amount > 0 ? String(amount) : '';
     dtEl.value = '';
+    if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'SMS যাচাই ও সাবমিট';
+    }
 
     const runLiveParse = () => {
         const check = crossCheckClientSmsPair(outEl.value, inEl.value, amount > 0 ? amount : null);
@@ -367,9 +459,15 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
     outEl.oninput = runLiveParse;
     inEl.oninput = runLiveParse;
 
+    const flowIdempotencyKey = createClientIdempotencyKey('mb_flow');
+
     return new Promise((resolve) => {
         const cleanup = () => {
-            closeModal('sigmaSmsCrossCheckModal');
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'SMS যাচাই ও সাবমিট';
+            }
+            safeCloseModal('sigmaSmsCrossCheckModal');
         };
 
         document.getElementById('closeSmsCrossCheckModalBtn').onclick = () => {
@@ -382,25 +480,30 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
             resolve({ success: false, cancelled: true, message: 'Mobile Banking SMS বাতিল করা হয়েছে।' });
         };
 
-        document.getElementById('submitSmsCrossCheckBtn').onclick = async () => {
+        submitBtn.onclick = async () => {
+            if (submitBtn.disabled) return;
+
             const check = runLiveParse();
-            const txnId = sanitizeTextInput(txnEl.value || '', 64).toUpperCase();
+            const txnId = safeSanitizeText(txnEl.value || '', 64).toUpperCase();
             const senderAccount = normalizeClientPhoneDigits(senderEl.value || '');
             const receiverAccount = normalizeClientPhoneDigits(receiverEl.value || '');
             const parsedAmount = roundClientMoney(amtEl.value || amount);
-            const dtRaw = sanitizeTextInput(dtEl.value || '', 40);
+            const dtRaw = safeSanitizeText(dtEl.value || '', 40);
 
             if (!txnId || !(parsedAmount > 0)) {
-                showToast('সঠিক TxnID এবং Amount দিন।', 'warn');
+                safeShowToast('সঠিক TxnID এবং Amount দিন।', 'warn');
                 return;
             }
+
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'যাচাই হচ্ছে...';
 
             const smsPayload = {
                 context_type: contextType,
                 net_payable: amount,
                 amount: parsedAmount,
-                outgoing_sms: sanitizeTextInput(outEl.value || '', 500),
-                incoming_sms: sanitizeTextInput(inEl.value || '', 500),
+                outgoing_sms: safeSanitizeText(outEl.value || '', 500),
+                incoming_sms: safeSanitizeText(inEl.value || '', 500),
                 sender_account: senderAccount,
                 sender_mobile: senderAccount,
                 receiver_account: receiverAccount,
@@ -410,27 +513,33 @@ function openMobileBankingFlowModal({ contextType, netPayable, meta = {}, onSubm
                 cross_check_status: check.status,
                 payment_method: SIGMA_MOBILE_BANKING_CONFIG.label,
                 mobile_banking: true,
-                sms_verified: true,
+                idempotency_key: flowIdempotencyKey,
                 meta
             };
 
             const proxyRes = await submitSmsToRootProxy(smsPayload);
             if (!proxyRes?.ok && !proxyRes?.success) {
-                showToast(proxyRes?.message || 'SMS যাচাই ব্যর্থ হয়েছে।', 'error');
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'SMS যাচাই ও সাবমিট';
+                safeShowToast(proxyRes?.message || 'SMS যাচাই ব্যর্থ হয়েছে।', 'error');
                 return;
             }
+
+            const serverStatus = proxyRes.status || 'wait_for_admin_approval';
+            const serverVerified = Boolean(proxyRes.sms_verified ?? (serverStatus === 'verified' || serverStatus === 'approved'));
 
             cleanup();
             const result = await onSubmit({
                 ...smsPayload,
                 gateway_ref: proxyRes.gateway_ref || txnId,
                 cross_check: proxyRes.cross_check || check,
-                sms_status: proxyRes.status || 'wait_for_admin_approval'
+                sms_status: serverStatus,
+                sms_verified: serverVerified
             });
             resolve(result);
         };
 
-        openModal('sigmaSmsCrossCheckModal');
+        safeOpenModal('sigmaSmsCrossCheckModal');
     });
 }
 
@@ -439,9 +548,9 @@ function showSmsSubmitBanner(boxId, message, trxId) {
     if (!box) return;
     box.className = 'p-3 rounded-xl bg-emerald-950/80 border border-emerald-400/60 text-emerald-200 text-xs font-semibold space-y-1';
     box.innerHTML = `
-        <div class="font-bold text-emerald-300">${escapeHtml(SIGMA_MOBILE_BANKING_CONFIG.label)}</div>
-        <div>${escapeHtml(message)}</div>
-        <div class="font-mono text-[11px] text-emerald-400">TxnID: ${escapeHtml(trxId)}</div>
+        <div class="font-bold text-emerald-300">${safeEscapeHtml(SIGMA_MOBILE_BANKING_CONFIG.label)}</div>
+        <div>${safeEscapeHtml(message)}</div>
+        <div class="font-mono text-[11px] text-emerald-400">TxnID: ${safeEscapeHtml(trxId)}</div>
     `;
     box.classList.remove('hidden');
     box.style.display = 'block';
