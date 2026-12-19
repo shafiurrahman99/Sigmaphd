@@ -1,18 +1,19 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
-import {
-    sendNewLicenseEmail,
-    sendNewLotEmail
-} from './email-sender.js';
+import { sendNewLicenseEmail, sendNewLotEmail } from './email-sender.js';
+
+// ---------------------------------------------------------------------------
+// Config & Clients
+// ---------------------------------------------------------------------------
 
 const supabaseUrl = process.env.SIGMAPHD_URL || process.env.SUPABASE_URL;
-const supabaseServiceKey = process.env.SIGMAPHD_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+const supabaseServiceKey =
+    process.env.SIGMAPHD_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
 const SESSION_SECRET = String(process.env.SESSION_SECRET || '').trim();
 
 if (!supabaseUrl || !supabaseServiceKey) {
     console.error('[PROXY CONFIG CRITICAL]: Missing database URL or service role key.');
 }
-
 if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
     console.error('[PROXY SECURITY CRITICAL]: SESSION_SECRET is missing or shorter than 32 characters.');
 }
@@ -23,10 +24,14 @@ const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '',
 
 const RATE_PER_MONTH = 100;
 const DEFAULT_SINGLE_ID_PRICE = 100;
-const ALLOWED_CHAT_CHANNELS = new Set(['Public_Forum', 'Support_Forum']);
-const ALLOW_MEMORY_RATE_LIMIT_FALLBACK = String(process.env.ALLOW_MEMORY_RATE_LIMIT_FALLBACK || 'true').toLowerCase() === 'true';
+const ALLOW_MEMORY_RATE_LIMIT_FALLBACK =
+    String(process.env.ALLOW_MEMORY_RATE_LIMIT_FALLBACK || 'true').toLowerCase() === 'true';
 
 const rateLimitStore = new Map();
+
+// ---------------------------------------------------------------------------
+// Rate Limiting & Idempotency
+// ---------------------------------------------------------------------------
 
 function checkMemoryRateLimit(key, maxRequests = 30, windowMs = 60 * 1000) {
     const now = Date.now();
@@ -68,12 +73,6 @@ async function checkRateLimit(key, maxRequests = 30, windowMs = 60 * 1000, bypas
     return { allowed: true, retryAfterSec: 0 };
 }
 
-function getClientIp(req) {
-    const forwarded = req.headers?.['x-forwarded-for'];
-    if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
-    return req.socket?.remoteAddress || 'unknown';
-}
-
 function getIdempotencyKey(req, body, payload) {
     const raw =
         req.headers?.['idempotency-key'] ||
@@ -87,14 +86,14 @@ function getIdempotencyKey(req, body, payload) {
 
 async function acquireIdempotencyKey(key, companyId, actorId, actionName) {
     if (!key) return { ok: false, status: 400, message: 'idempotency_key আবশ্যক।' };
-    const { error } = await supabaseServer
-        .from('idempotency_keys')
-        .insert([{
+    const { error } = await supabaseServer.from('idempotency_keys').insert([
+        {
             idempotency_key: key,
             company_id: String(companyId || '101'),
             actor_id: String(actorId || 'anonymous'),
             action_name: String(actionName || '')
-        }]);
+        }
+    ]);
     if (error && error.code === '23505') return { ok: true, duplicate: true };
     if (error) {
         console.error('[IDEMPOTENCY DB ERROR]:', error);
@@ -103,125 +102,35 @@ async function acquireIdempotencyKey(key, companyId, actorId, actionName) {
     return { ok: true, duplicate: false };
 }
 
-function hashPassword(plainPassword) {
-    const plain = String(plainPassword ?? '');
-    if (!plain) throw new Error('Password cannot be empty.');
-    const salt = crypto.randomBytes(16).toString('hex');
-    const derivedHex = crypto.scryptSync(plain, salt, 64).toString('hex');
-    return `scrypt:${salt}:${derivedHex}`;
-}
-
-async function safeSendEmail(fn, params, label) {
+async function releaseIdempotencyKey(key) {
+    if (!key) return;
     try {
-        const targetEmail = String(params?.toEmail || '').trim();
-        if (!targetEmail || !isValidEmailFormat(targetEmail)) return false;
-        const res = await fn(params);
-        if (res && typeof res === 'object' && 'sent' in res) {
-            if (!res.sent) console.warn(`[EMAIL NOT SENT - ${label}]:`, res.reason || 'UNKNOWN_REASON');
-            return Boolean(res.sent);
-        }
-        return true;
+        await supabaseServer.from('idempotency_keys').delete().eq('idempotency_key', key);
     } catch (err) {
-        console.error(`[EMAIL ERROR - ${label}]:`, err);
-        return false;
+        console.warn('[IDEMPOTENCY RELEASE WARN]:', err?.message || err);
     }
 }
 
-function resolveVerifiedEmail(primaryEmail, fallbackEmail = '') {
-    const cleanPrimary = String(primaryEmail || '').trim();
-    if (cleanPrimary && isValidEmailFormat(cleanPrimary)) return cleanPrimary;
-    const cleanFallback = String(fallbackEmail || '').trim();
-    if (cleanFallback && isValidEmailFormat(cleanFallback)) return cleanFallback;
-    return '';
+// ---------------------------------------------------------------------------
+// Auth & Session Helpers
+// ---------------------------------------------------------------------------
+
+function getClientIp(req) {
+    const forwarded = req.headers?.['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
+    return req.socket?.remoteAddress || 'unknown';
 }
 
-function generateStrongPassword8(length = 8) {
-    const targetLength = Math.min(36, Math.max(8, Number(length) || 8));
-    const upperChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    const lowerChars = 'abcdefghijkmnopqrstuvwxyz';
-    const numberChars = '23456789';
-    const symbolChars = '@#$%&*!?';
-    const allChars = upperChars + lowerChars + numberChars + symbolChars;
-    const used = new Set();
-    const chars = [];
-    function pickUnique(pool) {
-        const available = [...pool].filter((ch) => !used.has(ch));
-        if (!available.length) return null;
-        const chosen = available[crypto.randomInt(0, available.length)];
-        used.add(chosen);
-        return chosen;
-    }
-    for (const group of [upperChars, lowerChars, numberChars, symbolChars]) {
-        const ch = pickUnique(group);
-        if (ch) chars.push(ch);
-    }
-    while (chars.length < targetLength) {
-        const ch = pickUnique(allChars);
-        if (!ch) break;
-        chars.push(ch);
-    }
-    for (let i = chars.length - 1; i > 0; i--) {
-        const j = crypto.randomInt(0, i + 1);
-        [chars[i], chars[j]] = [chars[j], chars[i]];
-    }
-    return chars.slice(0, targetLength).join('');
+function isAdminRole(role) {
+    return ['Admin', 'SuperAdmin'].includes(String(role || ''));
 }
 
-function hasNoRepeatedChars(str) {
-    const s = String(str ?? '');
-    return new Set(s).size === s.length;
-}
-
-function isStrongPassword8(pw) {
-    const str = String(pw ?? '');
-    return str.length === 8 && hasNoRepeatedChars(str) && /[A-Z]/.test(str) && /[a-z]/.test(str) && /[0-9]/.test(str) && /[^A-Za-z0-9]/.test(str);
-}
-
-function normalizePhoneDigits(phone) {
-    const digits = String(phone ?? '').replace(/\D/g, '');
-    if (!digits) return '';
-    if (digits.startsWith('880') && digits.length > 10) return digits.slice(3);
-    if (digits.startsWith('0') && digits.length === 11) return digits.slice(1);
-    return digits;
-}
-
-function toSafeNumber(val, fallback = 0) {
-    const num = Number(val);
-    return Number.isFinite(num) ? num : fallback;
-}
-
-function roundMoney(val) {
-    return Number(toSafeNumber(val, 0).toFixed(2));
-}
-
-function computeFixedCouponCode(userId, fallbackMobile = '') {
-    const digits = String(fallbackMobile ?? '').replace(/\D/g, '').slice(-4);
-    if (digits.length === 4) return `SIGMA_${digits}`;
-    const cleanUid = String(userId ?? '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
-    if (cleanUid) return cleanUid.startsWith('SIGMA_') || cleanUid.startsWith('SIGMA-') ? cleanUid : `SIGMA_${cleanUid}`;
-    return 'SIGMA_0000';
-}
-
-function isTruthyActive(val) {
-    if (val === false || val === 0) return false;
-    const str = String(val ?? '').trim().toLowerCase();
-    return !['false', '0', 'inactive', 'disabled', 'no'].includes(str);
-}
-
-function isValidEmailFormat(email) {
-    return /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(String(email ?? '').trim());
-}
-
-function isValidPhoneFormat(phone) {
-    return /^[0-9+\-\s]{7,20}$/.test(String(phone ?? '').trim());
-}
-
-function normalizeOrderKind(payload = {}) {
-    const raw = String(payload.order_type || payload.request_type || payload.context_type || payload.flow || '').trim().toUpperCase();
-    if (['SINGLE', 'LICENSE', 'NEW_LICENSE', 'MFS_NEW_LICENSE', 'SINGLE_LICENSE'].includes(raw)) return 'single';
-    if (['LOT', 'BUY_LOT', 'BULK_LOT'].includes(raw)) return 'lot';
-    if (['VALIDITY', 'EXTENSION', 'BUY_VALIDITY', 'VALIDITY_EXTENSION'].includes(raw)) return 'validity';
-    return '';
+function resolveCompanyScope(actor, requestedCompanyId, fallbackCompanyId = '101') {
+    const actorCid = String(actor?.company_id || '').trim();
+    const reqCid = String(requestedCompanyId || '').trim();
+    const fbCid = String(fallbackCompanyId || '101').trim() || '101';
+    if (actor?.role === 'SuperAdmin') return reqCid || actorCid || fbCid;
+    return actorCid || reqCid || fbCid;
 }
 
 function verifySessionToken(token) {
@@ -238,19 +147,9 @@ function verifySessionToken(token) {
         const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
         if (!parsed.exp || Date.now() > Number(parsed.exp)) return null;
         return parsed;
-    } catch (_) { return null; }
-}
-
-function isAdminRole(role) {
-    return ['Admin', 'SuperAdmin'].includes(String(role || ''));
-}
-
-function resolveCompanyScope(actor, requestedCompanyId, fallbackCompanyId = '101') {
-    const actorCid = String(actor?.company_id || '').trim();
-    const reqCid = String(requestedCompanyId || '').trim();
-    const fbCid = String(fallbackCompanyId || '101').trim() || '101';
-    if (actor?.role === 'SuperAdmin') return reqCid || actorCid || fbCid;
-    return actorCid || reqCid || fbCid;
+    } catch (_) {
+        return null;
+    }
 }
 
 function getValidityExpiryMs(accountRow = {}) {
@@ -272,7 +171,8 @@ function getValidityStateMeta(accountRow = {}) {
     const pendingDays = Math.max(0, toSafeNumber(accountRow.pending_validity_days, 0));
     const rawApproval = String(accountRow.validity_approval_status || '').trim();
     const awaitingApproval = rawApproval === 'Admin Approval' || pendingDays > 0;
-    const approvalStatus = awaitingApproval ? 'Admin Approval' : (rawApproval || 'NONE');
+    const approvalStatus = awaitingApproval ? 'Admin Approval' : rawApproval || 'NONE';
+
     return {
         expiryMs,
         validityExpiresAt: expiryMs > 0 ? new Date(expiryMs).toISOString() : null,
@@ -287,59 +187,14 @@ function getValidityStateMeta(accountRow = {}) {
     };
 }
 
-async function loadPricingRules(companyId = '101') {
-    const cid = String(companyId || '101').trim() || '101';
-    const { data, error } = await supabaseServer.from('pricing_rules').select('*').eq('company_id', cid).order('target_value', { ascending: true });
-    if (error || !Array.isArray(data)) return { vatPct: 0, calcMode: 'NONE', validityRules: [], lotRules: [], singleRule: null };
-    const rows = data.filter((r) => isTruthyActive(r.is_active));
-    const validityRules = rows.filter((r) => String(r.rule_type || '').trim().toUpperCase() === 'VALIDITY').map((r) => ({ ...r, target_value: Math.max(0, toSafeNumber(r.target_value, 0)), rate_pct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))), base_amount: Math.max(0, toSafeNumber(r.base_amount, 0)) })).sort((a, b) => a.target_value - b.target_value);
-    const lotRules = rows.filter((r) => String(r.rule_type || '').trim().toUpperCase() === 'LOT').map((r) => ({ ...r, target_value: Math.max(0, toSafeNumber(r.target_value, 0)), rate_pct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))), base_amount: Math.max(0, toSafeNumber(r.base_amount, 0)) })).sort((a, b) => b.target_value - a.target_value);
-    const rawSingleRule = rows.find((r) => String(r.rule_type || '').trim().toUpperCase() === 'SINGLE') || null;
-    const singleRule = rawSingleRule ? { ...rawSingleRule, target_value: Math.max(0, toSafeNumber(rawSingleRule.target_value, 0)), rate_pct: Math.min(100, Math.max(0, toSafeNumber(rawSingleRule.rate_pct, 0))), base_amount: Math.max(0, toSafeNumber(rawSingleRule.base_amount, 0)) } : null;
-    return { vatPct: 0, calcMode: 'NONE', validityRules, lotRules, singleRule };
-}
-
-function calculateValidityWithRules(cartItems = [], pricing = {}) {
-    const ruleMap = new Map();
-    for (const r of (pricing.validityRules || [])) {
-        const key = Math.max(0, parseInt(r.target_value, 10) || 0);
-        if (key > 0) ruleMap.set(key, { discountPct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))), baseAmount: Math.max(0, toSafeNumber(r.base_amount, 0)), label: String(r.label || '').trim() });
-    }
-    let totalDays = 0;
-    const items = (Array.isArray(cartItems) ? cartItems : []).map((item) => {
-        const rawDays = parseInt(item?.days, 10);
-        const months = Math.max(1, parseInt(item?.months, 10) || 1);
-        const qty = Math.min(100, Math.max(1, parseInt(item?.qty, 10) || 1));
-        const unitDays = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : months * 30;
-        const days = unitDays * qty;
-        const matchedRule = ruleMap.get(unitDays) || ruleMap.get(months * 30) || ruleMap.get(days) || null;
-        totalDays += days;
-        return { months: Math.max(1, Math.round(unitDays / 30)), qty, days, label: matchedRule?.label || `${unitDays} Days` };
-    });
-    return { items, totalDays, paymentRequired: false };
-}
-
-function calculateLotWithRules(quantity = 10, pricing = {}) {
-    const parsedQty = parseInt(quantity, 10);
-    const qty = Math.min(2000, Math.max(1, Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1));
-    const sortedSlabs = [...(pricing.lotRules || [])].sort((a, b) => toSafeNumber(b.target_value, 0) - toSafeNumber(a.target_value, 0));
-    const matchedSlab = sortedSlabs.find((s) => qty >= toSafeNumber(s.target_value, 0)) || null;
-    const unitPrice = roundMoney(matchedSlab?.base_amount > 0 ? matchedSlab.base_amount : RATE_PER_MONTH);
-    return { quantity: qty, unitPrice, paymentRequired: false };
-}
-
-function calculateSingleIdWithRules(pricing = {}) {
-    const singleRule = pricing.singleRule || null;
-    const unitPrice = roundMoney(singleRule?.base_amount > 0 ? singleRule.base_amount : DEFAULT_SINGLE_ID_PRICE);
-    return { quantity: 1, unitPrice, paymentRequired: false };
-}
-
 async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = false) {
     const authHeader = req.headers?.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     if (!bearerToken) return { error: 'Unauthorized: Bearer authorization header required.' };
+
     const session = verifySessionToken(bearerToken);
     if (!session) return { error: 'Unauthorized: Invalid or expired session token.' };
+
     if (session?.role === 'SuperAdmin') {
         return {
             account: {
@@ -353,21 +208,35 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
             awaitingApproval: false
         };
     }
+
     const targetId = session.composite_user_id;
     if (!targetId) return { error: 'Unauthorized: Missing user context.' };
-    const { data: account, error } = await supabaseServer.from('accounts_master').select('*').eq('composite_user_id', targetId).single();
+
+    const { data: account, error } = await supabaseServer
+        .from('accounts_master')
+        .select('*')
+        .eq('composite_user_id', targetId)
+        .single();
     if (error || !account) return { error: 'Account not found.' };
     if (account.status === 'Pending') return { error: 'Account is pending approval.' };
+
     if (account.session_revoked_at) {
         const revokedMs = new Date(account.session_revoked_at).getTime();
         const issuedMs = Number(session?.iat || 0);
-        if (!Number.isNaN(revokedMs) && (!issuedMs || issuedMs < revokedMs)) return { error: 'Session revoked. Please sign in again.' };
+        if (!Number.isNaN(revokedMs) && (!issuedMs || issuedMs < revokedMs)) {
+            return { error: 'Session revoked. Please sign in again.' };
+        }
     }
-    if (session?.token_version && Number(account.token_version || 1) !== Number(session.token_version)) return { error: 'Session expired due to version update. Please sign in again.' };
+    if (session?.token_version && Number(account.token_version || 1) !== Number(session.token_version)) {
+        return { error: 'Session expired due to version update. Please sign in again.' };
+    }
+
     const meta = getValidityStateMeta(account);
     if (meta.isExpired && !allowExpired) {
         return {
-            error: meta.awaitingApproval ? 'Wait for Admin Approval — আপনার ভ্যালিডিটি অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।' : 'Validity expired. Please extend validity.',
+            error: meta.awaitingApproval
+                ? 'Wait for Admin Approval — আপনার ভ্যালিডিটি অ্যাডমিন অনুমোদনের অপেক্ষায় আছে।'
+                : 'Validity expired. Please extend validity.',
             expired: true,
             open_extend_validity_modal: meta.openExtendValidityModal,
             open_validity_modal: meta.openValidityModal,
@@ -382,6 +251,505 @@ async function getAuthorizedAccount(req, parsedBody, payload, allowExpired = fal
     return { account, meta, isExpired: meta.isExpired, awaitingApproval: meta.awaitingApproval };
 }
 
+// ---------------------------------------------------------------------------
+// Credentials, Formatting & Pricing Rules
+// ---------------------------------------------------------------------------
+
+function toSafeNumber(val, fallback = 0) {
+    const num = Number(val);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function roundMoney(val) {
+    return Number(toSafeNumber(val, 0).toFixed(2));
+}
+
+function isTruthyActive(val) {
+    if (val === false || val === 0) return false;
+    const str = String(val ?? '').trim().toLowerCase();
+    return !['false', '0', 'inactive', 'disabled', 'no'].includes(str);
+}
+
+function isValidEmailFormat(email) {
+    return /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(String(email ?? '').trim());
+}
+
+function isValidPhoneFormat(phone) {
+    return /^[0-9+\-\s]{7,20}$/.test(String(phone ?? '').trim());
+}
+
+function normalizePhoneDigits(phone) {
+    const digits = String(phone ?? '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('880') && digits.length > 10) return digits.slice(3);
+    if (digits.startsWith('0') && digits.length === 11) return digits.slice(1);
+    return digits;
+}
+
+function normalizeOrderKind(payload = {}) {
+    const raw = String(
+        payload.order_type || payload.request_type || payload.context_type || payload.flow || ''
+    )
+        .trim()
+        .toUpperCase();
+    if (['SINGLE', 'LICENSE', 'NEW_LICENSE', 'MFS_NEW_LICENSE', 'SINGLE_LICENSE'].includes(raw)) return 'single';
+    if (['LOT', 'BUY_LOT', 'BULK_LOT'].includes(raw)) return 'lot';
+    if (['VALIDITY', 'EXTENSION', 'BUY_VALIDITY', 'VALIDITY_EXTENSION'].includes(raw)) return 'validity';
+    return '';
+}
+
+function computeFixedCouponCode(userId, fallbackMobile = '') {
+    const digits = String(fallbackMobile ?? '').replace(/\D/g, '').slice(-4);
+    if (digits.length === 4) return `SIGMA_${digits}`;
+    const cleanUid = String(userId ?? '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '')
+        .slice(0, 24);
+    if (cleanUid) {
+        return cleanUid.startsWith('SIGMA_') || cleanUid.startsWith('SIGMA-') ? cleanUid : `SIGMA_${cleanUid}`;
+    }
+    return 'SIGMA_0000';
+}
+
+function hashPassword(plainPassword) {
+    const plain = String(plainPassword ?? '');
+    if (!plain) throw new Error('Password cannot be empty.');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derivedHex = crypto.scryptSync(plain, salt, 64).toString('hex');
+    return `scrypt:${salt}:${derivedHex}`;
+}
+
+function hasNoRepeatedChars(str) {
+    const s = String(str ?? '');
+    return new Set(s).size === s.length;
+}
+
+function isStrongPassword8(pw) {
+    const str = String(pw ?? '');
+    return (
+        str.length === 8 &&
+        hasNoRepeatedChars(str) &&
+        /[A-Z]/.test(str) &&
+        /[a-z]/.test(str) &&
+        /[0-9]/.test(str) &&
+        /[^A-Za-z0-9]/.test(str)
+    );
+}
+
+function generateStrongPassword8(length = 8) {
+    const targetLength = Math.min(36, Math.max(8, Number(length) || 8));
+    const pools = [
+        'ABCDEFGHJKLMNPQRSTUVWXYZ',
+        'abcdefghijkmnopqrstuvwxyz',
+        '23456789',
+        '@#$%&*!?'
+    ];
+    const allChars = pools.join('');
+    const used = new Set();
+    const chars = [];
+
+    const pickUnique = (pool) => {
+        const available = [...pool].filter((ch) => !used.has(ch));
+        if (!available.length) return null;
+        const chosen = available[crypto.randomInt(0, available.length)];
+        used.add(chosen);
+        return chosen;
+    };
+
+    for (const group of pools) {
+        const ch = pickUnique(group);
+        if (ch) chars.push(ch);
+    }
+    while (chars.length < targetLength) {
+        const ch = pickUnique(allChars);
+        if (!ch) break;
+        chars.push(ch);
+    }
+    for (let i = chars.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(0, i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.slice(0, targetLength).join('');
+}
+
+function resolveVerifiedEmail(primaryEmail, fallbackEmail = '') {
+    const cleanPrimary = String(primaryEmail || '').trim();
+    if (cleanPrimary && isValidEmailFormat(cleanPrimary)) return cleanPrimary;
+    const cleanFallback = String(fallbackEmail || '').trim();
+    if (cleanFallback && isValidEmailFormat(cleanFallback)) return cleanFallback;
+    return '';
+}
+
+async function safeSendEmail(fn, params, label) {
+    try {
+        const targetEmail = String(params?.toEmail || '').trim();
+        if (!targetEmail || !isValidEmailFormat(targetEmail)) return false;
+        const res = await fn(params);
+        if (res && typeof res === 'object' && 'sent' in res) {
+            if (!res.sent) console.warn(`[EMAIL NOT SENT - ${label}]:`, res.reason || 'UNKNOWN_REASON');
+            return Boolean(res.sent);
+        }
+        return true;
+    } catch (err) {
+        console.error(`[EMAIL ERROR - ${label}]:`, err);
+        return false;
+    }
+}
+
+async function loadPricingRules(companyId = '101') {
+    const cid = String(companyId || '101').trim() || '101';
+    const { data, error } = await supabaseServer
+        .from('pricing_rules')
+        .select('*')
+        .eq('company_id', cid)
+        .order('target_value', { ascending: true });
+    if (error || !Array.isArray(data)) {
+        return { vatPct: 0, calcMode: 'NONE', validityRules: [], lotRules: [], singleRule: null };
+    }
+
+    const active = data.filter((r) => isTruthyActive(r.is_active));
+    const mapRule = (r) => ({
+        ...r,
+        target_value: Math.max(0, toSafeNumber(r.target_value, 0)),
+        rate_pct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))),
+        base_amount: Math.max(0, toSafeNumber(r.base_amount, 0))
+    });
+
+    const validityRules = active
+        .filter((r) => String(r.rule_type || '').trim().toUpperCase() === 'VALIDITY')
+        .map(mapRule)
+        .sort((a, b) => a.target_value - b.target_value);
+
+    const lotRules = active
+        .filter((r) => String(r.rule_type || '').trim().toUpperCase() === 'LOT')
+        .map(mapRule)
+        .sort((a, b) => b.target_value - a.target_value);
+
+    const rawSingle = active.find((r) => String(r.rule_type || '').trim().toUpperCase() === 'SINGLE') || null;
+    return {
+        vatPct: 0,
+        calcMode: 'NONE',
+        validityRules,
+        lotRules,
+        singleRule: rawSingle ? mapRule(rawSingle) : null
+    };
+}
+
+function calculateValidityWithRules(cartItems = [], pricing = {}) {
+    const ruleMap = new Map();
+    for (const r of pricing.validityRules || []) {
+        const key = Math.max(0, parseInt(r.target_value, 10) || 0);
+        if (key > 0) {
+            ruleMap.set(key, {
+                discountPct: Math.min(100, Math.max(0, toSafeNumber(r.rate_pct, 0))),
+                baseAmount: Math.max(0, toSafeNumber(r.base_amount, 0)),
+                label: String(r.label || '').trim()
+            });
+        }
+    }
+
+    let totalDays = 0;
+    const items = (Array.isArray(cartItems) ? cartItems : []).map((item) => {
+        const rawDays = parseInt(item?.days, 10);
+        const months = Math.max(1, parseInt(item?.months, 10) || 1);
+        const qty = Math.min(100, Math.max(1, parseInt(item?.qty, 10) || 1));
+        const unitDays = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : months * 30;
+        const days = unitDays * qty;
+        const matchedRule = ruleMap.get(unitDays) || ruleMap.get(months * 30) || ruleMap.get(days) || null;
+        totalDays += days;
+        return {
+            months: Math.max(1, Math.round(unitDays / 30)),
+            qty,
+            days,
+            label: matchedRule?.label || `${unitDays} Days`
+        };
+    });
+    return { items, totalDays, paymentRequired: false };
+}
+
+function calculateLotWithRules(quantity = 10, pricing = {}) {
+    const parsedQty = parseInt(quantity, 10);
+    const qty = Math.min(2000, Math.max(1, Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1));
+    const sortedSlabs = [...(pricing.lotRules || [])].sort(
+        (a, b) => toSafeNumber(b.target_value, 0) - toSafeNumber(a.target_value, 0)
+    );
+    const matchedSlab = sortedSlabs.find((s) => qty >= toSafeNumber(s.target_value, 0)) || null;
+    const unitPrice = roundMoney(matchedSlab?.base_amount > 0 ? matchedSlab.base_amount : RATE_PER_MONTH);
+    return { quantity: qty, unitPrice, paymentRequired: false };
+}
+
+function calculateSingleIdWithRules(pricing = {}) {
+    const singleRule = pricing.singleRule || null;
+    const unitPrice = roundMoney(singleRule?.base_amount > 0 ? singleRule.base_amount : DEFAULT_SINGLE_ID_PRICE);
+    return { quantity: 1, unitPrice, paymentRequired: false };
+}
+
+// ---------------------------------------------------------------------------
+// Action Handlers
+// ---------------------------------------------------------------------------
+
+async function handlePreviewLot(actor, srcPayload, fallbackCompanyId) {
+    const cid = actor.company_id || fallbackCompanyId;
+    const pricing = await loadPricingRules(cid);
+    const summary = calculateLotWithRules(srcPayload.quantity, pricing);
+    return { status: 200, body: { success: true, pricing_config: pricing, payment_disabled: true, summary } };
+}
+
+async function handleBuyLot(req, body, srcPayload, actor, fallbackCompanyId) {
+    const cid = actor.company_id || fallbackCompanyId;
+    const compUserId = actor.composite_user_id;
+    const idemKey = getIdempotencyKey(req, body, srcPayload);
+    const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, 'buy_lot');
+    if (!idem.ok) return { status: idem.status || 400, body: { success: false, message: idem.message } };
+    if (idem.duplicate) {
+        return { status: 409, body: { success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' } };
+    }
+
+    const qty = Math.min(2000, Math.max(1, parseInt(srcPayload.quantity, 10) || 1));
+    const lotId = String(srcPayload.lot_id || '').trim();
+    if (!lotId) {
+        await releaseIdempotencyKey(idemKey);
+        return { status: 400, body: { success: false, message: 'Lot ID প্রয়োজন।' } };
+    }
+
+    try {
+        const plainCredentials = [];
+        const rows = Array.from({ length: qty }, (_, i) => {
+            const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
+            const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
+            const uniquePassword = generateStrongPassword8(8);
+            plainCredentials.push({ user_id: generatedUserId, user_name: generatedUserName, password: uniquePassword });
+            return {
+                company_id: cid,
+                user_id: generatedUserId,
+                user_name: generatedUserName,
+                password: hashPassword(uniquePassword),
+                coupon_code: computeFixedCouponCode(generatedUserId),
+                role: 'User',
+                status: 'Lot_Pending',
+                request_type: 'Lot',
+                lot_id: lotId,
+                owner_id: compUserId,
+                upline_id: compUserId,
+                wallet_balance: 0.0,
+                validity_days: 30,
+                pending_validity_days: 0,
+                validity_approval_status: 'NONE',
+                token_version: 1
+            };
+        });
+
+        const { data: insertedRows, error } = await supabaseServer
+            .from('accounts_master')
+            .insert(rows)
+            .select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, lot_id, owner_id, upline_id, wallet_balance, validity_days');
+        if (error) throw error;
+
+        const finalSubAccounts = insertedRows || [];
+        const buyerMail = resolveVerifiedEmail(actor.buyer_email, srcPayload.buyer_email);
+        await safeSendEmail(
+            sendNewLotEmail,
+            { toEmail: buyerMail, lotId, subAccounts: plainCredentials.map((cred) => ({ ...cred, lot_id: lotId })) },
+            'buy_lot'
+        );
+
+        return {
+            status: 200,
+            body: {
+                success: true,
+                payment_disabled: true,
+                message: 'Lot submitted for admin approval (payment logic removed).',
+                created_count: finalSubAccounts.length,
+                data: finalSubAccounts
+            }
+        };
+    } catch (txErr) {
+        await releaseIdempotencyKey(idemKey);
+        return { status: 400, body: { success: false, message: txErr?.message || 'Lot তৈরি ব্যর্থ হয়েছে।' } };
+    }
+}
+
+async function handlePreviewSingleLicense(fallbackCompanyId) {
+    const cid = String(fallbackCompanyId || '101');
+    const pricing = await loadPricingRules(cid);
+    const summary = calculateSingleIdWithRules(pricing);
+    return { status: 200, body: { success: true, pricing_config: pricing, payment_disabled: true, summary } };
+}
+
+async function handleRegisterNewLicense(req, body, srcPayload, actor, fallbackCompanyId) {
+    const name = String(srcPayload.name || '').trim();
+    const mobile = String(srcPayload.mobile || '').trim();
+    const email = String(srcPayload.email || '').trim();
+    if (!name || !isValidPhoneFormat(mobile) || (email && !isValidEmailFormat(email))) {
+        return { status: 400, body: { success: false, message: 'নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।' } };
+    }
+
+    const cid = resolveCompanyScope(actor, srcPayload.company_id, fallbackCompanyId);
+    const idemKey = getIdempotencyKey(req, body, srcPayload);
+    const idem = await acquireIdempotencyKey(
+        idemKey,
+        cid,
+        `new_license:${normalizePhoneDigits(mobile)}`,
+        'register_new_license'
+    );
+    if (!idem.ok) return { status: idem.status || 400, body: { success: false, message: idem.message } };
+    if (idem.duplicate) {
+        return { status: 409, body: { success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' } };
+    }
+
+    const validityDays = 30;
+    const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
+    const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
+    const requestedPw = String(srcPayload.password || srcPayload.initial_password || '').trim();
+    const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
+
+    try {
+        const { data: rpcData, error: rpcErr } = await supabaseServer.rpc('activate_new_license_direct', {
+            p_company_id: cid,
+            p_user_id: generatedUserId,
+            p_user_name: generatedUserName,
+            p_hashed_password: hashPassword(generatedPassword),
+            p_buyer_name: name,
+            p_buyer_mobile: mobile,
+            p_buyer_email: email || null,
+            p_validity_days: validityDays
+        });
+        if (rpcErr) throw rpcErr;
+
+        const activated = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+        const verifiedNewRecipient = resolveVerifiedEmail(email);
+        const emailSent = await safeSendEmail(
+            sendNewLicenseEmail,
+            {
+                toEmail: verifiedNewRecipient,
+                buyerName: name,
+                userName: activated?.user_name || generatedUserName,
+                password: generatedPassword
+            },
+            'register_new_license'
+        );
+
+        return {
+            status: 200,
+            body: {
+                success: true,
+                payment_disabled: true,
+                auto_activated: true,
+                email_sent: emailSent,
+                message: emailSent
+                    ? 'লাইসেন্স অ্যাক্টিভ হয়েছে এবং ইমেইলে আইডি-পাসওয়ার্ড পাঠানো হয়েছে।'
+                    : 'লাইসেন্স অ্যাক্টিভ হয়েছে।',
+                data: activated,
+                processed_account: {
+                    user_id: activated?.user_id || generatedUserId,
+                    user_name: activated?.user_name || generatedUserName,
+                    coupon_code: activated?.coupon_code || computeFixedCouponCode(generatedUserId, mobile),
+                    status: activated?.status || 'Active',
+                    validity_expires_at: activated?.validity_expires_at || null,
+                    request_type: 'Single'
+                }
+            }
+        };
+    } catch (txErr) {
+        await releaseIdempotencyKey(idemKey);
+        return {
+            status: 400,
+            body: { success: false, message: txErr?.message || 'নতুন লাইসেন্স অ্যাক্টিভেশন ব্যর্থ হয়েছে।' }
+        };
+    }
+}
+
+async function handlePreviewValidityCart(actor, srcPayload, fallbackCompanyId) {
+    const cid = actor.company_id || fallbackCompanyId;
+    const pricing = await loadPricingRules(cid);
+    const summary = calculateValidityWithRules(srcPayload.items || [], pricing);
+    return {
+        status: 200,
+        body: {
+            success: true,
+            pricing_config: pricing,
+            payment_disabled: true,
+            summary: {
+                ...summary,
+                pendingDays: Number(actor.pending_validity_days || 0),
+                approvalStatus: actor.validity_approval_status || 'NONE'
+            }
+        }
+    };
+}
+
+async function handleBuyValidity(req, body, srcPayload, actor, fallbackCompanyId) {
+    const cid = actor.company_id || fallbackCompanyId;
+    const compUserId = actor.composite_user_id;
+    const idemKey = getIdempotencyKey(req, body, srcPayload);
+    const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, 'buy_validity');
+    if (!idem.ok) return { status: idem.status || 400, body: { success: false, message: idem.message } };
+    if (idem.duplicate) {
+        return { status: 409, body: { success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' } };
+    }
+
+    const pricing = await loadPricingRules(cid);
+    const calc = calculateValidityWithRules(srcPayload.items || [], pricing);
+    if (calc.totalDays <= 0) {
+        await releaseIdempotencyKey(idemKey);
+        return { status: 400, body: { success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' } };
+    }
+
+    const prevPendingDays = Number(actor.pending_validity_days || 0);
+    const prevApprovalStatus = actor.validity_approval_status || 'NONE';
+
+    try {
+        const { data: reqRow, error: reqErr } = await supabaseServer
+            .from('validity_extension_requests')
+            .insert({
+                account_id: actor.id,
+                company_id: Number(actor.company_id) || null,
+                user_id: actor.user_id ?? null,
+                composite_user_id: actor.composite_user_id ?? null,
+                days_requested: calc.totalDays,
+                status: 'Admin Approval'
+            })
+            .select()
+            .single();
+        if (reqErr) throw reqErr;
+
+        const nextPendingDays = prevPendingDays + calc.totalDays;
+        const { error: accErr } = await supabaseServer
+            .from('accounts_master')
+            .update({ pending_validity_days: nextPendingDays, validity_approval_status: 'Admin Approval' })
+            .eq('id', actor.id);
+        if (accErr) throw accErr;
+
+        return {
+            status: 200,
+            body: {
+                success: true,
+                payment_disabled: true,
+                request: reqRow,
+                awaiting_validity_approval: true,
+                open_validity_modal: true,
+                modal_type: 'approval_wait',
+                summary: { ...calc, pendingDays: nextPendingDays, approvalStatus: 'Admin Approval' }
+            }
+        };
+    } catch (txErr) {
+        await supabaseServer
+            .from('accounts_master')
+            .update({ pending_validity_days: prevPendingDays, validity_approval_status: prevApprovalStatus })
+            .eq('id', actor.id);
+        await releaseIdempotencyKey(idemKey);
+        return {
+            status: 400,
+            body: { success: false, message: txErr?.message || 'Validity extension ব্যর্থ হয়েছে।' }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entrypoint
+// ---------------------------------------------------------------------------
+
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         res.setHeader('Allow', ['POST']);
@@ -394,7 +762,7 @@ export default async function handler(req, res) {
     try {
         const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
         const { action, company_id = '101', payload = {} } = body;
-        const srcPayload = (payload && Object.keys(payload).length > 0) ? payload : body;
+        const srcPayload = payload && Object.keys(payload).length > 0 ? payload : body;
 
         const publicActions = [
             'auth_login',
@@ -433,247 +801,48 @@ export default async function handler(req, res) {
         }
 
         const actor = authCtx?.account;
-        const compUserId = actor?.composite_user_id;
 
         if (publicActions.includes(action) || isPublicSingleFlow) {
             const ip = getClientIp(req);
             const maxReq = action === 'preview_single_license' ? 30 : 15;
-            const isAdminSyncBypass = Boolean(srcPayload?.admin_sync) && isAdminRole(actor?.role) && req.headers?.['x-sigma-admin-sync'] === '1';
+            const isAdminSyncBypass =
+                Boolean(srcPayload?.admin_sync) &&
+                isAdminRole(actor?.role) &&
+                req.headers?.['x-sigma-admin-sync'] === '1';
             const rl = await checkRateLimit(`${action}:${ip}`, maxReq, 60 * 1000, isAdminSyncBypass);
             if (!rl.allowed) {
-                return res.status(429).json({ success: false, message: `অতিরিক্ত রিকোয়েস্ট পাঠানো হয়েছে। ${rl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।` });
-            }
-        }
-
-        switch (action) {
-            case 'preview_lot_purchase': {
-                const cid = actor.company_id || company_id;
-                const pricing = await loadPricingRules(cid);
-                const summary = calculateLotWithRules(srcPayload.quantity, pricing);
-                return res.status(200).json({ success: true, pricing_config: pricing, payment_disabled: true, summary });
-            }
-
-            case 'buy_lot': {
-                const cid = actor.company_id || company_id;
-                const idemKey = getIdempotencyKey(req, body, srcPayload);
-                const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, action);
-                if (!idem.ok) return res.status(idem.status || 400).json({ success: false, message: idem.message });
-                if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
-
-                const qty = Math.min(2000, Math.max(1, parseInt(srcPayload.quantity, 10) || 1));
-                const lotId = String(srcPayload.lot_id || '').trim();
-                if (!lotId) {
-                    if (idemKey) await supabaseServer.from('idempotency_keys').delete().eq('idempotency_key', idemKey);
-                    return res.status(400).json({ success: false, message: 'Lot ID প্রয়োজন।' });
-                }
-
-                try {
-                    const plainCredentials = [];
-                    const rows = Array.from({ length: qty }, (_, i) => {
-                        const generatedUserId = `sub_${lotId.toLowerCase().replace(/[^a-z0-9]/g, '')}_${String(i + 1).padStart(2, '0')}`;
-                        const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
-                        const uniquePassword = generateStrongPassword8(8);
-                        plainCredentials.push({ user_id: generatedUserId, user_name: generatedUserName, password: uniquePassword });
-                        return {
-                            company_id: cid,
-                            user_id: generatedUserId,
-                            user_name: generatedUserName,
-                            password: hashPassword(uniquePassword),
-                            coupon_code: computeFixedCouponCode(generatedUserId),
-                            role: 'User',
-                            status: 'Lot_Pending',
-                            request_type: 'Lot',
-                            lot_id: lotId,
-                            owner_id: compUserId,
-                            upline_id: compUserId,
-                            wallet_balance: 0.0,
-                            validity_days: 30,
-                            pending_validity_days: 0,
-                            validity_approval_status: 'NONE',
-                            token_version: 1
-                        };
-                    });
-
-                    const { data: insertedRows, error } = await supabaseServer
-                        .from('accounts_master')
-                        .insert(rows)
-                        .select('id, company_id, user_id, user_name, coupon_code, role, status, request_type, lot_id, owner_id, upline_id, wallet_balance, validity_days');
-                    if (error) throw error;
-
-                    const finalSubAccounts = insertedRows || [];
-                    const buyerMail = resolveVerifiedEmail(actor.buyer_email, srcPayload.buyer_email);
-                    await safeSendEmail(
-                        sendNewLotEmail,
-                        { toEmail: buyerMail, lotId, subAccounts: plainCredentials.map((cred) => ({ ...cred, lot_id: lotId })) },
-                        'buy_lot'
-                    );
-
-                    return res.status(200).json({
-                        success: true,
-                        payment_disabled: true,
-                        message: 'Lot submitted for admin approval (payment logic removed).',
-                        created_count: finalSubAccounts.length,
-                        data: finalSubAccounts
-                    });
-                } catch (txErr) {
-                    if (idemKey) await supabaseServer.from('idempotency_keys').delete().eq('idempotency_key', idemKey);
-                    return res.status(400).json({ success: false, message: txErr?.message || 'Lot তৈরি ব্যর্থ হয়েছে।' });
-                }
-            }
-
-            case 'preview_single_license': {
-                const cid = String(company_id || '101');
-                const pricing = await loadPricingRules(cid);
-                const summary = calculateSingleIdWithRules(pricing);
-                return res.status(200).json({ success: true, pricing_config: pricing, payment_disabled: true, summary });
-            }
-
-            case 'register_new_license': {
-                const name = String(srcPayload.name || '').trim();
-                const mobile = String(srcPayload.mobile || '').trim();
-                const email = String(srcPayload.email || '').trim();
-                if (!name || !isValidPhoneFormat(mobile) || (email && !isValidEmailFormat(email))) {
-                    return res.status(400).json({ success: false, message: 'নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।' });
-                }
-
-                const cid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
-                const idemKey = getIdempotencyKey(req, body, srcPayload);
-                const idem = await acquireIdempotencyKey(idemKey, cid, `new_license:${normalizePhoneDigits(mobile)}`, action);
-                if (!idem.ok) return res.status(idem.status || 400).json({ success: false, message: idem.message });
-                if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
-
-                const validityDays = 30;
-                const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
-                const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
-                const requestedPw = String(srcPayload.password || srcPayload.initial_password || '').trim();
-                const generatedPassword = isStrongPassword8(requestedPw) ? requestedPw : generateStrongPassword8(8);
-
-                try {
-                    const { data: rpcData, error: rpcErr } = await supabaseServer.rpc('activate_new_license_direct', {
-                        p_company_id: cid,
-                        p_user_id: generatedUserId,
-                        p_user_name: generatedUserName,
-                        p_hashed_password: hashPassword(generatedPassword),
-                        p_buyer_name: name,
-                        p_buyer_mobile: mobile,
-                        p_buyer_email: email || null,
-                        p_validity_days: validityDays
-                    });
-                    if (rpcErr) throw rpcErr;
-
-                    const activated = Array.isArray(rpcData) ? rpcData[0] : rpcData;
-                    const verifiedNewRecipient = resolveVerifiedEmail(email);
-                    const emailSent = await safeSendEmail(
-                        sendNewLicenseEmail,
-                        { toEmail: verifiedNewRecipient, buyerName: name, userName: activated?.user_name || generatedUserName, password: generatedPassword },
-                        'register_new_license'
-                    );
-
-                    return res.status(200).json({
-                        success: true,
-                        payment_disabled: true,
-                        auto_activated: true,
-                        email_sent: emailSent,
-                        message: emailSent
-                            ? 'লাইসেন্স অ্যাক্টিভ হয়েছে এবং ইমেইলে আইডি-পাসওয়ার্ড পাঠানো হয়েছে।'
-                            : 'লাইসেন্স অ্যাক্টিভ হয়েছে।',
-                        data: activated,
-                        processed_account: {
-                            user_id: activated?.user_id || generatedUserId,
-                            user_name: activated?.user_name || generatedUserName,
-                            coupon_code: activated?.coupon_code || computeFixedCouponCode(generatedUserId, mobile),
-                            status: activated?.status || 'Active',
-                            validity_expires_at: activated?.validity_expires_at || null,
-                            request_type: 'Single'
-                        }
-                    });
-                } catch (txErr) {
-                    if (idemKey) await supabaseServer.from('idempotency_keys').delete().eq('idempotency_key', idemKey);
-                    return res.status(400).json({ success: false, message: txErr?.message || 'নতুন লাইসেন্স অ্যাক্টিভেশন ব্যর্থ হয়েছে।' });
-                }
-            }
-
-            case 'preview_validity_cart': {
-                const cid = actor.company_id || company_id;
-                const pricing = await loadPricingRules(cid);
-                const summary = calculateValidityWithRules(srcPayload.items || [], pricing);
-                return res.status(200).json({
-                    success: true,
-                    pricing_config: pricing,
-                    payment_disabled: true,
-                    summary: {
-                        ...summary,
-                        pendingDays: Number(actor.pending_validity_days || 0),
-                        approvalStatus: actor.validity_approval_status || 'NONE'
-                    }
+                return res.status(429).json({
+                    success: false,
+                    message: `অতিরিক্ত রিকোয়েস্ট পাঠানো হয়েছে। ${rl.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`
                 });
             }
-
-            case 'buy_validity': {
-                const cid = actor.company_id || company_id;
-                const idemKey = getIdempotencyKey(req, body, srcPayload);
-                const idem = await acquireIdempotencyKey(idemKey, cid, compUserId, action);
-                if (!idem.ok) return res.status(idem.status || 400).json({ success: false, message: idem.message });
-                if (idem.duplicate) return res.status(409).json({ success: false, duplicate: true, message: 'এই অনুরোধটি ইতিমধ্যে প্রসেস হয়েছে।' });
-
-                const pricing = await loadPricingRules(cid);
-                const calc = calculateValidityWithRules(srcPayload.items || [], pricing);
-                if (calc.totalDays <= 0) {
-                    if (idemKey) await supabaseServer.from('idempotency_keys').delete().eq('idempotency_key', idemKey);
-                    return res.status(400).json({ success: false, message: 'কার্টে অন্তত একটি প্ল্যান যোগ করুন।' });
-                }
-
-                const prevPendingDays = Number(actor.pending_validity_days || 0);
-                const prevApprovalStatus = actor.validity_approval_status || 'NONE';
-
-                try {
-                    const { data: reqRow, error: reqErr } = await supabaseServer
-                        .from('validity_extension_requests')
-                        .insert({
-                            account_id: actor.id,
-                            company_id: Number(actor.company_id) || null,
-                            user_id: actor.user_id ?? null,
-                            composite_user_id: actor.composite_user_id ?? null,
-                            days_requested: calc.totalDays,
-                            status: 'Admin Approval'
-                        })
-                        .select()
-                        .single();
-                    if (reqErr) throw reqErr;
-
-                    const nextPendingDays = prevPendingDays + calc.totalDays;
-                    const { error: accErr } = await supabaseServer
-                        .from('accounts_master')
-                        .update({ pending_validity_days: nextPendingDays, validity_approval_status: 'Admin Approval' })
-                        .eq('id', actor.id);
-                    if (accErr) throw accErr;
-
-                    return res.status(200).json({
-                        success: true,
-                        payment_disabled: true,
-                        request: reqRow,
-                        awaiting_validity_approval: true,
-                        open_validity_modal: true,
-                        modal_type: 'approval_wait',
-                        summary: {
-                            ...calc,
-                            pendingDays: nextPendingDays,
-                            approvalStatus: 'Admin Approval'
-                        }
-                    });
-                } catch (txErr) {
-                    await supabaseServer
-                        .from('accounts_master')
-                        .update({ pending_validity_days: prevPendingDays, validity_approval_status: prevApprovalStatus })
-                        .eq('id', actor.id);
-                    if (idemKey) await supabaseServer.from('idempotency_keys').delete().eq('idempotency_key', idemKey);
-                    return res.status(400).json({ success: false, message: txErr?.message || 'Validity extension ব্যর্থ হয়েছে।' });
-                }
-            }
-
-            default:
-                return res.status(400).json({ success: false, message: 'Invalid action command.' });
         }
+
+        let result;
+        switch (action) {
+            case 'preview_lot_purchase':
+                result = await handlePreviewLot(actor, srcPayload, company_id);
+                break;
+            case 'buy_lot':
+                result = await handleBuyLot(req, body, srcPayload, actor, company_id);
+                break;
+            case 'preview_single_license':
+                result = await handlePreviewSingleLicense(company_id);
+                break;
+            case 'register_new_license':
+                result = await handleRegisterNewLicense(req, body, srcPayload, actor, company_id);
+                break;
+            case 'preview_validity_cart':
+                result = await handlePreviewValidityCart(actor, srcPayload, company_id);
+                break;
+            case 'buy_validity':
+                result = await handleBuyValidity(req, body, srcPayload, actor, company_id);
+                break;
+            default:
+                result = { status: 400, body: { success: false, message: 'Invalid action command.' } };
+        }
+
+        return res.status(result.status).json(result.body);
     } catch (error) {
         console.error('[PROXY ERROR]:', error);
         return res.status(500).json({ success: false, message: 'Internal server error.' });
