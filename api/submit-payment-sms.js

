@@ -15,6 +15,7 @@ export function normalizeTxnId(rawTxn = '') {
     return String(rawTxn || '')
         .trim()
         .toUpperCase()
+        .replace(/(BALANCE|TK|BDT)$/i, '')
         .replace(/[^A-Z0-9_-]/g, '')
         .slice(0, 64);
 }
@@ -60,7 +61,7 @@ export function parseMobileBankingSms(smsText = '') {
     const receivedMatch = text.match(/received\s+from\s+['"]?([0-9+\-\s]{7,20})/i);
     const paymentToMatch = text.match(/payment\s+to\s+['"]?([0-9+\-\s]{7,20})/i);
     const amountMatch = text.match(/amount\s*[:\-]?\s*(?:tk|bdt)?\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
-    const txnMatch = text.match(/(?:txnid|trxid|txn\s*id|trx\s*id)\s*[:\-]?\s*([A-Z0-9_-]+)/i);
+    const txnMatch = text.match(/(?:txnid|trxid|txn\s*id|trx\s*id)\s*[:\-]?\s*([A-Z0-9_-]+?)(?=$|\s|balance|tk|bdt)/i);
     const dtMatch = text.match(/(\d{1,2}\/\d{1,2}\/\d{4})\s+(\d{1,2}:\d{2})/);
 
     let direction = 'unknown';
@@ -112,11 +113,11 @@ export function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expe
         amount_match:
             outParsed.amount !== null &&
             inParsed.amount !== null &&
-            roundMoney(outParsed.amount) === roundMoney(inParsed.amount),
+            Math.abs(roundMoney(outParsed.amount) - roundMoney(inParsed.amount)) <= 0.01,
         datetime_match: Boolean(outParsed.datetime && inParsed.datetime && outParsed.datetime === inParsed.datetime),
         expected_amount_match:
             expectedAmount === null ||
-            (inParsed.amount !== null && roundMoney(inParsed.amount) === roundMoney(expectedAmount))
+            (inParsed.amount !== null && Math.abs(roundMoney(inParsed.amount) - roundMoney(expectedAmount)) <= 0.01)
     };
 
     const staleTimestamp = Boolean(outParsed.stale_timestamp || inParsed.stale_timestamp);
@@ -141,6 +142,35 @@ export function crossCheckSmsPair(senderSmsText = '', receiverSmsText = '', expe
         },
         outgoing: outParsed,
         incoming: inParsed
+    };
+}
+
+async function verifyBackendInboxMatch(supabaseServer, cid, txnId, amount, mfsChannel) {
+    if (!txnId) return { matched: false, inbox_row: null, reason: 'missing_txn_id' };
+
+    const { data: inboxRow, error } = await supabaseServer
+        .from('mobile_banking_sms_inbox')
+        .select('id, company_id, mfs_channel, txn_id, amount, status, cross_check_status, matched_outgoing_id')
+        .eq('company_id', String(cid))
+        .eq('txn_id', txnId)
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (error || !inboxRow) {
+        return { matched: false, inbox_row: null, reason: 'inbox_not_found' };
+    }
+
+    const amtOk = Math.abs(roundMoney(inboxRow.amount) - roundMoney(amount)) <= 0.01;
+    const chOk =
+        !inboxRow.mfs_channel ||
+        !mfsChannel ||
+        String(inboxRow.mfs_channel).toLowerCase() === String(mfsChannel).toLowerCase();
+
+    return {
+        matched: Boolean(amtOk && chOk),
+        inbox_row: inboxRow,
+        reason: amtOk && chOk ? 'matched' : 'amount_or_channel_mismatch'
     };
 }
 
@@ -212,7 +242,6 @@ export async function handleSubmitPaymentSMS({
     const crossCheck = crossCheckSmsPair(outgoingSms, incomingSms, expectedAmount);
     const merged = crossCheck.merged_fields || {};
 
-    // Never trust client-supplied _verified_receiver_webhook boolean alone
     const sourceTrusted = Boolean(req.headers?.['x-sigma-webhook-verified'] === '1');
 
     const normalizedTxn = normalizeTxnId(merged.txn_id || srcPayload.txn_id || srcPayload.trx_id || '');
@@ -256,16 +285,28 @@ export async function handleSubmitPaymentSMS({
 
     const atomicConsumed = Boolean(mfsInfo.consumed ?? mfsInfo.atomic_consumed ?? true);
     const effectiveTxnId = normalizeTxnId(merged.txn_id || mfsInfo.trx_id || mfsInfo.gateway_ref || '');
-    const effectiveStatus =
-        sourceTrusted &&
-        crossCheck.status === 'CROSS_MATCHED' &&
-        !crossCheck.stale_timestamp &&
-        atomicConsumed
+
+    const backendCheck = await verifyBackendInboxMatch(
+        supabaseServer,
+        cid,
+        effectiveTxnId,
+        normalizedAmount,
+        mfsChannel
+    );
+
+    const existingInboxStatus = String(backendCheck.inbox_row?.status || '').toUpperCase();
+    const isAlreadyApproved = existingInboxStatus === 'APPROVED';
+
+    const effectiveStatus = isAlreadyApproved
+        ? 'APPROVED'
+        : (sourceTrusted &&
+            crossCheck.status === 'CROSS_MATCHED' &&
+            !crossCheck.stale_timestamp &&
+            atomicConsumed
             ? 'verified'
-            : 'wait_for_admin_approval';
+            : 'wait_for_admin_approval');
 
     if (effectiveTxnId) {
-        // 1) Record submission so approval-proxy cross-check can match it
         const { error: subErr } = await supabaseServer
             .from('payment_submissions')
             .upsert([{
@@ -276,36 +317,54 @@ export async function handleSubmitPaymentSMS({
                 receiver_account: normalizedReceiver || null,
                 amount: normalizedAmount,
                 txn_id: effectiveTxnId,
-                status: effectiveStatus
+                status: effectiveStatus,
+                matched_inbox_id: backendCheck.inbox_row?.id ?? null,
+                cross_check_status: backendCheck.matched ? 'CROSS_MATCHED' : crossCheck.status
             }], { onConflict: 'company_id,txn_id' });
 
         if (subErr) {
             console.warn('[PAYMENT SUBMISSION UPSERT WARNING]:', subErr.message || subErr);
         }
 
-        // 2) Tenant-scoped inbox audit record
+        const inboxPayload = {
+            company_id: cid,
+            composite_user_id: targetCompUserId,
+            mfs_channel: mfsChannel,
+            sender_account: normalizedSender || null,
+            receiver_account: normalizedReceiver || null,
+            txn_id: effectiveTxnId,
+            amount: normalizedAmount,
+            expected_amount: expectedAmount,
+            sms_datetime_raw: merged.datetime || srcPayload.payment_datetime || null,
+            outgoing_sms: outgoingSms || null,
+            incoming_sms: incomingSms || null,
+            cross_check_status: backendCheck.matched ? 'CROSS_MATCHED' : crossCheck.status,
+            cross_check_score: crossCheck.score ?? 0,
+            source_trusted: sourceTrusted,
+            status: isAlreadyApproved ? 'APPROVED' : effectiveStatus
+        };
+
         const { error: inboxErr } = await supabaseServer
             .from('mobile_banking_sms_inbox')
-            .upsert([{
-                company_id: cid,
-                composite_user_id: targetCompUserId,
-                mfs_channel: mfsChannel,
-                sender_account: normalizedSender || null,
-                receiver_account: normalizedReceiver || null,
-                txn_id: effectiveTxnId,
-                amount: normalizedAmount,
-                expected_amount: expectedAmount,
-                sms_datetime_raw: merged.datetime || srcPayload.payment_datetime || null,
-                outgoing_sms: outgoingSms || null,
-                incoming_sms: incomingSms || null,
-                cross_check_status: crossCheck.status,
-                cross_check_score: crossCheck.score ?? 0,
-                source_trusted: sourceTrusted,
-                status: effectiveStatus
-            }], { onConflict: 'company_id,txn_id' });
+            .upsert([inboxPayload], { onConflict: 'company_id,txn_id' });
 
         if (inboxErr) {
             console.warn('[SMS INBOX UPSERT WARNING]:', inboxErr.message || inboxErr);
+        }
+
+        try {
+            await supabaseServer.rpc('sync_incoming_sms_to_submissions', {
+                p_company_id: cid,
+                p_txn_id: effectiveTxnId,
+                p_amount: normalizedAmount,
+                p_channel: mfsChannel,
+                p_sender_account: normalizedSender || '',
+                p_receiver_account: normalizedReceiver || '',
+                p_composite_user_id: targetCompUserId,
+                p_payment_datetime: merged.datetime || srcPayload.payment_datetime || null
+            });
+        } catch (_) {
+            // RPC not yet deployed; fallback upsert already completed
         }
     }
 
@@ -318,14 +377,20 @@ export async function handleSubmitPaymentSMS({
         status: effectiveStatus,
         pricing_source: pricingSource,
         atomic_consumed: atomicConsumed,
-        cross_check: crossCheck,
+        backend_matched: backendCheck.matched,
+        backend_check_reason: backendCheck.reason,
+        cross_check: {
+            ...crossCheck,
+            backend_matched: backendCheck.matched,
+            status: backendCheck.matched ? 'CROSS_MATCHED' : crossCheck.status
+        },
         parsed: {
             ...merged,
             txn_id: effectiveTxnId,
             sender_account: normalizedSender,
             receiver_account: normalizedReceiver
         },
-        message: effectiveStatus === 'verified'
+        message: effectiveStatus === 'verified' || effectiveStatus === 'APPROVED'
             ? 'Mobile Banking SMS ক্রস-চেক ও ভেরিফাই সম্পন্ন হয়েছে।'
             : 'Mobile Banking SMS সাবমিট হয়েছে — Wait for Admin Approval।',
         gateway: mfsInfo
