@@ -11,6 +11,7 @@ export function normalizeOrderType(raw = '') {
     if (val === 'buy lot' || val === 'lot' || val === 'buy_lot' || val === 'bulk_lot') {
         return 'Buy Lot';
     }
+
     if (
         val === 'buy validity' ||
         val === 'validity' ||
