@@ -234,7 +234,13 @@
   <script>
     (function initSaasAdminPortal() {
       const SESSION_KEYS = ['SIGMA_SESSION_TOKEN', 'sigmaphd_session_token', 'sigma_session_token'];
-      let adminSession = { token: '', role: '', username: '' };
+      const META_ROLE_KEY = 'SIGMA_ADMIN_ROLE';
+      const META_USER_KEY = 'SIGMA_ADMIN_USER';
+      let adminSession = {
+        token: '',
+        role: sessionStorage.getItem(META_ROLE_KEY) || localStorage.getItem(META_ROLE_KEY) || '',
+        username: sessionStorage.getItem(META_USER_KEY) || localStorage.getItem(META_USER_KEY) || ''
+      };
 
       function esc(v) {
         return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -261,6 +267,14 @@
         return adminSession.token || '';
       }
 
+      function updateSessionMeta() {
+        const meta = document.getElementById('adminSessionMeta');
+        if (!meta) return;
+        const roleLabel = adminSession.role || 'unknown';
+        const userLabel = adminSession.username || 'admin';
+        meta.textContent = `Role: ${roleLabel} • User: ${userLabel}`;
+      }
+
       function setAuthScreenVisible(visible) {
         document.getElementById('initialAuthScreen')?.classList.toggle('hidden', !visible);
         document.getElementById('sigmaMainWrapper')?.classList.toggle('hidden', visible);
@@ -274,6 +288,11 @@
         box.classList.remove('hidden');
       }
 
+      function hideAuthAlert() {
+        const box = document.getElementById('authAlertBox');
+        if (box) box.classList.add('hidden');
+      }
+
       function makeIdemKey(prefix) {
         return `saas_${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       }
@@ -282,21 +301,29 @@
         const token = getSessionToken();
         const headers = {
           'Content-Type': 'application/json',
+          'X-Portal-Page': 'saas.html',
           'X-Idempotency-Key': makeIdemKey(prefix)
         };
         if (token) {
           headers.Authorization = `Bearer ${token}`;
           headers['x-sigma-session'] = token;
         }
+        const payloadBody = Object.assign({ page: 'saas.html' }, body);
         const res = await fetch(path, {
           method: 'POST',
           headers,
-          body: JSON.stringify(body)
+          body: JSON.stringify(payloadBody)
         });
         const data = await res.json().catch(() => ({ success: false, message: 'Invalid JSON response' }));
-        if (res.status === 401 || res.status === 403) {
-          handleAdminLogout('Session expired or unauthorized.');
-          throw new Error('Unauthorized');
+
+        if (res.status === 401) {
+          handleAdminLogout(data.message || 'Session expired. Please sign in again.');
+          throw new Error(data.message || 'Unauthorized');
+        }
+        if (res.status === 403) {
+          const msg = data.message || `Forbidden (403) on ${path}`;
+          toast(msg, 'error');
+          return { success: false, forbidden: true, status: 403, message: msg };
         }
         return data;
       }
@@ -308,18 +335,21 @@
         const btn = document.getElementById('initialAuthBtn');
         if (!username || !password) return;
 
+        hideAuthAlert();
         if (btn) btn.disabled = true;
         try {
           const res = await fetch('/api/root-proxy', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
+              'X-Portal-Page': 'saas.html',
               'X-Idempotency-Key': makeIdemKey('admin_login')
             },
             body: JSON.stringify({
               action: 'admin_authenticate',
               company_id: '101',
-              payload: { user_name: username, username, password }
+              page: 'saas.html',
+              payload: { user_name: username, username, password, page: 'saas.html' }
             })
           });
           const data = await res.json().catch(() => ({}));
@@ -331,15 +361,21 @@
           }
           adminSession = {
             token,
-            role: String(data.role || 'admin'),
+            role: String(data.role || 'super_admin'),
             username: String(data.user_name || username)
           };
           SESSION_KEYS.forEach((k) => {
             sessionStorage.setItem(k, token);
             localStorage.setItem(k, token);
           });
-          document.getElementById('adminSessionMeta').textContent = `Role: ${adminSession.role} • User: ${adminSession.username}`;
+          sessionStorage.setItem(META_ROLE_KEY, adminSession.role);
+          localStorage.setItem(META_ROLE_KEY, adminSession.role);
+          sessionStorage.setItem(META_USER_KEY, adminSession.username);
+          localStorage.setItem(META_USER_KEY, adminSession.username);
+
+          updateSessionMeta();
           setAuthScreenVisible(false);
+          toast(`Signed in as ${adminSession.username} (${adminSession.role})`, 'success');
           await window.refreshAllAdminData();
         } catch (err) {
           showAuthAlert(err.message || 'Authentication error.');
@@ -355,6 +391,10 @@
           sessionStorage.removeItem(k);
           localStorage.removeItem(k);
         });
+        sessionStorage.removeItem(META_ROLE_KEY);
+        localStorage.removeItem(META_ROLE_KEY);
+        sessionStorage.removeItem(META_USER_KEY);
+        localStorage.removeItem(META_USER_KEY);
         setAuthScreenVisible(true);
         if (reason) showAuthAlert(reason);
       };
@@ -434,79 +474,83 @@
         if (!getSessionToken()) return;
         const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
         const orderType = document.getElementById('inboxOrderTypeFilter')?.value || 'all';
-        const data = await callProxyEndpoint('/api/approval-proxy', {
-          action: 'list_incoming_sms',
-          company_id: companyId,
-          payload: { order_type: orderType }
-        }, 'inbox_list');
-        const rows = Array.isArray(data.rows) ? data.rows : [];
-        document.getElementById('badgeInboxCount').textContent = String(rows.length);
-        const body = document.getElementById('smsInboxBody');
-        body.innerHTML = rows.length ? rows.map((r) => `
-          <tr>
-            <td class="py-2 px-3">${esc(r.id)}</td>
-            <td class="py-2 px-3">${esc(r.company_id)}</td>
-            <td class="py-2 px-3">${esc(r.mfs_channel || '-')}</td>
-            <td class="py-2 px-3 text-sky-300">${esc(r.txn_id)}</td>
-            <td class="py-2 px-3 text-emerald-300">${esc(r.amount)}</td>
-            <td class="py-2 px-3 text-amber-300">${esc(r.cross_check_status || '-')}</td>
-            <td class="py-2 px-3">${esc(r.matched_outgoing_id || '-')}</td>
-            <td class="py-2 px-3">${esc(r.status || '-')}</td>
-            <td class="py-2 px-3 text-right font-sans">${actionButtons('sms', r.id)}</td>
-          </tr>
-        `).join('') : `<tr><td colspan="9" class="py-5 text-center text-slate-400 font-sans">No incoming SMS records.</td></tr>`;
+        try {
+          const data = await callProxyEndpoint('/api/approval-proxy', {
+            action: 'list_incoming_sms',
+            company_id: companyId,
+            payload: { order_type: orderType }
+          }, 'inbox_list');
+          const rows = Array.isArray(data.rows) ? data.rows : [];
+          document.getElementById('badgeInboxCount').textContent = String(rows.length);
+          const body = document.getElementById('smsInboxBody');
+          body.innerHTML = rows.length ? rows.map((r) => `
+            <tr>
+              <td class="py-2 px-3">${esc(r.id)}</td>
+              <td class="py-2 px-3">${esc(r.company_id)}</td>
+              <td class="py-2 px-3">${esc(r.mfs_channel || '-')}</td>
+              <td class="py-2 px-3 text-sky-300">${esc(r.txn_id)}</td>
+              <td class="py-2 px-3 text-emerald-300">${esc(r.amount)}</td>
+              <td class="py-2 px-3 text-amber-300">${esc(r.cross_check_status || '-')}</td>
+              <td class="py-2 px-3">${esc(r.matched_outgoing_id || '-')}</td>
+              <td class="py-2 px-3">${esc(r.status || '-')}</td>
+              <td class="py-2 px-3 text-right font-sans">${actionButtons('sms', r.id)}</td>
+            </tr>
+          `).join('') : `<tr><td colspan="9" class="py-5 text-center text-slate-400 font-sans">No incoming SMS records.</td></tr>`;
+        } catch (_) {}
       };
 
       window.refreshAllAdminData = async function () {
         if (!getSessionToken()) { setAuthScreenVisible(true); return; }
         const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
-        const data = await callProxyEndpoint('/api/approval-proxy', {
-          action: 'get_approval_queues',
-          company_id: companyId
-        }, 'queues');
+        try {
+          const data = await callProxyEndpoint('/api/approval-proxy', {
+            action: 'get_approval_queues',
+            company_id: companyId
+          }, 'queues');
 
-        const valRows = Array.isArray(data.validity) ? data.validity : [];
-        const licRows = Array.isArray(data.licenses) ? data.licenses : [];
-        const lotRows = Array.isArray(data.lots) ? data.lots : [];
+          const valRows = Array.isArray(data.validity) ? data.validity : [];
+          const licRows = Array.isArray(data.licenses) ? data.licenses : [];
+          const lotRows = Array.isArray(data.lots) ? data.lots : [];
 
-        document.getElementById('badgeValidityCount').textContent = String(valRows.length);
-        document.getElementById('badgeLicenseCount').textContent = String(licRows.length);
-        document.getElementById('badgeLotCount').textContent = String(lotRows.length);
+          document.getElementById('badgeValidityCount').textContent = String(valRows.length);
+          document.getElementById('badgeLicenseCount').textContent = String(licRows.length);
+          document.getElementById('badgeLotCount').textContent = String(lotRows.length);
 
-        document.getElementById('validityApprovalsBody').innerHTML = valRows.length ? valRows.map((r) => `
-          <tr>
-            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
-            <td class="py-2 px-3 font-mono">${esc(r.composite_user_id || '-')}</td>
-            <td class="py-2 px-3">${esc(r.days_requested)}</td>
-            <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.payable_amount)}</td>
-            <td class="py-2 px-3 font-mono text-sky-300">${esc(r.trx_id)}</td>
-            <td class="py-2 px-3">${esc(r.status)}</td>
-            <td class="py-2 px-3 text-right">${actionButtons('validity', r.id)}</td>
-          </tr>
-        `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending validity requests.</td></tr>`;
+          document.getElementById('validityApprovalsBody').innerHTML = valRows.length ? valRows.map((r) => `
+            <tr>
+              <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+              <td class="py-2 px-3 font-mono">${esc(r.composite_user_id || '-')}</td>
+              <td class="py-2 px-3">${esc(r.days_requested)}</td>
+              <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.payable_amount)}</td>
+              <td class="py-2 px-3 font-mono text-sky-300">${esc(r.trx_id)}</td>
+              <td class="py-2 px-3">${esc(r.status)}</td>
+              <td class="py-2 px-3 text-right">${actionButtons('validity', r.id)}</td>
+            </tr>
+          `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending validity requests.</td></tr>`;
 
-        document.getElementById('licenseApprovalsBody').innerHTML = licRows.length ? licRows.map((r) => `
-          <tr>
-            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
-            <td class="py-2 px-3">${esc(r.buyer_name || r.buyer_email || '-')}</td>
-            <td class="py-2 px-3 font-mono">${esc(r.mfs_channel || '-')}</td>
-            <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.amount)}</td>
-            <td class="py-2 px-3 font-mono text-sky-300">${esc(r.txn_id || r.trx_id || '-')}</td>
-            <td class="py-2 px-3">${esc(r.status || '-')}</td>
-            <td class="py-2 px-3 text-right">${actionButtons('license', r.id)}</td>
-          </tr>
-        `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending license submissions.</td></tr>`;
+          document.getElementById('licenseApprovalsBody').innerHTML = licRows.length ? licRows.map((r) => `
+            <tr>
+              <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+              <td class="py-2 px-3">${esc(r.buyer_name || r.buyer_email || '-')}</td>
+              <td class="py-2 px-3 font-mono">${esc(r.mfs_channel || '-')}</td>
+              <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.amount)}</td>
+              <td class="py-2 px-3 font-mono text-sky-300">${esc(r.txn_id || r.trx_id || '-')}</td>
+              <td class="py-2 px-3">${esc(r.status || '-')}</td>
+              <td class="py-2 px-3 text-right">${actionButtons('license', r.id)}</td>
+            </tr>
+          `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending license submissions.</td></tr>`;
 
-        document.getElementById('lotApprovalsBody').innerHTML = lotRows.length ? lotRows.map((r) => `
-          <tr>
-            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
-            <td class="py-2 px-3 font-mono text-amber-300">${esc(r.lot_id)}</td>
-            <td class="py-2 px-3 font-mono">${esc(r.owner_composite_user_id)}</td>
-            <td class="py-2 px-3">${esc(r.qty)}</td>
-            <td class="py-2 px-3">${esc(r.status)}</td>
-            <td class="py-2 px-3 text-right">${actionButtons('lot', r.id)}</td>
-          </tr>
-        `).join('') : `<tr><td colspan="6" class="py-4 text-center text-slate-400">No pending lot approvals.</td></tr>`;
+          document.getElementById('lotApprovalsBody').innerHTML = lotRows.length ? lotRows.map((r) => `
+            <tr>
+              <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+              <td class="py-2 px-3 font-mono text-amber-300">${esc(r.lot_id)}</td>
+              <td class="py-2 px-3 font-mono">${esc(r.owner_composite_user_id)}</td>
+              <td class="py-2 px-3">${esc(r.qty)}</td>
+              <td class="py-2 px-3">${esc(r.status)}</td>
+              <td class="py-2 px-3 text-right">${actionButtons('lot', r.id)}</td>
+            </tr>
+          `).join('') : `<tr><td colspan="6" class="py-4 text-center text-slate-400">No pending lot approvals.</td></tr>`;
+        } catch (_) {}
 
         await window.loadIncomingSmsInbox();
       };
@@ -515,6 +559,7 @@
       const existingToken = getSessionToken();
       if (existingToken) {
         adminSession.token = existingToken;
+        updateSessionMeta();
         setAuthScreenVisible(false);
         window.refreshAllAdminData().catch(() => {});
       } else {
