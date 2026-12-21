@@ -1,1210 +1,526 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sigma PhD - Central Universal Gateway Portal</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700;800;900&family=Tiro+Bangla:ital@0;1&display=swap" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        sigmaNavy: '#0f172a',
-                        sigmaGreen: '#0b843d',
-                        sigmaBlue: '#1a237e',
-                        sigmaPurple: '#2b0938',
-                    },
-                    fontFamily: {
-                        sans: ['Hind Siliguri', 'sans-serif'],
-                        inter: ['Inter', 'sans-serif'],
-                        serif: ['Tiro Bangla', 'serif'],
-                    }
-                }
-            }
-        }
-    </script>
-    <style>
-        body {
-            font-family: 'Hind Siliguri', sans-serif;
-            background: linear-gradient(-45deg, #0d1b2a, #1b263b, #0b843d, #1a237e, #2b0938, #0f172a);
-            background-size: 400% 400%;
-            animation: gradualDeepShift 10s ease infinite;
-            margin: 0;
-            padding: 0;
-            min-height: 100vh;
-        }
-        @keyframes gradualDeepShift {
-            0% { background-position: 0% 50%; }
-            50% { background-position: 100% 50%; }
-            100% { background-position: 0% 50%; }
-        }
-        .wave-char {
-            display: inline-block;
-            font-weight: 600;
-            letter-spacing: 0.05em;
-            transform: scaleY(1.15);
-            background: linear-gradient(90deg, #ef4444 0%, #f59e0b 50%, #10b981 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            filter: drop-shadow(0 1px 3px rgba(0,0,0,0.8));
-        }
-        .watermark-container {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            pointer-events: none;
-            overflow: hidden;
-            z-index: 0;
-        }
-        .watermark-text {
-            font-size: clamp(1.4rem, 4vw, 2.8rem);
-            font-weight: 900;
-            text-transform: uppercase;
-            letter-spacing: 0.2em;
-            color: rgba(255, 255, 255, 0.035);
-            white-space: nowrap;
-            transform: rotate(-22deg) scale(1.1);
-            user-select: none;
-        }
-        .glass-card {
-            background: rgba(15, 23, 42, 0.75);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
-        }
-        .card-ring-wrapper {
-            position: relative;
-            padding: 2px;
-            border-radius: 1rem;
-            overflow: hidden;
-        }
-        .card-ring-wrapper::before {
-            content: '';
-            position: absolute;
-            top: -50%;
-            left: -50%;
-            width: 200%;
-            height: 200%;
-            background: conic-gradient(from 0deg, transparent 0%, #ef4444 25%, #f59e0b 50%, #10b981 75%, transparent 100%);
-            animation: rotateRing 4s linear infinite;
-            z-index: 0;
-        }
-        @keyframes rotateRing {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-        }
-        .custom-input {
-            background: rgba(15, 23, 42, 0.6);
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            color: #f8fafc;
-            transition: all 0.3s ease;
-            text-align: center;
-        }
-        .custom-input:focus {
-            outline: none;
-            border-color: rgba(16, 185, 129, 0.5);
-            box-shadow: 0 0 15px rgba(16, 185, 129, 0.2);
-            background: rgba(15, 23, 42, 0.85);
-        }
-        .pad-watermark {
-            background-color: rgba(255, 255, 255, 0.96);
-            background-image: radial-gradient(circle, rgba(11, 132, 61, 0.03) 0%, rgba(26, 35, 126, 0.05) 100%);
-            background-repeat: no-repeat; background-position: center 50%; background-size: 420px 420px;
-        }
-        .poly-badge { clip-path: polygon(0 0, 100% 0, 85% 100%, 0 100%); }
-        .poly-website { clip-path: polygon(10% 0, 100% 0, 92% 100%, 0 100%); }
-        .fade-in { animation: fadeIn 0.35s ease-in-out forwards; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-        .custom-scrollbar::-webkit-scrollbar { height: 6px; width: 6px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: #0b843d; border-radius: 3px; }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-Content-Type-Options" content="nosniff" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https:; frame-ancestors 'self'; object-src 'none'; base-uri 'self';" />
+  <title>Sigma PhD™ — Admin &amp; SaaS Portal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', 'Hind Siliguri', sans-serif;
+      background-color: #070b14;
+      color: #f1f5f9;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+    input, textarea, select { user-select: text; }
+  </style>
 </head>
-<body class="flex justify-center items-center p-2 sm:p-4 select-none min-h-screen">
+<body class="bg-[#070b14] text-slate-100 min-h-screen antialiased">
 
-    <!-- 0. INITIAL AUTHENTICATION CARD -->
-    <div id="initialAuthScreen" class="w-full max-w-lg my-auto flex items-center justify-center">
-        <div class="card-ring-wrapper w-full">
-            <div class="glass-card relative rounded-2xl p-4 sm:p-6 w-full overflow-hidden z-10">
-                <div class="watermark-container"><span class="watermark-text">WELCOME TO SIGMA PHD</span></div>
-                <div class="relative z-10 flex flex-col items-center">
-                    <div class="mb-4 text-center">
-                        <h1 class="text-2xl sm:text-3xl font-extrabold tracking-wider inline-flex items-center gap-2 sm:gap-3 font-inter">
-                            <span>
-                                <span class="wave-char">S</span><span class="wave-char">i</span><span class="wave-char">g</span><span class="wave-char">m</span><span class="wave-char">a</span><span class="wave-char">&nbsp;</span><span class="wave-char">P</span><span class="wave-char">h</span><span class="wave-char">D</span><span class="wave-char">™</span>
-                            </span>
-                        </h1>
-                    </div>
-                    <div id="alertBox" class="hidden w-full max-w-md mb-3 p-2.5 rounded-lg text-xs text-center font-medium border"></div>
-                    <form id="initialLoginForm" onsubmit="handleInitialAuth(event)" class="w-full max-w-md space-y-3 font-inter">
-                        <input type="text" id="initialUsername" required value="sigmaphd" placeholder="System ID" autocomplete="off" class="custom-input w-full py-2.5 px-4 rounded-lg text-sm">
-                        <input type="password" id="initialPassword" required value="123456" placeholder="Credential Password" autocomplete="off" class="custom-input w-full py-2.5 px-4 rounded-lg text-sm">
-                        <button type="submit" id="authBtn" class="w-full py-2.5 px-4 bg-gradient-to-r from-red-600 via-amber-600 to-emerald-600 text-white font-semibold rounded-lg shadow-lg text-sm cursor-pointer">Authenticate</button>
-                    </form>
-                    <div class="mt-4 text-center">
-                        <a href="http://www.sigmaphd.com" target="_blank" rel="noopener noreferrer" class="text-xs text-slate-400 hover:text-emerald-400 tracking-widest lowercase">www.sigmaphd.com</a>
-                    </div>
-                </div>
-            </div>
+  <div id="saasToastHost" class="fixed top-4 right-4 z-[95] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+  <!-- ==================== FAIL-CLOSED AUTH SCREEN ==================== -->
+  <section id="initialAuthScreen" class="min-h-screen flex flex-col items-center justify-center p-4">
+    <div id="authAlertBox" class="hidden w-full max-w-md mb-3 p-2.5 rounded-lg text-xs text-center font-medium border"></div>
+    <div class="w-full max-w-md bg-[#0c1322] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+      <div class="text-center space-y-1">
+        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-bold">
+          <i class="fa-solid fa-user-shield"></i>
+          <span>Sigmaphd Admin Console</span>
         </div>
-    </div>
+        <h1 class="text-xl font-extrabold text-white">SaaS Control Panel</h1>
+        <p class="text-xs text-slate-400">Company 101 • Approvals &amp; MFS SMS Cross-Check</p>
+      </div>
 
-    <!-- MAIN WRAPPER CONTAINER -->
-    <div id="sigmaMainWrapper" class="hidden w-full max-w-5xl bg-white/95 backdrop-blur-md shadow-2xl rounded-xl border border-gray-400 flex flex-col min-h-[94vh] relative overflow-hidden fade-in">
-        <header id="mainHeader" class="bg-white pt-3 px-3 sm:px-6 pb-2 flex-shrink-0 border-b-2 border-sigmaGreen">
-            <div class="flex flex-row justify-between items-start gap-2">
-                <div class="flex items-center gap-3">
-                    <div id="headerLogoBox" class="w-16 h-16 sm:w-20 sm:h-20 border-2 border-sigmaGreen rounded-2xl flex flex-col items-center justify-center p-1 bg-white text-center flex-shrink-0 shadow-sm">
-                        <i class="fa-solid fa-atom text-2xl sm:text-3xl text-sigmaGreen mb-0.5"></i>
-                        <span class="text-[10px] font-bold text-sigmaNavy uppercase tracking-tighter leading-none">Sigma PhD</span>
-                        <span class="text-[8px] text-gray-600 font-semibold leading-none">Research</span>
-                    </div>
-                    <div>
-                        <h1 id="headerTitle" class="text-xl sm:text-3xl font-extrabold text-sigmaNavy tracking-tight leading-none mb-1">Sigma PhD</h1>
-                        <h2 id="headerSubtitle" class="text-xs sm:text-sm font-bold text-sigmaGreen italic font-serif leading-none tracking-wide">Advanced Productivity Research, Solutions &amp; Visuality</h2>
-                    </div>
-                </div>
-                <div class="flex items-center gap-3">
-                    <div class="text-right hidden sm:block font-mono text-xs">
-                        <div class="font-bold text-sigmaNavy">REG. NO: REG-894520-BD</div>
-                        <div class="text-[11px] text-sigmaGreen italic">www.sigmaphd.com</div>
-                    </div>
-                    <button onclick="handleGlobalSystemLogout()" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-lg shadow flex items-center gap-1 transition cursor-pointer">
-                        <i class="fa-solid fa-right-from-bracket"></i> লগআউট (Log Out)
-                    </button>
-                </div>
-            </div>
-
-            <nav id="companyNavigationBar" aria-label="Company Navigation Bar" class="mt-2.5 bg-slate-900 text-white rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 border border-slate-700 shadow-sm text-xs">
-                <div class="flex items-center gap-2 flex-wrap">
-                    <span class="text-amber-300 font-bold flex items-center gap-1.5">
-                        <i class="fa-solid fa-sitemap"></i> কোম্পানি নেভিগেশন বার:
-                    </span>
-                    <a href="#company-101" id="navLinkCompany101" onclick="openCompanyApprovalPanel('101', event)" class="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold tracking-wide shadow transition flex items-center gap-1.5 underline decoration-emerald-200 underline-offset-2">
-                        <i class="fa-solid fa-building"></i> 101 কোম্পানি
-                    </a>
-                    <span id="dynamicCompanyQuickLinks" class="inline-flex items-center gap-1.5 flex-wrap"></span>
-                </div>
-                <div class="flex items-center gap-3 text-[11px] text-slate-300 font-mono">
-                    <span id="authTokenStatusBadge" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">Token: Missing</span>
-                    <span>Active Company: <strong id="activeNavCompanyBadge" class="text-emerald-400 font-bold">101</strong></span>
-                </div>
-            </nav>
-
-            <div class="mt-2.5 flex items-center h-7 font-sans text-[11px] font-bold">
-                <div class="bg-sigmaNavy text-white px-3 sm:px-5 h-full flex items-center poly-badge min-w-[160px] sm:min-w-[210px] shadow">
-                    <span class="text-yellow-300 mr-1.5">পোর্টাল মোড:</span> ইউনিভার্সাল গেটওয়ে
-                </div>
-                <div class="bg-gradient-to-r from-sigmaGreen via-emerald-600 to-teal-600 text-white flex-grow h-full flex items-center justify-center px-4 poly-website text-xs font-bold tracking-wider shadow">
-                    Central Company WebView Cloud Connected Portal
-                </div>
-            </div>
-        </header>
-
-        <main class="flex-grow pad-watermark p-3 sm:p-6 flex flex-col justify-start relative">
-            <div id="gatewaySelectionView" class="w-full max-w-md mx-auto fade-in my-auto space-y-4">
-                <div class="bg-white/95 backdrop-blur-md p-6 rounded-2xl shadow-2xl border border-purple-300 text-center">
-                    <div class="mb-4 p-3 bg-gradient-to-r from-sigmaNavy to-purple-900 text-white rounded-xl shadow">
-                        <i class="fa-solid fa-atom text-3xl mb-1 text-amber-300"></i>
-                        <h3 class="text-lg font-bold">সিগমা পিএইচডি সেন্ট্রাল পোর্টাল</h3>
-                        <p class="text-[11px] text-gray-200">আপনার গন্তব্য সিলেক্ট করুন</p>
-                    </div>
-                    <div class="space-y-3">
-                        <button onclick="showCompanyLoginView()" class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-700 text-white font-bold rounded-lg shadow-lg flex items-center justify-center gap-2 cursor-pointer">
-                            <i class="fa-solid fa-building-user"></i> কোম্পানি ইউজার লগইন (Company Login)
-                        </button>
-                        <button onclick="showSuperAdminLoginView()" class="w-full py-3 bg-gradient-to-r from-purple-700 to-indigo-800 text-white font-bold rounded-lg shadow-lg flex items-center justify-center gap-2 cursor-pointer">
-                            <i class="fa-solid fa-user-shield"></i> সুপার এডমিন লগইন (Super Admin)
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <div id="companyLoginView" class="hidden w-full max-w-md mx-auto fade-in my-auto">
-                <div class="bg-white/95 backdrop-blur-md p-6 sm:p-8 rounded-2xl shadow-2xl border border-emerald-300 text-center">
-                    <div class="flex justify-between items-center mb-3">
-                        <button onclick="backToGateway()" class="text-xs text-sigmaNavy font-bold hover:underline cursor-pointer"><i class="fa-solid fa-arrow-left"></i> ব্যাক</button>
-                        <span class="text-xs font-bold text-emerald-700 font-mono">Full Dynamic Database Auth</span>
-                    </div>
-                    <div id="companyLoginError" class="hidden mb-4 p-3 bg-red-100 text-red-700 text-xs rounded-lg border border-red-200 text-left"></div>
-                    <form onsubmit="handleCompanyLogin(event)" class="space-y-4 text-left">
-                        <input type="number" id="loginCompanyId" required placeholder="কোম্পানি আইডি (যেমন: 101)" class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
-                        <input type="password" id="loginCompanyPass" required placeholder="সিক্রেট পাসওয়ার্ড" class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
-                        <button type="submit" id="companyLoginBtn" class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-700 text-white font-bold rounded-lg shadow-lg cursor-pointer">লগইন ও অ্যাপ রেন্ডার করুন</button>
-                    </form>
-                </div>
-            </div>
-
-            <div id="superAdminLoginView" class="hidden w-full max-w-md mx-auto fade-in my-auto">
-                <div class="bg-white/95 backdrop-blur-md p-6 sm:p-8 rounded-2xl shadow-2xl border border-purple-300 text-center">
-                    <div class="flex justify-between items-center mb-3">
-                        <button onclick="backToGateway()" class="text-xs text-sigmaNavy font-bold hover:underline cursor-pointer"><i class="fa-solid fa-arrow-left"></i> ব্যাক</button>
-                        <span class="text-xs font-bold text-purple-700 font-mono">Master Vault Auth</span>
-                    </div>
-                    <div id="adminLoginError" class="hidden mb-4 p-3 bg-red-100 text-red-700 text-xs rounded-lg border border-red-200 text-left"></div>
-                    <form onsubmit="handleSuperAdminLogin(event)" class="space-y-4 text-left">
-                        <input type="text" id="superAdminId" required value="sigmaphd" class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
-                        <input type="password" id="superAdminPass" required value="123456" class="w-full p-2.5 text-sm font-semibold border rounded-lg bg-gray-50 font-mono">
-                        <button type="submit" id="superAdminLoginBtn" class="w-full py-3 bg-gradient-to-r from-purple-700 to-indigo-800 text-white font-bold rounded-lg shadow-lg cursor-pointer">লগইন করুন</button>
-                    </form>
-                </div>
-            </div>
-
-            <div id="superAdminDashboard" class="hidden space-y-4 fade-in w-full">
-                <div class="bg-white/95 rounded-xl p-3 shadow-md border flex justify-between items-center">
-                    <span class="font-extrabold text-sigmaNavy text-sm">সুপার এডমিন মাস্টার কন্ট্রোল (All Permissions Active)</span>
-                    <div class="flex gap-2">
-                        <a href="#company-101" onclick="openCompanyApprovalPanel('101', event)" class="px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-lg">101 কোম্পানি অ্যাপ্রুভাল</a>
-                        <button onclick="handleAdminLogout()" class="text-xs text-red-600 font-bold px-3 py-1.5 rounded-lg border border-red-200 cursor-pointer">লগআউট</button>
-                    </div>
-                </div>
-                <div id="tabRegisterForm" class="bg-white/95 rounded-2xl p-6 shadow-xl border border-purple-300">
-                    <form id="companyEntryForm" onsubmit="submitNewCompanyData(event)" class="space-y-3 text-xs">
-                        <div class="grid grid-cols-2 gap-3">
-                            <input type="number" id="cId" required value="101" class="border p-2.5 rounded font-mono font-bold">
-                            <input type="text" id="cPass" required value="101pass" class="border p-2.5 rounded font-mono">
-                        </div>
-                        <textarea id="cLayoutHtml" rows="2" class="w-full border p-2 rounded font-mono"></textarea>
-                        <button type="submit" class="w-full py-2.5 bg-sigmaGreen text-white font-bold rounded-lg cursor-pointer">সংরক্ষণ করুন</button>
-                    </form>
-                </div>
-                <div id="tabCompanyList" class="hidden bg-white/95 rounded-2xl p-6 shadow-xl border border-purple-300">
-                    <table class="w-full text-left text-xs"><tbody id="companyTableBody"></tbody></table>
-                </div>
-                <div id="tabSqlConsole" class="hidden bg-white/95 rounded-2xl p-6 shadow-xl border border-amber-400">
-                    <textarea id="sqlConsoleInput" rows="3" class="w-full bg-gray-900 text-emerald-400 p-2 rounded font-mono text-xs"></textarea>
-                    <button onclick="runCustomSqlConsoleQuery()" class="mt-2 px-4 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded cursor-pointer">Run Query</button>
-                    <div id="sqlConsoleOutputBox" class="mt-2 p-2 bg-gray-50 border rounded text-xs font-mono"></div>
-                </div>
-            </div>
-
-            <!-- 5. BLOCK-BASED COMPANY MODULE WORKSPACE (101 কোম্পানি) -->
-            <div id="companyApprovalView" class="hidden space-y-4 fade-in w-full">
-                <div class="bg-sigmaNavy text-white rounded-xl p-3.5 shadow-lg border border-emerald-500/40 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                    <div class="flex items-center gap-3">
-                        <div class="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center font-mono font-extrabold text-sm shadow">
-                            <span id="approvalCompanyIdBadge">101</span>
-                        </div>
-                        <div>
-                            <h3 id="approvalCompanyTitle" class="text-base font-extrabold text-white">101 কোম্পানি — মডিউল ব্লক নেভিগেশন</h3>
-                            <p class="text-[11px] text-emerald-300 font-mono">Approval Proxy: /api/approval-proxy • Full Admin Permissions Enabled</p>
-                        </div>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2 text-xs">
-                        <button type="button" onclick="openIncomingSmsModal()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold shadow flex items-center gap-1.5 cursor-pointer">
-                            <i class="fa-solid fa-envelope-open-text"></i> Incoming SMS
-                        </button>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold border border-slate-600 cursor-pointer">
-                            <i class="fa-solid fa-border-all"></i> ব্লক মেনু
-                        </button>
-                        <button type="button" onclick="refreshAllCompanySections()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow flex items-center gap-1 cursor-pointer">
-                            <i class="fa-solid fa-rotate"></i> রিফ্রেশ
-                        </button>
-                        <button type="button" onclick="returnToAdminPanel()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold border border-white/20 cursor-pointer">
-                            <i class="fa-solid fa-arrow-left"></i> অ্যাডমিন প্যানেলে ফিরুন
-                        </button>
-                    </div>
-                </div>
-
-                <div class="bg-white/95 rounded-xl p-2.5 shadow border border-slate-200 flex flex-wrap items-center gap-2 text-xs">
-                    <button type="button" onclick="navigateToCompanyModule('validity')" class="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-extrabold border border-amber-300 cursor-pointer">
-                        <i class="fa-solid fa-calendar-check"></i> ভ্যালিডিটি (<span id="navCountValidity">0</span>)
-                    </button>
-                    <button type="button" onclick="navigateToCompanyModule('license')" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-950 font-extrabold border border-emerald-300 cursor-pointer">
-                        <i class="fa-solid fa-user-plus"></i> লাইসেন্স (<span id="navCountLicense">0</span>)
-                    </button>
-                    <button type="button" onclick="navigateToCompanyModule('lot')" class="px-3 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-950 font-extrabold border border-purple-300 cursor-pointer">
-                        <i class="fa-solid fa-boxes-stacked"></i> লট (<span id="navCountLot">0</span>)
-                    </button>
-                    <button type="button" onclick="navigateToCompanyModule('accounts')" class="px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-950 font-extrabold border border-blue-300 cursor-pointer">
-                        <i class="fa-solid fa-users-gear"></i> অ্যাকাউন্ট (<span id="navCountAccounts">0</span>)
-                    </button>
-                    <button type="button" onclick="navigateToCompanyModule('sms_inbox')" class="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-950 font-extrabold border border-rose-300 cursor-pointer">
-                        <i class="fa-solid fa-inbox"></i> SMS ইনবক্স (<span id="navCountSmsInbox">0</span>)
-                    </button>
-                    <button type="button" onclick="navigateToCompanyModule('chat')" class="px-3 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-950 font-extrabold border border-indigo-300 cursor-pointer">
-                        <i class="fa-solid fa-messages"></i> ফোরাম চ্যাট
-                    </button>
-                </div>
-
-                <div id="approvalActionStatusBar" class="hidden p-2.5 rounded-lg text-xs font-bold"></div>
-
-                <div id="companyBlocksGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    <div onclick="navigateToCompanyModule('validity')" class="cursor-pointer bg-white/95 hover:bg-amber-50/80 rounded-2xl p-5 shadow-lg border-2 border-amber-300 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg"><i class="fa-solid fa-calendar-check"></i></div>
-                            <span class="px-2.5 py-1 rounded-full bg-amber-500 text-white font-mono font-extrabold text-xs">Pending: <span id="blockBadgeValidity">0</span></span>
-                        </div>
-                        <div>
-                            <h4 id="blockCard1Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ভ্যালিডিটি এক্সটেনশন অ্যাপ্রুভাল</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">approval-proxy → Admin Approval</p>
-                        </div>
-                    </div>
-
-                    <div onclick="navigateToCompanyModule('license')" class="cursor-pointer bg-white/95 hover:bg-emerald-50/80 rounded-2xl p-5 shadow-lg border-2 border-emerald-300 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg"><i class="fa-solid fa-user-plus"></i></div>
-                            <span class="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-mono font-extrabold text-xs">Pending: <span id="blockBadgeLicense">0</span></span>
-                        </div>
-                        <div>
-                            <h4 id="blockCard2Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — নতুন লাইসেন্স / ইউজার রিকোয়েস্ট</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">approval-proxy → Pending</p>
-                        </div>
-                    </div>
-
-                    <div onclick="navigateToCompanyModule('lot')" class="cursor-pointer bg-white/95 hover:bg-purple-50/80 rounded-2xl p-5 shadow-lg border-2 border-purple-300 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center text-lg"><i class="fa-solid fa-boxes-stacked"></i></div>
-                            <span class="px-2.5 py-1 rounded-full bg-purple-700 text-white font-mono font-extrabold text-xs">Pending: <span id="blockBadgeLot">0</span></span>
-                        </div>
-                        <div>
-                            <h4 id="blockCardLotTitle" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — বাই লট অ্যাপ্রুভাল</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">approval-proxy → Lot_Pending → In_Stock</p>
-                        </div>
-                    </div>
-
-                    <div onclick="navigateToCompanyModule('accounts')" class="cursor-pointer bg-white/95 hover:bg-blue-50/80 rounded-2xl p-5 shadow-lg border-2 border-blue-300 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center text-lg"><i class="fa-solid fa-users-gear"></i></div>
-                            <span class="px-2.5 py-1 rounded-full bg-sigmaBlue text-white font-mono font-extrabold text-xs">Accounts: <span id="blockBadgeAccounts">0</span></span>
-                        </div>
-                        <div>
-                            <h4 id="blockCard3Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — কোম্পানি অ্যাকাউন্ট ও নেটওয়ার্ক লিস্ট</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">approval-proxy → accounts_master</p>
-                        </div>
-                    </div>
-
-                    <div onclick="navigateToCompanyModule('sms_inbox')" class="cursor-pointer bg-white/95 hover:bg-rose-50/80 rounded-2xl p-5 shadow-lg border-2 border-rose-300 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center text-lg"><i class="fa-solid fa-inbox"></i></div>
-                            <span class="px-2.5 py-1 rounded-full bg-rose-600 text-white font-mono font-extrabold text-xs">SMS: <span id="blockBadgeSmsInbox">0</span></span>
-                        </div>
-                        <div>
-                            <h4 class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ইনকামিং SMS ইনবক্স ও ক্রস-চেক</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">mobile_banking_sms_inbox • Approve/Reject</p>
-                        </div>
-                    </div>
-
-                    <div onclick="navigateToCompanyModule('chat')" class="cursor-pointer bg-white/95 hover:bg-indigo-50/80 rounded-2xl p-5 shadow-lg border-2 border-indigo-300 transition flex flex-col justify-between gap-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="w-11 h-11 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-lg"><i class="fa-solid fa-messages"></i></div>
-                            <span class="px-2.5 py-1 rounded-full bg-indigo-600 text-white font-mono font-extrabold text-xs">Live Chat</span>
-                        </div>
-                        <div>
-                            <h4 id="blockCard4Title" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ফোরাম চ্যাট ও কনভারসেশন</h4>
-                            <p class="text-[11px] text-gray-600 mt-0.5 font-mono">root-proxy → send_chat &amp; fetch_chats</p>
-                        </div>
-                    </div>
-                </div>
-
-                <section id="modulePanelValidity" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-amber-300 space-y-3 text-xs">
-                    <div class="flex justify-between items-center border-b pb-2">
-                        <h4 id="header1ValidityTitle" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ভ্যালিডিটি অ্যাপ্রুভাল</h4>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 font-bold text-[11px] cursor-pointer">সব ব্লকে ফিরুন</button>
-                    </div>
-                    <div class="overflow-x-auto"><table class="w-full text-left border-collapse"><thead class="bg-sigmaNavy text-white text-[11px]"><tr><th class="p-2.5">Composite User ID</th><th class="p-2.5">User Name</th><th class="p-2.5">Days</th><th class="p-2.5">Email</th><th class="p-2.5">Mobile</th><th class="p-2.5">Approval</th><th class="p-2.5 text-right">Save</th></tr></thead><tbody id="validityApprovalsTableBody" class="divide-y"></tbody></table></div>
-                </section>
-
-                <section id="modulePanelLicense" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-emerald-300 space-y-3 text-xs">
-                    <div class="flex justify-between items-center border-b pb-2">
-                        <h4 id="header2LicenseTitle" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — লাইসেন্স অ্যাপ্রুভাল</h4>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 font-bold text-[11px] cursor-pointer">সব ব্লকে ফিরুন</button>
-                    </div>
-                    <div class="overflow-x-auto"><table class="w-full text-left border-collapse"><thead class="bg-sigmaNavy text-white text-[11px]"><tr><th class="p-2.5">Composite User ID</th><th class="p-2.5">User Name</th><th class="p-2.5">Security</th><th class="p-2.5">Email</th><th class="p-2.5">Mobile</th><th class="p-2.5">Approval</th><th class="p-2.5 text-right">Save</th></tr></thead><tbody id="licenseApprovalsTableBody" class="divide-y"></tbody></table></div>
-                </section>
-
-                <section id="modulePanelLot" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-purple-300 space-y-3 text-xs">
-                    <div class="flex justify-between items-center border-b pb-2">
-                        <h4 id="headerLotTitle" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — বাই লট অ্যাপ্রুভাল</h4>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 font-bold text-[11px] cursor-pointer">সব ব্লকে ফিরুন</button>
-                    </div>
-                    <div class="overflow-x-auto"><table class="w-full text-left border-collapse"><thead class="bg-sigmaNavy text-white text-[11px]"><tr><th class="p-2.5">Lot ID</th><th class="p-2.5">Owner ID</th><th class="p-2.5">Qty</th><th class="p-2.5">Status</th><th class="p-2.5">Approval</th><th class="p-2.5 text-right">Save</th></tr></thead><tbody id="lotApprovalsTableBody" class="divide-y"></tbody></table></div>
-                </section>
-
-                <section id="modulePanelAccounts" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-blue-300 space-y-3 text-xs">
-                    <div class="flex justify-between items-center border-b pb-2">
-                        <h4 id="header3AccountsTitle" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — অ্যাকাউন্ট লিস্ট</h4>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 font-bold text-[11px] cursor-pointer">সব ব্লকে ফিরুন</button>
-                    </div>
-                    <div class="overflow-x-auto"><table class="w-full text-left border-collapse"><thead class="bg-slate-800 text-white text-[11px]"><tr><th class="p-2.5">Composite User ID</th><th class="p-2.5">User Name</th><th class="p-2.5">Role</th><th class="p-2.5">Email</th><th class="p-2.5">Mobile</th><th class="p-2.5">Status</th></tr></thead><tbody id="companyAccountsTableBody" class="divide-y"></tbody></table></div>
-                </section>
-
-                <section id="modulePanelSmsInbox" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-rose-300 space-y-3 text-xs">
-                    <div class="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
-                        <h4 class="text-sm font-extrabold text-sigmaNavy flex items-center gap-2">
-                            <i class="fa-solid fa-inbox text-rose-600"></i> 101 কোম্পানি — ইনকামিং SMS ইনবক্স ও ক্রস-চেক
-                        </h4>
-                        <div class="flex items-center gap-2">
-                            <button type="button" onclick="openIncomingSmsModal()" class="px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-[11px] cursor-pointer">+ Incoming SMS যুক্ত করুন</button>
-                            <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 font-bold text-[11px] cursor-pointer">সব ব্লকে ফিরুন</button>
-                        </div>
-                    </div>
-                    <div class="overflow-x-auto">
-                        <table class="w-full text-left border-collapse text-xs">
-                            <thead class="bg-slate-900 text-white text-[11px]">
-                                <tr>
-                                    <th class="p-2.5">Channel</th>
-                                    <th class="p-2.5">Sender</th>
-                                    <th class="p-2.5">Amount</th>
-                                    <th class="p-2.5">TxnID</th>
-                                    <th class="p-2.5">Cross-Check &amp; Sync</th>
-                                    <th class="p-2.5">Status</th>
-                                    <th class="p-2.5 text-right">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody id="incomingSmsInboxTableBody" class="divide-y">
-                                <tr><td colspan="7" class="p-4 text-center text-gray-500">SMS ইনবক্স লোড হচ্ছে...</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-
-                <section id="modulePanelChat" class="hidden bg-white/95 rounded-2xl p-5 shadow-xl border border-indigo-300 space-y-3 text-xs">
-                    <div class="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
-                        <div class="flex items-center gap-2">
-                            <h4 id="header4ChatTitle" class="text-sm font-extrabold text-sigmaNavy">101 কোম্পানি — ফোরাম চ্যাট</h4>
-                            <span id="workspaceActiveChannelLabel" class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-mono font-bold text-[11px]">Public_Forum</span>
-                        </div>
-                        <button type="button" onclick="showAllCompanyBlocks()" class="px-2.5 py-1 rounded bg-slate-100 font-bold text-[11px] cursor-pointer">সব ব্লকে ফিরুন</button>
-                    </div>
-                    <div id="workspaceChatMessagesBox" class="h-56 overflow-y-auto p-3.5 rounded-xl bg-slate-900 text-slate-100 space-y-2.5"></div>
-                    <form onsubmit="sendWorkspaceChatMessage(event)" class="flex gap-2">
-                        <input type="text" id="workspaceChatInput" maxlength="500" placeholder="মেসেজ লিখুন..." class="flex-grow border rounded-lg px-3 py-2 text-xs">
-                        <button type="submit" class="px-4 py-2 bg-indigo-600 text-white font-bold rounded-lg cursor-pointer">পাঠান</button>
-                    </form>
-                </section>
-            </div>
-        </main>
-
-        <footer id="mainFooter" class="bg-white flex-shrink-0 border-t-2 border-sigmaGreen">
-            <div class="grid grid-cols-1 md:grid-cols-12 text-white font-sans text-xs">
-                <div class="md:col-span-7 bg-sigmaGreen px-4 py-3 flex flex-col justify-center">
-                    <div class="font-bold">Advanced Productivity Research, Solutions &amp; Visuality</div>
-                    <div class="text-[11px] opacity-90 font-mono">REG. NO: REG-894520-BD</div>
-                </div>
-                <div class="md:col-span-5 bg-gradient-to-r from-sigmaNavy to-purple-900 px-4 py-3 flex flex-col justify-center md:items-end">
-                    <div class="font-mono font-bold">Mobile : +880 1818-589423</div>
-                    <div class="font-mono text-amber-300 text-[11px]">E-mail : info@sigmaphd.com</div>
-                </div>
-            </div>
-        </footer>
-    </div>
-
-    <!-- ================= INCOMING SMS MODAL & DATABASE FORM ================= -->
-    <div id="incomingSmsModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3" onclick="if(event.target === this) closeIncomingSmsModal()">
-        <div class="bg-[#0f172a] text-slate-100 border border-slate-700 rounded-2xl p-5 max-w-lg w-full shadow-2xl relative space-y-3.5 text-xs max-h-[94vh] overflow-y-auto">
-            <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                <div>
-                    <h4 class="text-sm font-extrabold text-amber-300 flex items-center gap-2">
-                        <i class="fa-solid fa-envelope-open-text"></i> Incoming Payment SMS Entry (DB Sync)
-                    </h4>
-                    <p class="text-[10px] text-slate-400 font-mono">Company: <span id="smsModalCompanyBadge" class="text-emerald-400 font-bold">101</span> • Auto-Parse + Cross-Check (All Admin Permissions Active)</p>
-                </div>
-                <button type="button" onclick="closeIncomingSmsModal()" class="text-slate-400 hover:text-white text-lg px-2 cursor-pointer">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-            </div>
-
-            <form id="incomingSmsForm" onsubmit="submitIncomingSmsToDatabase(event)" class="space-y-3">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                        <label class="block text-[11px] font-bold text-slate-300 mb-1">MFS Channel</label>
-                        <div class="grid grid-cols-3 gap-1.5">
-                            <button type="button" data-sms-ch="nagad" onclick="selectIncomingSmsChannel('nagad')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-amber-500/60 text-amber-300 font-bold cursor-pointer">Nagad</button>
-                            <button type="button" data-sms-ch="bkash" onclick="selectIncomingSmsChannel('bkash')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-slate-700 text-pink-300 font-bold cursor-pointer">bKash</button>
-                            <button type="button" data-sms-ch="rocket" onclick="selectIncomingSmsChannel('rocket')" class="sms-ch-btn py-2 rounded-xl bg-slate-900 border border-slate-700 text-indigo-300 font-bold cursor-pointer">Rocket</button>
-                        </div>
-                    </div>
-                    <div>
-                        <label for="incomingOrderTypeSelect" class="block text-[11px] font-bold text-slate-300 mb-1">Order / Request Type</label>
-                        <select id="incomingOrderTypeSelect" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-amber-300 outline-none">
-                            <option value="single">single (License)</option>
-                            <option value="lot">lot (Bulk Lot)</option>
-                            <option value="validity">validity (Extension)</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div>
-                    <label for="incomingSmsRawInput" class="block text-[11px] font-bold text-sky-300 mb-1">Raw Incoming SMS (পেস্ট করলে নিচের ঘরগুলো অটো-ফিল হবে)</label>
-                    <textarea id="incomingSmsRawInput" rows="3" oninput="autoParseIncomingSmsFields()" placeholder="You have received Tk 100.00 from 017XXXXXXXX. TxnID: ABC123XYZ on 18/12/2026 22:45" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs font-mono text-white outline-none focus:border-emerald-500"></textarea>
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                        <label for="incomingSenderInput" class="block text-[10px] text-slate-400 mb-1">Sender Mobile / A/C *</label>
-                        <input type="text" id="incomingSenderInput" required placeholder="017XXXXXXXX" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-emerald-300 outline-none">
-                    </div>
-                    <div>
-                        <label for="incomingAmountInput" class="block text-[10px] text-slate-400 mb-1">Amount (BDT) *</label>
-                        <input type="number" id="incomingAmountInput" step="0.01" min="1" required placeholder="100.00" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-amber-300 outline-none">
-                    </div>
-                    <div>
-                        <label for="incomingTxnIdInput" class="block text-[10px] text-slate-400 mb-1">TxnID / TrxID *</label>
-                        <input type="text" id="incomingTxnIdInput" required placeholder="ABC123XYZ" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-sky-300 uppercase outline-none">
-                    </div>
-                    <div>
-                        <label for="incomingDateTimeInput" class="block text-[10px] text-slate-400 mb-1">Time / Date</label>
-                        <input type="text" id="incomingDateTimeInput" placeholder="18/12/2026 22:45" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-slate-200 outline-none">
-                    </div>
-                </div>
-
-                <div>
-                    <label for="incomingNotesInput" class="block text-[10px] text-slate-400 mb-1">Reference / Notes (Optional)</label>
-                    <input type="text" id="incomingNotesInput" placeholder="User ID / Lot / Validity note..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none">
-                </div>
-
-                <div id="smsAuthTokenHelper" class="hidden bg-amber-950/50 border border-amber-500/40 rounded-xl p-2.5 space-y-2">
-                    <p class="text-[11px] text-amber-200 font-bold">Bearer Session Token প্রয়োজন (Admin/Super Admin লগইন বা টোকেন দিন):</p>
-                    <div class="flex gap-2">
-                        <input type="password" id="manualBearerTokenInput" placeholder="Paste SIGMA_SESSION_TOKEN..." class="flex-grow bg-slate-950 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-emerald-300 outline-none">
-                        <button type="button" onclick="applyManualBearerToken()" class="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] cursor-pointer">Save Token</button>
-                    </div>
-                </div>
-
-                <div id="incomingSmsStatusBox" class="hidden rounded-xl p-2.5 text-[11px] font-mono border"></div>
-
-                <div class="flex items-center justify-end gap-2 pt-1">
-                    <button type="button" onclick="closeIncomingSmsModal()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer">বাতিল</button>
-                    <button type="submit" id="incomingSmsSubmitBtn" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold shadow cursor-pointer flex items-center gap-1.5">
-                        <i class="fa-solid fa-database"></i> Save to Database &amp; Cross-Check
-                    </button>
-                </div>
-            </form>
+      <form id="initialAuthForm" onsubmit="handleInitialAuth(event)" class="space-y-3">
+        <div>
+          <label for="initialUsername" class="block text-xs font-semibold text-slate-300 mb-1">Admin Username</label>
+          <input id="initialUsername" type="text" required autocomplete="username" placeholder="Enter admin username"
+            class="w-full bg-[#070b14] border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none" />
         </div>
+        <div>
+          <label for="initialPassword" class="block text-xs font-semibold text-slate-300 mb-1">Password</label>
+          <input id="initialPassword" type="password" required autocomplete="current-password" placeholder="Enter password"
+            class="w-full bg-[#070b14] border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none" />
+        </div>
+        <button id="initialAuthBtn" type="submit"
+          class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer transition">
+          Sign In to Admin Portal
+        </button>
+      </form>
     </div>
+  </section>
 
-    <script>
-        const SUPABASE_URL = 'https://zooqqmgncgebglskfnpt.supabase.co';
-        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpvb3FxbWduY2dlYmdsc2tmbnB0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5NDMyODMsImV4cCI6MjEwODUxOTI4M30.j-mFeZCsEqraXnZsGPyZLsvIthAweeY2a3ge9wazLzo';
-        const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  <!-- ==================== MAIN ADMIN WORKSPACE ==================== -->
+  <div id="sigmaMainWrapper" class="hidden max-w-7xl mx-auto px-3 sm:px-6 py-4 space-y-4">
+    <header class="bg-[#0c1322] border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xl">
+      <div class="flex items-center gap-3">
+        <span class="px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-xs font-extrabold">
+          Company #101
+        </span>
+        <div>
+          <h2 class="text-sm sm:text-base font-extrabold text-white">Sigma PhD™ Admin Workspace</h2>
+          <p id="adminSessionMeta" class="text-[11px] font-mono text-slate-400">Role: - • Session Active</p>
+        </div>
+      </div>
 
-        const PROXY_ENDPOINT = '/api/root-proxy';
-        const APPROVAL_PROXY_ENDPOINT = '/api/approval-proxy';
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" onclick="switchWorkspaceBlock('validity')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold cursor-pointer">
+          Validity (<span id="badgeValidityCount">0</span>)
+        </button>
+        <button type="button" onclick="switchWorkspaceBlock('license')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold cursor-pointer">
+          License (<span id="badgeLicenseCount">0</span>)
+        </button>
+        <button type="button" onclick="switchWorkspaceBlock('lot')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold cursor-pointer">
+          Lot (<span id="badgeLotCount">0</span>)
+        </button>
+        <button type="button" onclick="switchWorkspaceBlock('inbox')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-300 font-bold cursor-pointer">
+          SMS Inbox (<span id="badgeInboxCount">0</span>)
+        </button>
+        <button type="button" onclick="refreshAllAdminData()" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer">
+          ↻ Refresh
+        </button>
+        <button type="button" onclick="handleAdminLogout()" class="px-3 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 font-bold cursor-pointer">
+          Log Out
+        </button>
+      </div>
+    </header>
 
-        const FULL_ADMIN_PERMISSIONS = Object.freeze({
-            all_permissions: true,
-            sms_ingest: true,
-            sms_inbox: true,
-            sms_decide: true,
-            approval_fetch: true,
-            approval_decide: true,
-            accounts_view: true,
-            admin_sync_bypass: true,
-            rate_limit_bypass: true
+    <!-- Block 1: Validity Approvals -->
+    <section id="block-validity" class="bg-[#0c1322] border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-extrabold text-amber-300">Validity Extension Approvals</h3>
+        <span class="text-[11px] font-mono text-slate-400">Table: validity_extension_requests</span>
+      </div>
+      <div class="overflow-x-auto rounded-xl border border-slate-800">
+        <table class="w-full min-w-[780px] text-left text-xs">
+          <thead class="bg-[#111a2e] text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">ID</th>
+              <th class="py-2.5 px-3">Composite User</th>
+              <th class="py-2.5 px-3">Days</th>
+              <th class="py-2.5 px-3">Payable</th>
+              <th class="py-2.5 px-3">TxnID</th>
+              <th class="py-2.5 px-3">Status</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody id="validityApprovalsBody" class="divide-y divide-slate-800/70"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Block 2: License Approvals -->
+    <section id="block-license" class="hidden bg-[#0c1322] border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-extrabold text-emerald-300">New License / Payment Submissions</h3>
+        <span class="text-[11px] font-mono text-slate-400">Table: payment_submissions</span>
+      </div>
+      <div class="overflow-x-auto rounded-xl border border-slate-800">
+        <table class="w-full min-w-[780px] text-left text-xs">
+          <thead class="bg-[#111a2e] text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">ID</th>
+              <th class="py-2.5 px-3">Buyer</th>
+              <th class="py-2.5 px-3">Channel</th>
+              <th class="py-2.5 px-3">Amount</th>
+              <th class="py-2.5 px-3">TxnID</th>
+              <th class="py-2.5 px-3">Status</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody id="licenseApprovalsBody" class="divide-y divide-slate-800/70"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Block 3: Lot Approvals -->
+    <section id="block-lot" class="hidden bg-[#0c1322] border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-extrabold text-sky-300">Lot Purchase Approvals</h3>
+        <span class="text-[11px] font-mono text-slate-400">Table: lot_approvals</span>
+      </div>
+      <div class="overflow-x-auto rounded-xl border border-slate-800">
+        <table class="w-full min-w-[780px] text-left text-xs">
+          <thead class="bg-[#111a2e] text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">ID</th>
+              <th class="py-2.5 px-3">Lot ID</th>
+              <th class="py-2.5 px-3">Owner</th>
+              <th class="py-2.5 px-3">Qty</th>
+              <th class="py-2.5 px-3">Status</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody id="lotApprovalsBody" class="divide-y divide-slate-800/70"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Block 4: Incoming SMS Inbox & Auto Parser -->
+    <section id="block-inbox" class="hidden bg-[#0c1322] border border-slate-800 rounded-2xl p-4 shadow-xl space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-indigo-300">Incoming MFS SMS Inbox &amp; Cross-Check</h3>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <input id="inboxCompanyFilter" type="text" value="101" placeholder="company_id"
+            class="w-24 bg-[#070b14] border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-white outline-none" />
+          <select id="inboxOrderTypeFilter" onchange="loadIncomingSmsInbox()"
+            class="bg-[#070b14] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white outline-none">
+            <option value="all">All Orders</option>
+            <option value="single">Single License</option>
+            <option value="lot">Lot Order</option>
+            <option value="validity">Validity Extension</option>
+          </select>
+          <button type="button" onclick="loadIncomingSmsInbox()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer">
+            Load Inbox
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 bg-[#070b14] border border-slate-800 rounded-xl p-3 text-xs">
+        <div class="lg:col-span-2 space-y-2">
+          <label class="block text-slate-300 font-semibold">Paste Incoming Receiver SMS</label>
+          <textarea id="rawIncomingSmsInput" rows="2" oninput="autoParseIncomingSmsFields()"
+            placeholder="You have received Tk 500.00 from 017XXXXXXXX. Fee Tk 0.00. Balance Tk 1,200.00. TxnID ABC123XYZ. 21/12/2026 14:40"
+            class="w-full bg-[#0c1322] border border-slate-700 rounded-xl p-2.5 text-white font-mono outline-none"></textarea>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
+            <input id="smsChannelInput" type="text" placeholder="channel" class="bg-[#0c1322] border border-slate-700 rounded-lg px-2 py-1.5 text-amber-300" />
+            <input id="smsSenderInput" type="text" placeholder="sender" class="bg-[#0c1322] border border-slate-700 rounded-lg px-2 py-1.5 text-white" />
+            <input id="smsAmountInput" type="number" step="0.01" placeholder="amount" class="bg-[#0c1322] border border-slate-700 rounded-lg px-2 py-1.5 text-emerald-300" />
+            <input id="smsTxnInput" type="text" placeholder="txn_id" class="bg-[#0c1322] border border-slate-700 rounded-lg px-2 py-1.5 text-sky-300" />
+          </div>
+        </div>
+        <div class="flex flex-col justify-between gap-2">
+          <div id="smsLastSwitchResult" class="bg-[#0c1322] border border-slate-800 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 min-h-[64px]">
+            Switch Result: Ready
+          </div>
+          <button type="button" onclick="ingestIncomingSms()" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer">
+            Ingest &amp; Cross-Check SMS
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto rounded-xl border border-slate-800">
+        <table class="w-full min-w-[920px] text-left text-xs">
+          <thead class="bg-[#111a2e] text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">ID</th>
+              <th class="py-2.5 px-3">Company</th>
+              <th class="py-2.5 px-3">Channel</th>
+              <th class="py-2.5 px-3">TxnID</th>
+              <th class="py-2.5 px-3">Amount</th>
+              <th class="py-2.5 px-3">Cross-Check</th>
+              <th class="py-2.5 px-3">Matched Outgoing</th>
+              <th class="py-2.5 px-3">Status</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody id="smsInboxBody" class="divide-y divide-slate-800/70 font-mono"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function initSaasAdminPortal() {
+      const SESSION_KEYS = ['SIGMA_SESSION_TOKEN', 'sigmaphd_session_token', 'sigma_session_token'];
+      let adminSession = { token: '', role: '', username: '' };
+
+      function esc(v) {
+        return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      function toast(msg, tone = 'info') {
+        const host = document.getElementById('saasToastHost');
+        if (!host) return;
+        const el = document.createElement('div');
+        const cls = tone === 'error' ? 'bg-rose-950 border-rose-500/60 text-rose-200'
+          : tone === 'success' ? 'bg-emerald-950 border-emerald-500/60 text-emerald-200'
+          : 'bg-slate-900 border-slate-700 text-slate-100';
+        el.className = `border rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xl ${cls}`;
+        el.textContent = String(msg || '');
+        host.appendChild(el);
+        setTimeout(() => el.remove(), 3400);
+      }
+
+      function getSessionToken() {
+        for (const k of SESSION_KEYS) {
+          const v = sessionStorage.getItem(k) || localStorage.getItem(k);
+          if (v && v.trim()) return v.trim();
+        }
+        return adminSession.token || '';
+      }
+
+      function setAuthScreenVisible(visible) {
+        document.getElementById('initialAuthScreen')?.classList.toggle('hidden', !visible);
+        document.getElementById('sigmaMainWrapper')?.classList.toggle('hidden', visible);
+      }
+
+      function showAuthAlert(msg) {
+        const box = document.getElementById('authAlertBox');
+        if (!box) return;
+        box.className = 'w-full max-w-md mb-3 p-2.5 rounded-lg text-xs text-center font-medium border bg-rose-950/70 border-rose-500/50 text-rose-200';
+        box.textContent = msg;
+        box.classList.remove('hidden');
+      }
+
+      function makeIdemKey(prefix) {
+        return `saas_${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      }
+
+      async function callProxyEndpoint(path, body, prefix = 'admin') {
+        const token = getSessionToken();
+        const headers = {
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': makeIdemKey(prefix)
+        };
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+          headers['x-sigma-session'] = token;
+        }
+        const res = await fetch(path, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body)
         });
-
-        let activeApprovalCompanyId = '101';
-        let activeCompanyModule = 'blocks';
-        let validityApprovalsList = [];
-        let licenseApprovalsList = [];
-        let lotApprovalsList = [];
-        let companyAccountsList = [];
-        let incomingSmsInboxList = [];
-        let activeIncomingSmsChannel = 'nagad';
-        let activeWorkspaceChatChannel = 'Public_Forum';
-        let activeWorkspaceChatHistory = [];
-        let activeAuthRole = '';
-        let activePermissions = {};
-
-        function escapeHtml(val) {
-            return String(val ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const data = await res.json().catch(() => ({ success: false, message: 'Invalid JSON response' }));
+        if (res.status === 401 || res.status === 403) {
+          handleAdminLogout('Session expired or unauthorized.');
+          throw new Error('Unauthorized');
         }
-        function sanitizeSafeId(val) {
-            return String(val ?? '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
+        return data;
+      }
+
+      window.handleInitialAuth = async function (event) {
+        event.preventDefault();
+        const username = (document.getElementById('initialUsername')?.value || '').trim();
+        const password = document.getElementById('initialPassword')?.value || '';
+        const btn = document.getElementById('initialAuthBtn');
+        if (!username || !password) return;
+
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch('/api/root-proxy', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Idempotency-Key': makeIdemKey('admin_login')
+            },
+            body: JSON.stringify({
+              action: 'admin_authenticate',
+              company_id: '101',
+              payload: { user_name: username, username, password }
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          const token = String(data.session_token || data.token || '').trim();
+          if (!res.ok || data.success === false || !token) {
+            showAuthAlert(data.message || data.error || 'Admin authentication failed.');
+            setAuthScreenVisible(true);
+            return;
+          }
+          adminSession = {
+            token,
+            role: String(data.role || 'admin'),
+            username: String(data.user_name || username)
+          };
+          SESSION_KEYS.forEach((k) => {
+            sessionStorage.setItem(k, token);
+            localStorage.setItem(k, token);
+          });
+          document.getElementById('adminSessionMeta').textContent = `Role: ${adminSession.role} • User: ${adminSession.username}`;
+          setAuthScreenVisible(false);
+          await window.refreshAllAdminData();
+        } catch (err) {
+          showAuthAlert(err.message || 'Authentication error.');
+          setAuthScreenVisible(true);
+        } finally {
+          if (btn) btn.disabled = false;
         }
-        function sanitizeText(val, maxLen = 500) {
-            return String(val ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+      };
+
+      window.handleAdminLogout = function (reason) {
+        adminSession = { token: '', role: '', username: '' };
+        SESSION_KEYS.forEach((k) => {
+          sessionStorage.removeItem(k);
+          localStorage.removeItem(k);
+        });
+        setAuthScreenVisible(true);
+        if (reason) showAuthAlert(reason);
+      };
+
+      window.switchWorkspaceBlock = function (block) {
+        ['validity', 'license', 'lot', 'inbox'].forEach((name) => {
+          document.getElementById(`block-${name}`)?.classList.toggle('hidden', name !== block);
+        });
+      };
+
+      function actionButtons(type, id) {
+        const safeId = esc(id);
+        return `
+          <button type="button" onclick="decideApprovalItem('${type}','${safeId}','Approved')" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer">Approve</button>
+          <button type="button" onclick="decideApprovalItem('${type}','${safeId}','Rejected')" class="px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer ml-1">Reject</button>
+        `;
+      }
+
+      window.decideApprovalItem = async function (type, id, decision) {
+        if (!getSessionToken()) { handleAdminLogout('Session required.'); return; }
+        const data = await callProxyEndpoint('/api/approval-proxy', {
+          action: 'decide_approval',
+          company_id: (document.getElementById('inboxCompanyFilter')?.value || '101').trim(),
+          payload: { approval_type: type, id, decision }
+        }, `decide_${type}`);
+        if (data.success === false) {
+          toast(data.message || 'Action failed', 'error');
+          return;
         }
-        function normalizeTxnIdClient(raw) {
-            return String(raw ?? '')
-                .trim()
-                .toUpperCase()
-                .replace(/(BALANCE|TK|BDT)$/i, '')
-                .replace(/[^A-Z0-9_-]/g, '')
-                .slice(0, 40);
-        }
+        toast(`${type} #${id} -> ${decision}`, 'success');
+        await window.refreshAllAdminData();
+      };
 
-        function isAdminOrSuperRole(role) {
-            const r = String(role || '').trim().toLowerCase();
-            return ['superadmin', 'super_admin', 'super-admin', 'admin', 'company_admin', 'company-admin', 'root', 'owner'].includes(r);
-        }
+      window.normalizeTxnIdClient = function (raw) {
+        return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+      };
 
-        function getSessionToken() {
-            const keys = [
-                'sigma_session_token',
-                'sigma_admin_session_token',
-                'SIGMA_SESSION_TOKEN',
-                'SIGMA_ADMIN_TOKEN',
-                'sigma_admin_token',
-                'access_token'
-            ];
-            if (window.__SIGMA_SESSION_TOKEN) return String(window.__SIGMA_SESSION_TOKEN).trim().replace(/^Bearer\s+/i, '');
-            if (window.__SIGMA_ADMIN_TOKEN) return String(window.__SIGMA_ADMIN_TOKEN).trim().replace(/^Bearer\s+/i, '');
+      window.autoParseIncomingSmsFields = function () {
+        const raw = (document.getElementById('rawIncomingSmsInput')?.value || '').trim();
+        if (!raw) return;
+        const ch = /bkash/i.test(raw) ? 'bkash' : /rocket/i.test(raw) ? 'rocket' : 'nagad';
+        const snd = raw.match(/\b(01\d{9}|\+?8801\d{9})\b/);
+        const amt = raw.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+        const trx = raw.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
+        document.getElementById('smsChannelInput').value = ch;
+        if (snd) document.getElementById('smsSenderInput').value = snd[1];
+        if (amt) document.getElementById('smsAmountInput').value = amt[1].replace(/,/g, '');
+        if (trx) document.getElementById('smsTxnInput').value = window.normalizeTxnIdClient(trx[1]);
+      };
 
-            for (const k of keys) {
-                try {
-                    const v = sessionStorage.getItem(k) || localStorage.getItem(k);
-                    if (v && v.trim()) return v.trim().replace(/^Bearer\s+/i, '');
-                } catch (_) {}
-            }
+      window.ingestIncomingSms = async function () {
+        if (!getSessionToken()) { handleAdminLogout('Session required.'); return; }
+        const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
+        const payload = {
+          role: 'receiver',
+          direction: 'incoming',
+          mfs_channel: (document.getElementById('smsChannelInput')?.value || 'nagad').trim(),
+          sender_account: (document.getElementById('smsSenderInput')?.value || '').trim(),
+          amount: Number(document.getElementById('smsAmountInput')?.value || 0),
+          txn_id: window.normalizeTxnIdClient(document.getElementById('smsTxnInput')?.value || ''),
+          incoming_sms: (document.getElementById('rawIncomingSmsInput')?.value || '').trim()
+        };
+        const data = await callProxyEndpoint('/api/root-proxy', {
+          action: 'submit_payment_sms',
+          company_id: companyId,
+          payload
+        }, 'ingest_sms');
+        const sw = data?.switch_result;
+        document.getElementById('smsLastSwitchResult').textContent = sw?.executed
+          ? `Switch: ${sw.order_type} (${sw.commission?.mode || 'ok'})`
+          : `Status: ${data?.cross_check?.status || data?.status || 'INGESTED'}`;
+        toast(data?.message || 'SMS ingested.', data?.success === false ? 'error' : 'success');
+        await window.loadIncomingSmsInbox();
+      };
 
-            const cookieMatch = document.cookie.match(/(?:^|;\s*)(?:sigma_session|SIGMA_SESSION_TOKEN|session_token)=([^;]+)/);
-            return cookieMatch ? decodeURIComponent(cookieMatch[1]).trim() : '';
-        }
+      window.loadIncomingSmsInbox = async function () {
+        if (!getSessionToken()) return;
+        const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
+        const orderType = document.getElementById('inboxOrderTypeFilter')?.value || 'all';
+        const data = await callProxyEndpoint('/api/approval-proxy', {
+          action: 'list_incoming_sms',
+          company_id: companyId,
+          payload: { order_type: orderType }
+        }, 'inbox_list');
+        const rows = Array.isArray(data.rows) ? data.rows : [];
+        document.getElementById('badgeInboxCount').textContent = String(rows.length);
+        const body = document.getElementById('smsInboxBody');
+        body.innerHTML = rows.length ? rows.map((r) => `
+          <tr>
+            <td class="py-2 px-3">${esc(r.id)}</td>
+            <td class="py-2 px-3">${esc(r.company_id)}</td>
+            <td class="py-2 px-3">${esc(r.mfs_channel || '-')}</td>
+            <td class="py-2 px-3 text-sky-300">${esc(r.txn_id)}</td>
+            <td class="py-2 px-3 text-emerald-300">${esc(r.amount)}</td>
+            <td class="py-2 px-3 text-amber-300">${esc(r.cross_check_status || '-')}</td>
+            <td class="py-2 px-3">${esc(r.matched_outgoing_id || '-')}</td>
+            <td class="py-2 px-3">${esc(r.status || '-')}</td>
+            <td class="py-2 px-3 text-right font-sans">${actionButtons('sms', r.id)}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="9" class="py-5 text-center text-slate-400 font-sans">No incoming SMS records.</td></tr>`;
+      };
 
-        function applyFullAdminPermissionsUI() {
-            const isAdmin = isAdminOrSuperRole(activeAuthRole) || Boolean(activePermissions?.all_permissions);
-            const badge = document.getElementById('authTokenStatusBadge');
-            const token = getSessionToken();
+      window.refreshAllAdminData = async function () {
+        if (!getSessionToken()) { setAuthScreenVisible(true); return; }
+        const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
+        const data = await callProxyEndpoint('/api/approval-proxy', {
+          action: 'get_approval_queues',
+          company_id: companyId
+        }, 'queues');
 
-            if (isAdmin && token) {
-                activePermissions = { ...FULL_ADMIN_PERMISSIONS };
-                window.__SIGMA_PERMISSIONS = activePermissions;
-                if (badge) {
-                    badge.textContent = `Token: Ready (${activeAuthRole || 'Admin'} • ALL ON)`;
-                    badge.className = 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
-                }
-                document.getElementById('smsAuthTokenHelper')?.classList.add('hidden');
-            } else if (token) {
-                if (badge) {
-                    badge.textContent = 'Token: Ready';
-                    badge.className = 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
-                }
-                document.getElementById('smsAuthTokenHelper')?.classList.add('hidden');
-            } else {
-                if (badge) {
-                    badge.textContent = 'Token: Missing';
-                    badge.className = 'px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40';
-                }
-            }
-        }
+        const valRows = Array.isArray(data.validity) ? data.validity : [];
+        const licRows = Array.isArray(data.licenses) ? data.licenses : [];
+        const lotRows = Array.isArray(data.lots) ? data.lots : [];
 
-        function updateAuthTokenBadge() {
-            try {
-                const rawMeta = sessionStorage.getItem('sigma_auth_meta') || localStorage.getItem('sigma_auth_meta');
-                if (rawMeta) {
-                    const meta = JSON.parse(rawMeta);
-                    if (meta?.role) activeAuthRole = meta.role;
-                    if (meta?.permissions) activePermissions = meta.permissions;
-                }
-            } catch (_) {}
-            applyFullAdminPermissionsUI();
-        }
+        document.getElementById('badgeValidityCount').textContent = String(valRows.length);
+        document.getElementById('badgeLicenseCount').textContent = String(licRows.length);
+        document.getElementById('badgeLotCount').textContent = String(lotRows.length);
 
-        function setSessionToken(token, meta = {}) {
-            const clean = String(token || '').trim().replace(/^Bearer\s+/i, '');
-            if (!clean) return;
-            window.__SIGMA_SESSION_TOKEN = clean;
-            window.__SIGMA_ADMIN_TOKEN = clean;
+        document.getElementById('validityApprovalsBody').innerHTML = valRows.length ? valRows.map((r) => `
+          <tr>
+            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+            <td class="py-2 px-3 font-mono">${esc(r.composite_user_id || '-')}</td>
+            <td class="py-2 px-3">${esc(r.days_requested)}</td>
+            <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.payable_amount)}</td>
+            <td class="py-2 px-3 font-mono text-sky-300">${esc(r.trx_id)}</td>
+            <td class="py-2 px-3">${esc(r.status)}</td>
+            <td class="py-2 px-3 text-right">${actionButtons('validity', r.id)}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending validity requests.</td></tr>`;
 
-            const role = meta.role || activeAuthRole || 'SuperAdmin';
-            const perms = isAdminOrSuperRole(role) ? { ...FULL_ADMIN_PERMISSIONS, ...(meta.permissions || {}) } : (meta.permissions || {});
-            activeAuthRole = role;
-            activePermissions = perms;
+        document.getElementById('licenseApprovalsBody').innerHTML = licRows.length ? licRows.map((r) => `
+          <tr>
+            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+            <td class="py-2 px-3">${esc(r.buyer_name || r.buyer_email || '-')}</td>
+            <td class="py-2 px-3 font-mono">${esc(r.mfs_channel || '-')}</td>
+            <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.amount)}</td>
+            <td class="py-2 px-3 font-mono text-sky-300">${esc(r.txn_id || r.trx_id || '-')}</td>
+            <td class="py-2 px-3">${esc(r.status || '-')}</td>
+            <td class="py-2 px-3 text-right">${actionButtons('license', r.id)}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending license submissions.</td></tr>`;
 
-            try {
-                sessionStorage.setItem('sigma_session_token', clean);
-                sessionStorage.setItem('sigma_admin_session_token', clean);
-                sessionStorage.setItem('SIGMA_SESSION_TOKEN', clean);
-                localStorage.setItem('SIGMA_SESSION_TOKEN', clean);
-                const metaPayload = JSON.stringify({ role, permissions: perms, updated_at: Date.now() });
-                sessionStorage.setItem('sigma_auth_meta', metaPayload);
-                localStorage.setItem('sigma_auth_meta', metaPayload);
-            } catch (_) {}
-            applyFullAdminPermissionsUI();
-        }
+        document.getElementById('lotApprovalsBody').innerHTML = lotRows.length ? lotRows.map((r) => `
+          <tr>
+            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+            <td class="py-2 px-3 font-mono text-amber-300">${esc(r.lot_id)}</td>
+            <td class="py-2 px-3 font-mono">${esc(r.owner_composite_user_id)}</td>
+            <td class="py-2 px-3">${esc(r.qty)}</td>
+            <td class="py-2 px-3">${esc(r.status)}</td>
+            <td class="py-2 px-3 text-right">${actionButtons('lot', r.id)}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="6" class="py-4 text-center text-slate-400">No pending lot approvals.</td></tr>`;
 
-        function clearSessionToken() {
-            window.__SIGMA_SESSION_TOKEN = '';
-            window.__SIGMA_ADMIN_TOKEN = '';
-            window.__SIGMA_PERMISSIONS = {};
-            activeAuthRole = '';
-            activePermissions = {};
-            ['sigma_session_token', 'sigma_admin_session_token', 'SIGMA_SESSION_TOKEN', 'SIGMA_ADMIN_TOKEN', 'sigma_admin_token', 'access_token', 'sigma_auth_meta'].forEach((k) => {
-                try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch (_) {}
-            });
-            updateAuthTokenBadge();
-        }
+        await window.loadIncomingSmsInbox();
+      };
 
-        function applyManualBearerToken() {
-            const val = document.getElementById('manualBearerTokenInput')?.value || '';
-            if (!val.trim()) return;
-            setSessionToken(val, { role: 'SuperAdmin', permissions: FULL_ADMIN_PERMISSIONS });
-            document.getElementById('incomingSmsStatusBox')?.classList.add('hidden');
-        }
-
-        async function authenticateWithProxy(username, password) {
-            const actionsToTry = ['auth_login', 'admin_login'];
-            for (const url of [APPROVAL_PROXY_ENDPOINT, PROXY_ENDPOINT]) {
-                for (const actionName of actionsToTry) {
-                    try {
-                        const resp = await fetch(url, {
-                            method: 'POST',
-                            credentials: 'include',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                action: actionName,
-                                company_id: activeApprovalCompanyId,
-                                username,
-                                password,
-                                payload: { username, password, role: 'super_admin' }
-                            })
-                        });
-                        if (resp.status === 404 || resp.status === 501) continue;
-                        const json = await resp.json().catch(() => ({}));
-                        const token = json?.session_token || json?.token || json?.data?.session_token || '';
-                        const role = json?.role || json?.data?.role || 'SuperAdmin';
-                        const permissions = json?.permissions || (isAdminOrSuperRole(role) ? FULL_ADMIN_PERMISSIONS : {});
-                        if (resp.ok && json?.success !== false && token) {
-                            setSessionToken(token, { role, permissions });
-                            return { ok: true, token, role, permissions };
-                        }
-                        if (resp.status === 401) {
-                            return { ok: false, message: json?.message || json?.error || 'ভুল এডমিন আইডি বা পাসওয়ার্ড!' };
-                        }
-                    } catch (err) {
-                        return { ok: false, message: err?.message || 'Network error during authentication' };
-                    }
-                }
-            }
-            return { ok: false, message: 'Auth endpoint returned no session token.' };
-        }
-
-        async function callProxyEndpoint(endpoint, action, payload = {}, companyId = activeApprovalCompanyId) {
-            const token = getSessionToken();
-            const headers = { 'Content-Type': 'application/json' };
-            if (token) {
-                headers.Authorization = `Bearer ${token}`;
-                headers['x-sigma-session'] = token;
-            }
-            if (payload?.admin_sync || isAdminOrSuperRole(activeAuthRole)) {
-                headers['x-sigma-admin-sync'] = '1';
-            }
-            const resp = await fetch(endpoint, {
-                method: 'POST',
-                credentials: 'include',
-                headers,
-                body: JSON.stringify({
-                    action,
-                    company_id: companyId,
-                    session_token: token || undefined,
-                    permissions: activePermissions,
-                    payload
-                })
-            });
-            const json = await resp.json().catch(() => ({}));
-            const returnedToken = json?.session_token || json?.token || '';
-            if (returnedToken) {
-                setSessionToken(returnedToken, {
-                    role: json?.role || activeAuthRole || 'SuperAdmin',
-                    permissions: json?.permissions || FULL_ADMIN_PERMISSIONS
-                });
-            }
-            if (!resp.ok || json?.success === false) {
-                const errMsg = json?.message || json?.error || `Proxy action failed: ${action}`;
-                if (resp.status === 401 || /bearer|unauthorized/i.test(errMsg)) {
-                    document.getElementById('smsAuthTokenHelper')?.classList.remove('hidden');
-                }
-                const err = new Error(errMsg);
-                err.status = resp.status;
-                throw err;
-            }
-            return json;
-        }
-        const callRootProxy = (action, payload = {}, companyId = activeApprovalCompanyId) => callProxyEndpoint(PROXY_ENDPOINT, action, payload, companyId);
-        const callApprovalProxy = (action, payload = {}, companyId = activeApprovalCompanyId) => callProxyEndpoint(APPROVAL_PROXY_ENDPOINT, action, payload, companyId);
-
-        function setApprovalBanner(msg, type = 'info') {
-            const bar = document.getElementById('approvalActionStatusBar');
-            if (!bar) return;
-            bar.classList.remove('hidden', 'bg-emerald-100', 'text-emerald-900', 'bg-rose-100', 'text-rose-800', 'bg-amber-100', 'text-amber-900');
-            if (type === 'success') bar.classList.add('bg-emerald-100', 'text-emerald-900');
-            else if (type === 'error') bar.classList.add('bg-rose-100', 'text-rose-800');
-            else bar.classList.add('bg-amber-100', 'text-amber-900');
-            bar.textContent = sanitizeText(msg, 220);
-        }
-
-        function updateModuleCounts() {
-            const map = {
-                blockBadgeValidity: String(validityApprovalsList.length),
-                navCountValidity: String(validityApprovalsList.length),
-                blockBadgeLicense: String(licenseApprovalsList.length),
-                navCountLicense: String(licenseApprovalsList.length),
-                blockBadgeLot: String(lotApprovalsList.length),
-                navCountLot: String(lotApprovalsList.length),
-                blockBadgeAccounts: String(companyAccountsList.length),
-                navCountAccounts: String(companyAccountsList.length),
-                blockBadgeSmsInbox: String(incomingSmsInboxList.length),
-                navCountSmsInbox: String(incomingSmsInboxList.length)
-            };
-            Object.entries(map).forEach(([id, txt]) => {
-                const el = document.getElementById(id);
-                if (el) el.textContent = txt;
-            });
-        }
-
-        function showAllCompanyBlocks() {
-            activeCompanyModule = 'blocks';
-            document.getElementById('companyBlocksGrid')?.classList.remove('hidden');
-            ['modulePanelValidity', 'modulePanelLicense', 'modulePanelLot', 'modulePanelAccounts', 'modulePanelSmsInbox', 'modulePanelChat']
-                .forEach((id) => document.getElementById(id)?.classList.add('hidden'));
-        }
-
-        function navigateToCompanyModule(moduleKey) {
-            const validKeys = ['validity', 'license', 'lot', 'accounts', 'sms_inbox', 'chat'];
-            const target = validKeys.includes(moduleKey) ? moduleKey : 'blocks';
-            activeCompanyModule = target;
-
-            document.getElementById('companyBlocksGrid')?.classList.add('hidden');
-            document.getElementById('modulePanelValidity')?.classList.toggle('hidden', target !== 'validity');
-            document.getElementById('modulePanelLicense')?.classList.toggle('hidden', target !== 'license');
-            document.getElementById('modulePanelLot')?.classList.toggle('hidden', target !== 'lot');
-            document.getElementById('modulePanelAccounts')?.classList.toggle('hidden', target !== 'accounts');
-            document.getElementById('modulePanelSmsInbox')?.classList.toggle('hidden', target !== 'sms_inbox');
-            document.getElementById('modulePanelChat')?.classList.toggle('hidden', target !== 'chat');
-
-            if (target === 'chat') loadWorkspaceChatHistory(activeWorkspaceChatChannel);
-            if (target === 'sms_inbox') loadIncomingSmsInbox();
-        }
-
-        function openIncomingSmsModal() {
-            const badge = document.getElementById('smsModalCompanyBadge');
-            if (badge) badge.textContent = activeApprovalCompanyId;
-            const statusBox = document.getElementById('incomingSmsStatusBox');
-            if (statusBox) statusBox.classList.add('hidden');
-            updateAuthTokenBadge();
-            if (!getSessionToken()) {
-                document.getElementById('smsAuthTokenHelper')?.classList.remove('hidden');
-            }
-            selectIncomingSmsChannel(activeIncomingSmsChannel);
-            document.getElementById('incomingSmsModal')?.classList.remove('hidden');
-        }
-
-        function closeIncomingSmsModal() {
-            document.getElementById('incomingSmsModal')?.classList.add('hidden');
-        }
-
-        function selectIncomingSmsChannel(ch) {
-            activeIncomingSmsChannel = ch;
-            document.querySelectorAll('.sms-ch-btn').forEach((btn) => {
-                const active = btn.getAttribute('data-sms-ch') === ch;
-                btn.classList.toggle('ring-2', active);
-                btn.classList.toggle('ring-emerald-400', active);
-            });
-        }
-
-        function autoParseIncomingSmsFields() {
-            const raw = String(document.getElementById('incomingSmsRawInput')?.value || '').replace(/\s+/g, ' ').trim();
-            if (!raw) return;
-
-            if (/\bbkash\b/i.test(raw)) selectIncomingSmsChannel('bkash');
-            else if (/\bnagad\b/i.test(raw)) selectIncomingSmsChannel('nagad');
-            else if (/\brocket\b|\bnexuspay\b|\b16216\b/i.test(raw)) selectIncomingSmsChannel('rocket');
-
-            const fromMatch = raw.match(/\b(?:from|sender|a\/c)\s*[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i);
-            const amtMatch = raw.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-            const trxMatch = raw.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9_-]{5,25})(?=$|\s|BALANCE|TK|BDT)/i);
-            const dtMatch = raw.match(/(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?:\s+[01]?\d:[0-5]\d(?::[0-5]\d)?(?:\s*(?:AM|PM))?)?)/i);
-
-            if (fromMatch) {
-                const digits = fromMatch[1].replace(/\D/g, '');
-                document.getElementById('incomingSenderInput').value = digits.startsWith('880') && digits.length === 13 ? '0' + digits.slice(3) : fromMatch[1].trim();
-            }
-            if (amtMatch) document.getElementById('incomingAmountInput').value = amtMatch[1].replace(/,/g, '');
-            if (trxMatch) document.getElementById('incomingTxnIdInput').value = normalizeTxnIdClient(trxMatch[1]);
-            if (dtMatch) document.getElementById('incomingDateTimeInput').value = dtMatch[1].trim();
-        }
-
-        async function submitIncomingSmsToDatabase(e) {
-            e.preventDefault();
-            const submitBtn = document.getElementById('incomingSmsSubmitBtn');
-            const statusBox = document.getElementById('incomingSmsStatusBox');
-            const senderAccount = sanitizeText(document.getElementById('incomingSenderInput')?.value || '', 30);
-            const amount = Number(document.getElementById('incomingAmountInput')?.value || 0);
-            const txnId = normalizeTxnIdClient(document.getElementById('incomingTxnIdInput')?.value || '');
-            const dtText = sanitizeText(document.getElementById('incomingDateTimeInput')?.value || '', 40);
-            const rawSms = sanitizeText(document.getElementById('incomingSmsRawInput')?.value || '', 600);
-            const notes = sanitizeText(document.getElementById('incomingNotesInput')?.value || '', 200);
-            const orderType = sanitizeText(document.getElementById('incomingOrderTypeSelect')?.value || 'single', 20).toLowerCase();
-
-            if (!senderAccount || !Number.isFinite(amount) || amount <= 0 || !txnId) return;
-
-            if (!getSessionToken()) {
-                document.getElementById('smsAuthTokenHelper')?.classList.remove('hidden');
-                if (statusBox) {
-                    statusBox.className = 'rounded-xl p-2.5 text-[11px] font-mono border bg-rose-950/70 border-rose-500/50 text-rose-300';
-                    statusBox.textContent = '✕ Bearer session token নেই। আগে Authenticate করুন অথবা উপরে Token পেস্ট করে Save Token চাপুন।';
-                    statusBox.classList.remove('hidden');
-                }
-                return;
-            }
-
-            submitBtn.disabled = true;
-            const payload = {
-                admin_sync: true,
-                permissions: FULL_ADMIN_PERMISSIONS,
-                order_type: orderType,
-                request_type: orderType,
-                role: 'receiver',
-                direction: 'incoming',
-                company_id: activeApprovalCompanyId,
-                mfs_channel: activeIncomingSmsChannel,
-                sender_account: senderAccount,
-                amount,
-                txn_id: txnId,
-                trx_id: txnId,
-                payment_datetime: dtText || new Date().toISOString(),
-                incoming_sms: rawSms || `Received Tk ${amount} from ${senderAccount} TxnID ${txnId}`,
-                notes
-            };
-
-            try {
-                let res;
-                try {
-                    res = await callApprovalProxy('ingest_incoming_payment_sms', payload, activeApprovalCompanyId);
-                } catch (err) {
-                    const shouldFallback = err?.status === 404 || err?.status === 501;
-                    if (!shouldFallback) throw err;
-                    res = await callRootProxy('submit_payment_sms', payload, activeApprovalCompanyId);
-                }
-
-                const ccStatus = String(res?.cross_check?.status || res?.status || 'INGESTED').toUpperCase();
-                const outId = res?.cross_check?.matched_outgoing_id ?? res?.message?.matched_outgoing_id ?? '-';
-                const syncedAt = res?.cross_check?.outgoing_sms_created_at || res?.message?.outgoing_sms_created_at || '';
-                if (statusBox) {
-                    statusBox.className = 'rounded-xl p-2.5 text-[11px] font-mono border bg-emerald-950/70 border-emerald-500/50 text-emerald-300';
-                    statusBox.textContent = `✓ Saved to DB • TxnID: ${txnId} • Cross-Check: ${ccStatus} • OutID: ${outId}${syncedAt ? ` • Synced: ${syncedAt}` : ''}`;
-                    statusBox.classList.remove('hidden');
-                }
-                setApprovalBanner(`Incoming SMS (${txnId}) ডাটাবেজে সংরক্ষিত হয়েছে — ${ccStatus}`, 'success');
-                await loadIncomingSmsInbox();
-                document.getElementById('incomingSmsForm').reset();
-                selectIncomingSmsChannel('nagad');
-            } catch (err) {
-                if (statusBox) {
-                    statusBox.className = 'rounded-xl p-2.5 text-[11px] font-mono border bg-rose-950/70 border-rose-500/50 text-rose-300';
-                    statusBox.textContent = `✕ Save failed: ${err.message}`;
-                    statusBox.classList.remove('hidden');
-                }
-            } finally {
-                submitBtn.disabled = false;
-            }
-        }
-
-        async function loadIncomingSmsInbox() {
-            const tbody = document.getElementById('incomingSmsInboxTableBody');
-            if (!tbody) return;
-            try {
-                const res = await callApprovalProxy('fetch_incoming_sms_inbox', { company_id: activeApprovalCompanyId, admin_sync: true }, activeApprovalCompanyId);
-                incomingSmsInboxList = Array.isArray(res?.messages) ? res.messages : (Array.isArray(res?.inbox) ? res.inbox : []);
-            } catch (_) {
-                incomingSmsInboxList = [];
-            }
-            updateModuleCounts();
-
-            if (!incomingSmsInboxList.length) {
-                tbody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-gray-500">কোনো ইনকামিং SMS রেকর্ড পাওয়া যায়নি।</td></tr>`;
-                return;
-            }
-
-            tbody.innerHTML = incomingSmsInboxList.map((row, idx) => {
-                const txn = escapeHtml(normalizeTxnIdClient(row.txn_id || row.trx_id || '-'));
-                const st = escapeHtml(row.status || 'PENDING');
-                const ccRaw = String(row.cross_check_status || row.match_status || 'UNCHECKED').toUpperCase();
-                const ccClass = (ccRaw === 'CROSS_MATCHED' || ccRaw === 'MATCHED') ? 'text-emerald-700' : 'text-amber-700';
-                const outRef = row.matched_outgoing_id ? ` • Out#${escapeHtml(String(row.matched_outgoing_id))}` : '';
-                const syncTime = row.outgoing_sms_created_at ? `<div class="text-[10px] text-slate-500">${escapeHtml(String(row.outgoing_sms_created_at).slice(0, 19))}</div>` : '';
-                return `
-                    <tr class="hover:bg-slate-50">
-                        <td class="p-2.5 font-mono uppercase font-bold text-indigo-700">${escapeHtml(row.mfs_channel || 'nagad')}</td>
-                        <td class="p-2.5 font-mono text-gray-800">${escapeHtml(row.sender_account || '-')}</td>
-                        <td class="p-2.5 font-mono font-bold text-emerald-700">৳ ${escapeHtml(String(row.amount ?? '0'))}</td>
-                        <td class="p-2.5 font-mono text-slate-900">${txn}</td>
-                        <td class="p-2.5 font-mono ${ccClass} font-bold">${escapeHtml(ccRaw)}${outRef}${syncTime}</td>
-                        <td class="p-2.5 font-bold">${st}</td>
-                        <td class="p-2.5 text-right space-x-1">
-                            <button type="button" onclick="decideIncomingSmsRow(${idx}, 'Approved')" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold text-[11px] cursor-pointer">Approve</button>
-                            <button type="button" onclick="decideIncomingSmsRow(${idx}, 'Rejected')" class="px-2.5 py-1 rounded bg-rose-600 text-white font-bold text-[11px] cursor-pointer">Reject</button>
-                        </td>
-                    </tr>
-                `;
-            }).join('');
-        }
-
-        async function decideIncomingSmsRow(idx, decision) {
-            const row = incomingSmsInboxList[idx];
-            if (!row) return;
-            try {
-                await callApprovalProxy('decide_incoming_sms', {
-                    id: row.id,
-                    txn_id: normalizeTxnIdClient(row.txn_id || row.trx_id),
-                    decision,
-                    company_id: activeApprovalCompanyId,
-                    admin_sync: true
-                }, activeApprovalCompanyId);
-                setApprovalBanner(`SMS ${row.txn_id || ''} → ${decision}`, 'success');
-                await loadIncomingSmsInbox();
-            } catch (err) {
-                setApprovalBanner(`SMS decision failed: ${err.message}`, 'error');
-            }
-        }
-
-        function openCompanyApprovalPanel(companyId, event = null) {
-            if (event) event.preventDefault();
-            const cleanId = sanitizeSafeId(companyId || '101') || '101';
-            activeApprovalCompanyId = cleanId;
-            updateAuthTokenBadge();
-            document.getElementById('initialAuthScreen')?.classList.add('hidden');
-            document.getElementById('sigmaMainWrapper')?.classList.remove('hidden');
-            ['gatewaySelectionView', 'companyLoginView', 'superAdminLoginView', 'superAdminDashboard'].forEach((id) => document.getElementById(id)?.classList.add('hidden'));
-            document.getElementById('companyApprovalView')?.classList.remove('hidden');
-            document.getElementById('activeNavCompanyBadge').textContent = cleanId;
-            document.getElementById('approvalCompanyIdBadge').textContent = cleanId;
-            showAllCompanyBlocks();
-            refreshAllCompanySections();
-        }
-
-        function returnToAdminPanel() {
-            document.getElementById('companyApprovalView')?.classList.add('hidden');
-            document.getElementById('superAdminDashboard')?.classList.remove('hidden');
-        }
-
-        async function refreshAllCompanySections() {
-            await Promise.all([loadValidityAndLicenseApprovals(), loadCompanyAccountsOverview(), loadIncomingSmsInbox()]);
-            updateModuleCounts();
-        }
-
-        async function loadValidityAndLicenseApprovals() {
-            try {
-                const res = await callApprovalProxy('fetch_pending_approvals', { company_id: activeApprovalCompanyId, admin_sync: true }, activeApprovalCompanyId);
-                licenseApprovalsList = res?.pending_licenses || [];
-                validityApprovalsList = res?.pending_validity || [];
-                lotApprovalsList = res?.pending_lots || [];
-            } catch (_) {
-                licenseApprovalsList = [];
-                validityApprovalsList = [];
-                lotApprovalsList = [];
-            }
-            document.getElementById('validityApprovalsTableBody').innerHTML = validityApprovalsList.length
-                ? validityApprovalsList.map((r) => `<tr><td class="p-2.5 font-mono">${escapeHtml(r.composite_user_id || '')}</td><td class="p-2.5">${escapeHtml(r.user_name || '')}</td><td class="p-2.5">${escapeHtml(String(r.days_requested || 30))} Days</td><td class="p-2.5">${escapeHtml(r.buyer_email || '')}</td><td class="p-2.5">${escapeHtml(r.buyer_mobile || '')}</td><td class="p-2.5">Pending</td><td class="p-2.5 text-right">-</td></tr>`).join('')
-                : `<tr><td colspan="7" class="p-4 text-center text-gray-500">কোনো ভ্যালিডিটি রিকোয়েস্ট পেন্ডিং নেই।</td></tr>`;
-            document.getElementById('licenseApprovalsTableBody').innerHTML = licenseApprovalsList.length
-                ? licenseApprovalsList.map((r) => `<tr><td class="p-2.5 font-mono">${escapeHtml(r.composite_user_id || '')}</td><td class="p-2.5">${escapeHtml(r.user_name || '')}</td><td class="p-2.5">Protected</td><td class="p-2.5">${escapeHtml(r.buyer_email || '')}</td><td class="p-2.5">${escapeHtml(r.buyer_mobile || '')}</td><td class="p-2.5">Pending</td><td class="p-2.5 text-right">-</td></tr>`).join('')
-                : `<tr><td colspan="7" class="p-4 text-center text-gray-500">কোনো লাইসেন্স রিকোয়েস্ট পেন্ডিং নেই।</td></tr>`;
-            document.getElementById('lotApprovalsTableBody').innerHTML = lotApprovalsList.length
-                ? lotApprovalsList.map((r) => `<tr><td class="p-2.5 font-mono">${escapeHtml(r.lot_id || '')}</td><td class="p-2.5 font-mono">${escapeHtml(r.owner_id || '')}</td><td class="p-2.5">${escapeHtml(String(r.qty || 1))}</td><td class="p-2.5">${escapeHtml(r.status || 'Lot_Pending')}</td><td class="p-2.5">Pending</td><td class="p-2.5 text-right">-</td></tr>`).join('')
-                : `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোনো লট রিকোয়েস্ট পেন্ডিং নেই।</td></tr>`;
-        }
-
-        async function loadCompanyAccountsOverview() {
-            try {
-                const res = await callApprovalProxy('fetch_supervisors_and_accounts', { company_id: activeApprovalCompanyId, admin_sync: true }, activeApprovalCompanyId);
-                companyAccountsList = Array.isArray(res?.accounts) ? res.accounts : [];
-            } catch (_) {
-                companyAccountsList = [];
-            }
-            document.getElementById('companyAccountsTableBody').innerHTML = companyAccountsList.length
-                ? companyAccountsList.map((acc) => `<tr><td class="p-2.5 font-mono">${escapeHtml(acc.composite_user_id || '')}</td><td class="p-2.5">${escapeHtml(acc.user_name || '')}</td><td class="p-2.5">${escapeHtml(acc.role || 'User')}</td><td class="p-2.5">${escapeHtml(acc.buyer_email || '')}</td><td class="p-2.5">${escapeHtml(acc.buyer_mobile || '')}</td><td class="p-2.5">${escapeHtml(acc.status || 'Active')}</td></tr>`).join('')
-                : `<tr><td colspan="6" class="p-4 text-center text-gray-500">কোনো অ্যাকাউন্ট ডাটা পাওয়া যায়নি।</td></tr>`;
-        }
-
-        async function loadWorkspaceChatHistory(channel = 'Public_Forum') {
-            const box = document.getElementById('workspaceChatMessagesBox');
-            if (!box) return;
-            try {
-                const json = await callRootProxy('fetch_chats', { channel, admin_sync: true }, activeApprovalCompanyId);
-                activeWorkspaceChatHistory = Array.isArray(json?.messages) ? json.messages : [];
-                box.innerHTML = activeWorkspaceChatHistory.length
-                    ? activeWorkspaceChatHistory.map((m) => `<div class="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2"><div class="text-[10px] text-emerald-400 font-mono font-bold">${escapeHtml(m.sender_name || 'Member')}</div><div class="text-xs">${escapeHtml(m.message || '')}</div></div>`).join('')
-                    : `<div class="text-center text-slate-400 py-8">[${escapeHtml(channel)}] চ্যানেলে কোনো মেসেজ নেই।</div>`;
-            } catch (_) {
-                box.innerHTML = `<div class="text-center text-amber-300 py-6">চ্যানেল: ${escapeHtml(channel)}</div>`;
-            }
-        }
-
-        async function sendWorkspaceChatMessage(e) {
-            e.preventDefault();
-            const input = document.getElementById('workspaceChatInput');
-            const msg = sanitizeText(input?.value || '', 500);
-            if (!msg) return;
-            try {
-                await callRootProxy('send_chat', { channel: activeWorkspaceChatChannel, sender_name: 'super_admin', sender_role: 'Admin', message: msg, admin_sync: true }, activeApprovalCompanyId);
-                if (input) input.value = '';
-                await loadWorkspaceChatHistory(activeWorkspaceChatChannel);
-            } catch (_) {}
-        }
-
-        async function handleInitialAuth(event) {
-            event.preventDefault();
-            const btn = document.getElementById('authBtn');
-            const alertBox = document.getElementById('alertBox');
-            const username = sanitizeText(document.getElementById('initialUsername')?.value || '', 64);
-            const password = document.getElementById('initialPassword')?.value || '';
-
-            if (btn) btn.disabled = true;
-            const authRes = await authenticateWithProxy(username, password);
-            if (btn) btn.disabled = false;
-
-            if (!authRes.ok && !getSessionToken()) {
-                if (alertBox) {
-                    alertBox.className = 'w-full max-w-md mb-3 p-2.5 rounded-lg text-xs text-center font-medium border bg-rose-950/70 border-rose-500/50 text-rose-200';
-                    alertBox.textContent = `সেশন টোকেন পাওয়া যায়নি: ${authRes.message}. চাইলে ড্যাশবোর্ডে গিয়ে Manual Bearer Token সেভ করুন।`;
-                    alertBox.classList.remove('hidden');
-                }
-            }
-            updateAuthTokenBadge();
-            document.getElementById('initialAuthScreen').classList.add('hidden');
-            document.getElementById('sigmaMainWrapper').classList.remove('hidden');
-        }
-
-        function handleGlobalSystemLogout() {
-            clearSessionToken();
-            document.getElementById('sigmaMainWrapper').classList.add('hidden');
-            document.getElementById('initialAuthScreen').classList.remove('hidden');
-        }
-        function showCompanyLoginView() { document.getElementById('gatewaySelectionView').classList.add('hidden'); document.getElementById('companyLoginView').classList.remove('hidden'); }
-        function showSuperAdminLoginView() { document.getElementById('gatewaySelectionView').classList.add('hidden'); document.getElementById('superAdminLoginView').classList.remove('hidden'); }
-        function backToGateway() { ['companyLoginView', 'superAdminLoginView', 'companyApprovalView'].forEach((id) => document.getElementById(id)?.classList.add('hidden')); document.getElementById('gatewaySelectionView').classList.remove('hidden'); }
-        function handleAdminLogout() { clearSessionToken(); document.getElementById('superAdminDashboard').classList.add('hidden'); document.getElementById('superAdminLoginView').classList.remove('hidden'); }
-        async function handleCompanyLogin(e) {
-            e.preventDefault();
-            const cid = sanitizeSafeId(document.getElementById('loginCompanyId').value.trim() || '101') || '101';
-            activeApprovalCompanyId = cid;
-            openCompanyApprovalPanel(cid);
-        }
-        async function handleSuperAdminLogin(e) {
-            e.preventDefault();
-            const user = sanitizeText(document.getElementById('superAdminId')?.value || '', 64);
-            const pass = document.getElementById('superAdminPass')?.value || '';
-            const errBox = document.getElementById('adminLoginError');
-            const res = await authenticateWithProxy(user, pass);
-            if (!res.ok && !getSessionToken()) {
-                if (errBox) {
-                    errBox.textContent = res.message;
-                    errBox.classList.remove('hidden');
-                }
-                return;
-            }
-            if (errBox) errBox.classList.add('hidden');
-            applyFullAdminPermissionsUI();
-            document.getElementById('superAdminLoginView').classList.add('hidden');
-            document.getElementById('superAdminDashboard').classList.remove('hidden');
-        }
-        async function submitNewCompanyData(e) { e.preventDefault(); alert('Saved'); }
-        async function runCustomSqlConsoleQuery() { document.getElementById('sqlConsoleOutputBox').textContent = 'Ready'; }
-
-        updateAuthTokenBadge();
-    </script>
+      // Fail-closed initial boot
+      const existingToken = getSessionToken();
+      if (existingToken) {
+        adminSession.token = existingToken;
+        setAuthScreenVisible(false);
+        window.refreshAllAdminData().catch(() => {});
+      } else {
+        setAuthScreenVisible(true);
+      }
+    })();
+  </script>
 </body>
 </html>
