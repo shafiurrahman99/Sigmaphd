@@ -1,535 +1,428 @@
-import crypto from 'crypto';
-import { createClient } from '@supabase/supabase-js';
+const crypto = require('crypto');
 
-const supabaseUrl = process.env.SIGMAPHD_URL || process.env.SUPABASE_URL;
-const supabaseServiceKey = process.env.SIGMAPHD_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-const SESSION_SECRET = String(process.env.SESSION_SECRET || '').trim();
+const SUPABASE_URL = process.env.SUPABASE_URL || '';
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const SESSION_SECRET = process.env.SIGMA_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
-const SUPER_ADMIN_USER = String(process.env.SUPER_ADMIN_USERNAME || 'sigmaphd').trim();
-const SUPER_ADMIN_PASS = String(process.env.SUPER_ADMIN_PASSWORD || '123456').trim();
+const ADMIN_ROLES = new Set([
+  'superadmin',
+  'super_admin',
+  'super-admin',
+  'admin',
+  'company_admin',
+  'company-admin',
+  'root',
+  'owner'
+]);
 
-const ALL_ADMIN_PERMISSIONS = {
-    all_permissions: true,
-    sms_ingest: true,
-    sms_inbox: true,
-    sms_decide: true,
-    approval_fetch: true,
-    approval_decide: true,
-    accounts_view: true,
-    admin_sync_bypass: true,
-    rate_limit_bypass: true
-};
+const LOGIN_ACTIONS = new Set(['auth_login', 'admin_login']);
 
-const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '', {
-    auth: { persistSession: false, autoRefreshToken: false }
-});
-
-function toPositiveInt(val) {
-    const n = Number(val);
-    return Number.isInteger(n) && n > 0 ? n : null;
+function jsonResponse(res, status, data) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(data));
 }
 
-function toBigIntOrNull(val) {
-    const digits = String(val ?? '').trim();
-    if (!/^\d+$/.test(digits)) return null;
-    const n = Number(digits);
-    return Number.isSafeInteger(n) ? n : digits;
+function getHeader(req, name) {
+  const target = name.toLowerCase();
+  const headers = req.headers || {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) return Array.isArray(v) ? v[0] : String(v || '');
+  }
+  return '';
 }
 
-function sanitizeFilterValue(val) {
-    return String(val || '').replace(/[^a-zA-Z0-9_@.-]/g, '').slice(0, 64);
-}
-
-function normalizeTxnId(raw) {
-    return String(raw || '')
-        .trim()
-        .toUpperCase()
-        .replace(/(BALANCE|TK|BDT)$/i, '')
-        .replace(/[^A-Z0-9_-]/g, '')
-        .slice(0, 40);
-}
-
-function normalizeOrderType(raw) {
-    const v = String(raw || '').trim().toLowerCase();
-    if (v === 'buy lot' || v === 'lot' || v === 'buy_lot') return 'Buy Lot';
-    if (v === 'buy validity' || v === 'validity' || v === 'buy_validity') return 'Buy Validity';
-    return 'New License';
-}
-
-function normalizeDecision(raw) {
-    const v = String(raw || '').trim().toUpperCase();
-    return v === 'REJECTED' || v === 'REJECT' ? 'Rejected' : 'Approved';
-}
-
-function normalizePhone(raw) {
-    const digits = String(raw || '').replace(/\D/g, '');
-    if (digits.startsWith('880') && digits.length === 13) return digits.slice(2);
-    return digits.slice(-11);
-}
-
-function detectMfsChannel(text, fallback = 'nagad') {
-    const t = String(text || '');
-    if (/\bbkash\b/i.test(t)) return 'bkash';
-    if (/\bnagad\b/i.test(t)) return 'nagad';
-    if (/\brocket\b|\bnexuspay\b|\b16216\b/i.test(t)) return 'rocket';
-    const fb = String(fallback || '').toLowerCase();
-    return ['bkash', 'nagad', 'rocket'].includes(fb) ? fb : 'nagad';
-}
-
-function normalizeRole(role) {
-    const r = String(role || '').trim().toLowerCase();
-    if (['superadmin', 'super_admin', 'super-admin', 'root', 'owner'].includes(r)) return 'SuperAdmin';
-    if (['admin', 'company_admin', 'company-admin', 'administrator'].includes(r)) return 'Admin';
-    return String(role || '').trim();
+function extractBearerToken(req, body) {
+  const authHeader = getHeader(req, 'authorization');
+  if (authHeader && /^Bearer\s+/i.test(authHeader)) {
+    return authHeader.replace(/^Bearer\s+/i, '').trim();
+  }
+  const custom = getHeader(req, 'x-sigma-session');
+  if (custom) return custom.trim();
+  if (body && typeof body.session_token === 'string') return body.session_token.trim();
+  return '';
 }
 
 function signSessionToken(payloadObj) {
-    const exp = Date.now() + 24 * 60 * 60 * 1000;
-    const data = Buffer.from(JSON.stringify({ ...payloadObj, iat: Date.now(), exp })).toString('base64url');
-    const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-    return `${data}.${sig}`;
+  if (!SESSION_SECRET) return '';
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
+  return `${payloadB64}.${sig}`;
 }
 
 function verifySessionToken(token) {
-    if (!token || typeof token !== 'string' || !token.includes('.')) return null;
-    const parts = token.split('.');
-    if (parts.length !== 2) return null;
-    const [data, sig] = parts;
-    if (!data || !sig) return null;
-
-    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-    const sigBuf = Buffer.from(sig);
-    const expBuf = Buffer.from(expected);
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-        return null;
-    }
-
-    try {
-        const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
-        if (!parsed.exp || Date.now() > Number(parsed.exp)) return null;
-        return parsed;
-    } catch (_) {
-        return null;
-    }
+  if (!token || !SESSION_SECRET) return null;
+  const parts = String(token).split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (!parsed.exp || Date.now() > Number(parsed.exp)) return null;
+    return parsed;
+  } catch (_) {
+    return null;
+  }
 }
 
-function safeEqual(a, b) {
-    const ba = Buffer.from(String(a || ''));
-    const bb = Buffer.from(String(b || ''));
-    if (ba.length !== bb.length || ba.length === 0) return false;
-    return crypto.timingSafeEqual(ba, bb);
+function sanitizeCompanyId(raw) {
+  const clean = String(raw || '101').replace(/[^0-9]/g, '').slice(0, 10);
+  return clean || '101';
 }
 
-async function handleAdminLogin(body, srcPayload, requestedCompanyId) {
-    const username = String(srcPayload.username ?? body.username ?? '').trim();
-    const password = String(srcPayload.password ?? body.password ?? '');
-    const companyId = String(srcPayload.company_id ?? requestedCompanyId ?? '101').trim() || '101';
-
-    if (!username || !password) {
-        return { status: 400, json: { success: false, message: 'Username এবং password আবশ্যক।' } };
-    }
-
-    if (safeEqual(username, SUPER_ADMIN_USER) && safeEqual(password, SUPER_ADMIN_PASS)) {
-        const token = signSessionToken({
-            composite_user_id: 'super_admin',
-            user_id: username,
-            company_id: companyId,
-            role: 'SuperAdmin',
-            permissions: ALL_ADMIN_PERMISSIONS
-        });
-        return {
-            status: 200,
-            json: {
-                success: true,
-                role: 'SuperAdmin',
-                company_id: companyId,
-                permissions: ALL_ADMIN_PERMISSIONS,
-                session_token: token
-            }
-        };
-    }
-
-    const safeUser = sanitizeFilterValue(username);
-    const { data: acc } = await supabaseServer
-        .from('accounts_master')
-        .select('id, company_id, user_id, composite_user_id, role, status, password, token_version')
-        .or(`composite_user_id.eq.${safeUser},user_id.eq.${safeUser}`)
-        .limit(1)
-        .maybeSingle();
-
-    const role = normalizeRole(acc?.role);
-    if (acc && ['Admin', 'SuperAdmin'].includes(role) && acc.password && safeEqual(password, acc.password)) {
-        const cid = String(acc.company_id || companyId);
-        const token = signSessionToken({
-            composite_user_id: acc.composite_user_id || username,
-            user_id: acc.user_id || username,
-            company_id: cid,
-            role,
-            token_version: Number(acc.token_version || 1),
-            permissions: ALL_ADMIN_PERMISSIONS
-        });
-        return {
-            status: 200,
-            json: {
-                success: true,
-                role,
-                company_id: cid,
-                permissions: ALL_ADMIN_PERMISSIONS,
-                session_token: token
-            }
-        };
-    }
-
-    return { status: 401, json: { success: false, message: 'ভুল Admin/SuperAdmin আইডি বা পাসওয়ার্ড।' } };
+function normalizeTxnId(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/(BALANCE|TK|BDT)$/i, '')
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 40);
 }
 
-function assertAdminScope(actor) {
-    const role = normalizeRole(actor?.role);
-    if (!['Admin', 'SuperAdmin'].includes(role)) {
-        return { ok: false, status: 403, message: 'Forbidden: Admin access required.', actor_role: role || null };
-    }
-    return { ok: true };
+function hashPassword(password) {
+  return crypto.createHash('sha256').update(String(password || '')).digest('hex');
 }
 
-function resolveCompanyScope(actor, requestedCompanyId, fallbackCompanyId = '101') {
-    const reqCid = String(requestedCompanyId || '').trim();
-    const actorCid = String(actor?.company_id || '').trim();
-    const fbCid = String(fallbackCompanyId || '101').trim() || '101';
-    return reqCid || actorCid || fbCid;
+function verifyPasswordMatch(plain, stored) {
+  if (!plain || !stored) return false;
+  const s = String(stored);
+  if (s === plain) return true;
+  return s.toLowerCase() === hashPassword(plain).toLowerCase();
 }
 
-async function getAuthorizedAdmin(req, body, payload) {
-    const authHeader = req.headers?.authorization || '';
-    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const headerSession = String(req.headers?.['x-sigma-session'] || '').trim();
-    const token = bearerToken || headerSession || String(body?.session_token || '').trim();
-    if (!token) return { error: 'Unauthorized: Bearer authorization header required.' };
+async function sbRequest(path, { method = 'GET', query = '', body = null, prefer = '' } = {}) {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('Supabase server credentials are not configured.');
+  }
+  const url = `${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/${path}${query ? `?${query}` : ''}`;
+  const headers = {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    'Content-Type': 'application/json'
+  };
+  if (prefer) headers.Prefer = prefer;
 
-    const session = verifySessionToken(token);
-    if (!session) return { error: 'Unauthorized: Invalid or expired session token.' };
-
-    const role = normalizeRole(session.role);
-    if (role === 'SuperAdmin' || role === 'Admin') {
-        return {
-            account: {
-                composite_user_id: session.composite_user_id || role.toLowerCase(),
-                user_id: session.user_id || role.toLowerCase(),
-                company_id: session.company_id || body?.company_id || payload?.company_id || '101',
-                role,
-                status: 'Active',
-                permissions: ALL_ADMIN_PERMISSIONS
-            }
-        };
-    }
-
-    return { error: 'Forbidden: Admin access required.' };
+  const resp = await fetch(url, {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined
+  });
+  const text = await resp.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+  if (!resp.ok) {
+    const msg = (data && (data.message || data.error)) || `Supabase error (${resp.status})`;
+    const err = new Error(msg);
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
 }
 
-function parseIncomingSms(rawText, fallbackChannel = 'nagad') {
-    const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
-    const channel = detectMfsChannel(clean, fallbackChannel);
-    const fromMatch = clean.match(/\b(?:from|sender|a\/c)\s*[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i);
-    const amtMatch = clean.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-    const trxMatch = clean.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,20})(?=$|\s|BALANCE|TK|BDT)/i);
-    const dtMatch = clean.match(/(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?:\s+[01]?\d:[0-5]\d(?::[0-5]\d)?(?:\s*(?:AM|PM))?)?)/i);
-
-    return {
-        channel,
-        sender_account: fromMatch ? normalizePhone(fromMatch[1]) : '',
-        amount: amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null,
-        txn_id: trxMatch ? normalizeTxnId(trxMatch[1]) : '',
-        payment_datetime: dtMatch ? dtMatch[1].trim() : null
-    };
-}
-
-async function crossCheckIncomingAgainstInbox(targetCid, incoming) {
-    const incomingAmount = Number(incoming?.amount);
-    const fallback = {
-        status: 'PENDING_OUTGOING',
-        score: 0,
-        matched_outgoing_id: null,
-        expected_amount: Number.isFinite(incomingAmount) ? incomingAmount : null,
-        amount_match: false,
-        channel_match: false,
-        sender_match: false,
-        stale_timestamp: false
-    };
-    if (!incoming?.txn_id) return fallback;
-
-    const { data: existingRows } = await supabaseServer
-        .from('mobile_banking_sms_inbox')
-        .select('id, company_id, mfs_channel, sender_account, amount, txn_id, created_at')
-        .eq('company_id', String(targetCid))
-        .eq('txn_id', incoming.txn_id)
-        .order('created_at', { ascending: false })
-        .limit(1);
-
-    if (!Array.isArray(existingRows) || existingRows.length === 0) {
-        return { ...fallback, score: 25 };
-    }
-
-    const prev = existingRows[0];
-    const prevAmt = Number(prev.amount);
-    const amountMatch = Number.isFinite(prevAmt) && Number.isFinite(incomingAmount) && Math.abs(prevAmt - incomingAmount) < 0.01;
-    const channelMatch = String(prev.mfs_channel || '').toLowerCase() === String(incoming.channel || '').toLowerCase();
-    const senderMatch = !incoming.sender_account || !prev.sender_account || normalizePhone(incoming.sender_account) === normalizePhone(prev.sender_account);
-
-    return {
-        status: amountMatch && channelMatch ? 'CROSS_MATCHED' : 'AMOUNT_MISMATCH',
-        score: 50 + (amountMatch ? 25 : 0) + (channelMatch ? 15 : 0) + (senderMatch ? 10 : 0),
-        matched_outgoing_id: prev.id,
-        expected_amount: Number.isFinite(prevAmt) ? prevAmt : incomingAmount,
-        amount_match: amountMatch,
-        channel_match: channelMatch,
-        sender_match: senderMatch,
-        stale_timestamp: false
-    };
-}
-
-async function activateLinkedPendingLicense(targetCid, row) {
-    const senderDigits = normalizePhone(row.sender_account);
-    if (!senderDigits || senderDigits.length < 7) return null;
-
-    const { data: candidates } = await supabaseServer
-        .from('accounts_master')
-        .select('id, company_id, user_id, composite_user_id, buyer_mobile, status, request_type, activated_at, validity_days, validity_expires_at')
-        .eq('company_id', String(targetCid))
-        .eq('status', 'Pending')
-        .eq('request_type', 'Single')
-        .order('id', { ascending: false })
-        .limit(20);
-
-    const matched = (candidates || []).find((acc) => {
-        const accDigits = normalizePhone(acc.buyer_mobile);
-        return accDigits && (accDigits === senderDigits || accDigits.endsWith(senderDigits.slice(-10)));
+async function writeAuditLog({ companyId, actor, approvalType, targetId, decision, notes }) {
+  try {
+    await sbRequest('payment_approval_audit_log', {
+      method: 'POST',
+      prefer: 'return=minimal',
+      body: {
+        company_id: Number(companyId) || 101,
+        actor: String(actor || 'admin').slice(0, 80),
+        approval_type: String(approvalType || '').slice(0, 40),
+        target_id: String(targetId || '').slice(0, 80),
+        decision: String(decision || '').slice(0, 40),
+        notes: String(notes || '').slice(0, 300)
+      }
     });
-
-    if (!matched) return null;
-
-    const now = new Date();
-    const days = Number(matched.validity_days) > 0 ? Number(matched.validity_days) : 30;
-    const expiresAtIso = new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
-
-    const { data: activated, error } = await supabaseServer
-        .from('accounts_master')
-        .update({
-            status: 'Active',
-            activated_at: matched.activated_at || now.toISOString(),
-            validity_days: days,
-            validity_expires_at: expiresAtIso,
-            validity_approval_status: 'Approved'
-        })
-        .eq('id', matched.id)
-        .select('id, company_id, user_id, composite_user_id, status, activated_at, validity_expires_at')
-        .maybeSingle();
-
-    if (error) {
-        console.warn('[AUTO LICENSE ACTIVATE WARNING]:', error.message || error);
-        return null;
-    }
-    return activated;
+  } catch (_) {
+    // Non-blocking audit fallback
+  }
 }
 
-async function ingestIncomingPaymentSms(targetCid, payload = {}, actor = null) {
-    const rawText = payload.incoming_sms || payload.raw_message || '';
-    const parsed = parseIncomingSms(rawText, payload.mfs_channel);
-    const channel = detectMfsChannel(rawText, payload.mfs_channel || parsed.channel);
-    const txnId = normalizeTxnId(payload.txn_id || payload.trx_id || parsed.txn_id);
-    const senderAccount = normalizePhone(payload.sender_account || parsed.sender_account);
-    const amount = Number(payload.amount ?? parsed.amount);
-    const orderType = normalizeOrderType(payload.order_type || payload.request_type || 'New License');
+module.exports = async function handler(req, res) {
+  if (req.method !== 'POST') {
+    return jsonResponse(res, 405, { success: false, message: 'Method Not Allowed' });
+  }
 
-    if (!txnId || !Number.isFinite(amount) || amount <= 0) {
-        throw new Error('Valid txn_id এবং positive amount প্রয়োজন।');
+  let body = req.body;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch (_) {
+      return jsonResponse(res, 400, { success: false, message: 'Invalid JSON body' });
+    }
+  }
+  if (!body || typeof body !== 'object') {
+    return jsonResponse(res, 400, { success: false, message: 'Missing request payload' });
+  }
+
+  const action = String(body.action || '').trim();
+  const companyId = sanitizeCompanyId(body.company_id || body.payload?.company_id || '101');
+  const payload = (body.payload && typeof body.payload === 'object') ? body.payload : {};
+
+  if (!action) {
+    return jsonResponse(res, 400, { success: false, message: 'Action is required' });
+  }
+
+  try {
+    if (LOGIN_ACTIONS.has(action)) {
+      const username = String(body.username || payload.username || payload.user_name || '').trim();
+      const password = String(body.password || payload.password || '');
+      if (!username || !password) {
+        return jsonResponse(res, 401, { success: false, message: 'Username and password required' });
+      }
+
+      const accounts = await sbRequest('accounts_master', {
+        query: `or=(user_name.eq.${encodeURIComponent(username)},composite_user_id.eq.${encodeURIComponent(username)})&select=id,company_id,composite_user_id,user_name,role,status,password_hash,password`
+      });
+      const user = Array.isArray(accounts) ? accounts[0] : null;
+      const storedPass = user?.password_hash || user?.password || '';
+      if (!user || !verifyPasswordMatch(password, storedPass)) {
+        return jsonResponse(res, 401, { success: false, message: 'Invalid admin credentials' });
+      }
+
+      const role = String(user.role || 'admin');
+      if (!ADMIN_ROLES.has(role.toLowerCase())) {
+        return jsonResponse(res, 403, { success: false, message: 'Admin privileges required' });
+      }
+
+      const exp = Date.now() + 24 * 60 * 60 * 1000;
+      const sessionToken = signSessionToken({
+        sub: user.composite_user_id,
+        user_name: user.user_name,
+        company_id: String(user.company_id || companyId),
+        role,
+        exp
+      });
+
+      return jsonResponse(res, 200, {
+        success: true,
+        session_token: sessionToken,
+        role,
+        user_name: user.user_name,
+        permissions: {
+          all_permissions: true,
+          sms_ingest: true,
+          sms_inbox: true,
+          sms_decide: true,
+          approval_fetch: true,
+          approval_decide: true,
+          accounts_view: true
+        }
+      });
     }
 
-    const incoming = {
-        company_id: String(targetCid),
-        order_type: orderType,
+    const token = extractBearerToken(req, body);
+    const session = verifySessionToken(token);
+    if (!session) {
+      return jsonResponse(res, 401, { success: false, message: 'Unauthorized: Bearer session token required' });
+    }
+    if (!ADMIN_ROLES.has(String(session.role || '').toLowerCase())) {
+      return jsonResponse(res, 403, { success: false, message: 'Forbidden: admin role required' });
+    }
+
+    const actor = session.user_name || session.sub || 'admin';
+
+    if (action === 'get_approval_queues' || action === 'fetch_pending_approvals') {
+      const [validity, licenses, lots] = await Promise.all([
+        sbRequest('validity_extension_requests', {
+          query: `company_id=eq.${encodeURIComponent(companyId)}&status=eq.Admin%20Approval&order=id.desc`
+        }).catch(() => []),
+        sbRequest('payment_submissions', {
+          query: `company_id=eq.${encodeURIComponent(companyId)}&status=in.(wait_for_admin_approval,matched_pending_approval,Pending)&order=id.desc`
+        }).catch(() => []),
+        sbRequest('lot_approvals', {
+          query: `company_id=eq.${encodeURIComponent(companyId)}&status=eq.Lot_Pending&order=id.desc`
+        }).catch(() => [])
+      ]);
+
+      return jsonResponse(res, 200, {
+        success: true,
+        validity: Array.isArray(validity) ? validity : [],
+        pending_validity: Array.isArray(validity) ? validity : [],
+        licenses: Array.isArray(licenses) ? licenses : [],
+        pending_licenses: Array.isArray(licenses) ? licenses : [],
+        lots: Array.isArray(lots) ? lots : [],
+        pending_lots: Array.isArray(lots) ? lots : []
+      });
+    }
+
+    if (action === 'fetch_supervisors_and_accounts') {
+      const accounts = await sbRequest('accounts_master', {
+        query: `company_id=eq.${encodeURIComponent(companyId)}&order=id.desc&limit=200`
+      }).catch(() => []);
+      return jsonResponse(res, 200, { success: true, accounts: Array.isArray(accounts) ? accounts : [] });
+    }
+
+    if (action === 'list_incoming_sms' || action === 'fetch_incoming_sms_inbox') {
+      const rows = await sbRequest('mobile_banking_sms_inbox', {
+        query: `company_id=eq.${encodeURIComponent(companyId)}&order=id.desc&limit=100`
+      }).catch(() => []);
+      return jsonResponse(res, 200, {
+        success: true,
+        rows: Array.isArray(rows) ? rows : [],
+        messages: Array.isArray(rows) ? rows : []
+      });
+    }
+
+    if (action === 'ingest_incoming_payment_sms') {
+      const txnId = normalizeTxnId(payload.txn_id || payload.trx_id);
+      if (!txnId) {
+        return jsonResponse(res, 400, { success: false, message: 'Valid txn_id is required' });
+      }
+      const amount = Number(payload.amount || 0);
+      const channel = String(payload.mfs_channel || 'nagad').toLowerCase();
+
+      const existingRows = await sbRequest('mobile_banking_sms_inbox', {
+        query: `company_id=eq.${encodeURIComponent(companyId)}&txn_id=eq.${encodeURIComponent(txnId)}`
+      });
+      const existing = Array.isArray(existingRows) ? existingRows[0] : null;
+      const matched = existing && Math.abs(Number(existing.amount || 0) - amount) < 0.01;
+      const crossStatus = matched ? 'CROSS_MATCHED' : 'INCOMING_ONLY';
+
+      const rowData = {
+        company_id: companyId,
         mfs_channel: channel,
-        sender_account: senderAccount,
-        amount,
+        sender_account: String(payload.sender_account || '').slice(0, 32),
         txn_id: txnId,
-        payment_datetime: String(payload.payment_datetime || parsed.payment_datetime || new Date().toISOString()).slice(0, 64),
-        incoming_sms: String(rawText || `Received Tk ${amount} from ${senderAccount} TxnID ${txnId}`).slice(0, 1000),
-        notes: String(payload.notes || '').slice(0, 300)
-    };
-
-    const crossCheck = await crossCheckIncomingAgainstInbox(targetCid, incoming);
-    const actorTag = actor?.composite_user_id || actor?.user_id || 'admin_auto_sms';
-
-    const record = {
-        ...incoming,
-        expected_amount: crossCheck.expected_amount,
-        cross_check_status: crossCheck.status,
-        cross_check_score: crossCheck.score,
-        matched_outgoing_id: crossCheck.matched_outgoing_id,
-        stale_timestamp: crossCheck.stale_timestamp,
-        status: 'wait_for_admin_approval',
-        ingested_by: actorTag,
+        amount,
+        payment_datetime: String(payload.payment_datetime || new Date().toISOString()).slice(0, 60),
+        incoming_sms: String(payload.incoming_sms || '').slice(0, 600),
+        notes: String(payload.notes || '').slice(0, 200),
+        ingested_by: actor,
+        cross_check_status: crossStatus,
+        status: matched ? 'matched_pending_approval' : 'wait_for_admin_approval',
         updated_at: new Date().toISOString()
-    };
+      };
 
-    const { data, error } = await supabaseServer
-        .from('mobile_banking_sms_inbox')
-        .upsert(record, { onConflict: 'company_id,txn_id' })
-        .select('*')
-        .single();
+      if (existing) {
+        await sbRequest('mobile_banking_sms_inbox', {
+          method: 'PATCH',
+          query: `id=eq.${existing.id}`,
+          body: rowData
+        });
+      } else {
+        await sbRequest('mobile_banking_sms_inbox', {
+          method: 'POST',
+          prefer: 'return=minimal',
+          body: rowData
+        });
+      }
 
-    if (error) throw error;
+      await writeAuditLog({
+        companyId,
+        actor,
+        approvalType: 'sms_ingest',
+        targetId: txnId,
+        decision: crossStatus,
+        notes: `Channel=${channel}, Amount=${amount}`
+      });
 
-    return { row: data, cross_check: crossCheck, auto_approved: false, activated_account: null };
-}
-
-async function decideIncomingPaymentSms(targetCid, payload = {}, actor = null) {
-    const decision = normalizeDecision(payload.decision);
-    const requestId = toPositiveInt(payload.id || payload.request_id);
-    const txnId = normalizeTxnId(payload.txn_id || payload.trx_id);
-
-    let query = supabaseServer.from('mobile_banking_sms_inbox').select('*').eq('company_id', String(targetCid));
-    if (requestId) query = query.eq('id', requestId);
-    else if (txnId) query = query.eq('txn_id', txnId);
-    else throw new Error('id অথবা txn_id প্রয়োজন।');
-
-    const { data: row, error: fetchErr } = await query.single();
-    if (fetchErr || !row) throw new Error('Incoming SMS রেকর্ড পাওয়া যায়নি।');
-
-    const currentStatus = String(row.status || '').toUpperCase();
-    const alreadyConsumed = decision === 'Approved' && currentStatus === 'APPROVED';
-
-    const actorTag = actor?.composite_user_id || actor?.user_id || 'admin';
-    const orderType = normalizeOrderType(payload.order_type || row.order_type || 'New License');
-
-    let activatedAccount = null;
-    if (decision === 'Approved' && orderType === 'New License') {
-        activatedAccount = await activateLinkedPendingLicense(targetCid, row);
+      return jsonResponse(res, 200, {
+        success: true,
+        status: rowData.status,
+        cross_check: {
+          status: crossStatus,
+          matched_outgoing_id: existing?.matched_outgoing_id || null,
+          outgoing_sms_created_at: existing?.updated_at || null
+        }
+      });
     }
 
-    const { data: updated, error: updErr } = await supabaseServer
-        .from('mobile_banking_sms_inbox')
-        .update({
-            order_type: orderType,
-            status: decision === 'Approved' ? 'APPROVED' : 'REJECTED',
-            decided_by: actorTag,
-            decided_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-        })
-        .eq('id', row.id)
-        .select('*')
-        .single();
-
-    if (updErr) throw updErr;
-    return { updated, alreadyConsumed, activatedAccount };
-}
-
-export default async function handler(req, res) {
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-sigma-session, x-sigma-admin-sync');
-
-    if (req.method === 'OPTIONS') return res.status(204).end();
-    if (req.method !== 'POST') {
-        res.setHeader('Allow', ['POST', 'OPTIONS']);
-        return res.status(405).json({ success: false, message: `Method ${req.method} Not Allowed` });
+    if (action === 'decide_incoming_sms') {
+      const id = Number(payload.id || 0);
+      const txnId = normalizeTxnId(payload.txn_id);
+      const decision = String(payload.decision || '').trim();
+      if (!['Approved', 'Rejected'].includes(decision)) {
+        return jsonResponse(res, 400, { success: false, message: 'Invalid decision' });
+      }
+      const filter = id ? `id=eq.${id}` : `company_id=eq.${encodeURIComponent(companyId)}&txn_id=eq.${encodeURIComponent(txnId)}`;
+      await sbRequest('mobile_banking_sms_inbox', {
+        method: 'PATCH',
+        query: filter,
+        body: {
+          status: decision,
+          decided_by: actor,
+          decided_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        }
+      });
+      await writeAuditLog({ companyId, actor, approvalType: 'sms', targetId: id || txnId, decision });
+      return jsonResponse(res, 200, { success: true, decision });
     }
 
-    if (!supabaseUrl || !supabaseServiceKey || !SESSION_SECRET || SESSION_SECRET.length < 32) {
-        return res.status(500).json({ success: false, message: 'Server security configuration error.' });
+    if (action === 'decide_approval') {
+      const approvalType = String(payload.approval_type || '').toLowerCase();
+      const id = Number(payload.id || 0);
+      const decision = String(payload.decision || '').trim();
+      if (!id || !['Approved', 'Rejected'].includes(decision)) {
+        return jsonResponse(res, 400, { success: false, message: 'Invalid approval payload' });
+      }
+
+      if (approvalType === 'validity') {
+        const reqRows = await sbRequest('validity_extension_requests', { query: `id=eq.${id}` });
+        const reqRow = Array.isArray(reqRows) ? reqRows[0] : null;
+        await sbRequest('validity_extension_requests', {
+          method: 'PATCH',
+          query: `id=eq.${id}`,
+          body: {
+            status: decision,
+            approved_at: decision === 'Approved' ? new Date().toISOString() : null
+          }
+        });
+        if (decision === 'Approved' && reqRow?.account_id) {
+          const days = Math.max(1, Number(reqRow.days_requested || 30));
+          const accRows = await sbRequest('accounts_master', { query: `id=eq.${reqRow.account_id}&select=id,validity_date` });
+          const acc = Array.isArray(accRows) ? accRows[0] : null;
+          const baseDate = acc?.validity_date && new Date(acc.validity_date) > new Date()
+            ? new Date(acc.validity_date)
+            : new Date();
+          baseDate.setUTCDate(baseDate.getUTCDate() + days);
+          await sbRequest('accounts_master', {
+            method: 'PATCH',
+            query: `id=eq.${reqRow.account_id}`,
+            body: { validity_date: baseDate.toISOString().slice(0, 10) }
+          });
+        }
+      } else if (approvalType === 'license') {
+        await sbRequest('payment_submissions', {
+          method: 'PATCH',
+          query: `id=eq.${id}`,
+          body: { status: decision }
+        });
+      } else if (approvalType === 'lot') {
+        await sbRequest('lot_approvals', {
+          method: 'PATCH',
+          query: `id=eq.${id}`,
+          body: {
+            status: decision === 'Approved' ? 'In_Stock' : 'Rejected',
+            approved_at: decision === 'Approved' ? new Date().toISOString() : null
+          }
+        });
+      } else if (approvalType === 'sms') {
+        await sbRequest('mobile_banking_sms_inbox', {
+          method: 'PATCH',
+          query: `id=eq.${id}`,
+          body: {
+            status: decision,
+            decided_by: actor,
+            decided_at: new Date().toISOString()
+          }
+        });
+      } else {
+        return jsonResponse(res, 400, { success: false, message: 'Unknown approval_type' });
+      }
+
+      await writeAuditLog({ companyId, actor, approvalType, targetId: id, decision });
+      return jsonResponse(res, 200, { success: true, approval_type: approvalType, id, decision });
     }
 
-    try {
-        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
-        const { action, company_id = '101', payload = {} } = body;
-        const srcPayload = (payload && Object.keys(payload).length > 0) ? payload : body;
-
-        if (action === 'auth_login' || action === 'admin_login') {
-            const loginRes = await handleAdminLogin(body, srcPayload, company_id);
-            return res.status(loginRes.status).json(loginRes.json);
-        }
-
-        const authCtx = await getAuthorizedAdmin(req, body, srcPayload);
-        if (authCtx.error) {
-            return res.status(401).json({ success: false, message: authCtx.error });
-        }
-
-        const actor = authCtx.account;
-        const scopeCheck = assertAdminScope(actor);
-        if (!scopeCheck.ok) {
-            return res.status(scopeCheck.status).json({
-                success: false,
-                message: scopeCheck.message,
-                actor_role: scopeCheck.actor_role
-            });
-        }
-
-        const targetCid = resolveCompanyScope(actor, srcPayload.company_id, company_id);
-        const valCompanyFilter = toBigIntOrNull(targetCid) ?? targetCid;
-
-        switch (action) {
-            case 'fetch_pending_approvals': {
-                const [licRes, valRes, lotRes] = await Promise.all([
-                    supabaseServer.from('accounts_master').select('*').eq('company_id', String(targetCid)).eq('status', 'Pending').neq('request_type', 'Lot').order('id', { ascending: true }),
-                    supabaseServer.from('validity_extension_requests').select('*').eq('company_id', valCompanyFilter).eq('status', 'Admin Approval').order('id', { ascending: true }),
-                    supabaseServer.from('accounts_master').select('*').eq('company_id', String(targetCid)).eq('request_type', 'Lot').in('status', ['Lot_Pending', 'Pending_Approval', 'Pending']).order('id', { ascending: true })
-                ]);
-                if (licRes.error) throw licRes.error;
-                if (valRes.error) throw valRes.error;
-                if (lotRes.error) throw lotRes.error;
-                return res.status(200).json({
-                    success: true,
-                    company_id: String(targetCid),
-                    pending_licenses: licRes.data || [],
-                    pending_validity: valRes.data || [],
-                    pending_lots: lotRes.data || []
-                });
-            }
-
-            case 'fetch_supervisors_and_accounts': {
-                const { data, error } = await supabaseServer.from('accounts_master').select('*').eq('company_id', String(targetCid)).order('id', { ascending: true });
-                if (error) throw error;
-                return res.status(200).json({ success: true, company_id: String(targetCid), accounts: data || [] });
-            }
-
-            case 'ingest_incoming_payment_sms': {
-                const result = await ingestIncomingPaymentSms(targetCid, srcPayload, actor);
-                return res.status(200).json({
-                    success: true,
-                    company_id: String(targetCid),
-                    auto_approved: result.auto_approved,
-                    activated_account: result.activated_account,
-                    message: result.row,
-                    cross_check: result.cross_check
-                });
-            }
-
-            case 'fetch_incoming_sms_inbox': {
-                let query = supabaseServer.from('mobile_banking_sms_inbox').select('*').eq('company_id', String(targetCid)).order('created_at', { ascending: false }).limit(200);
-                if (srcPayload.status && String(srcPayload.status).toUpperCase() !== 'ALL') {
-                    query = query.eq('status', String(srcPayload.status).toUpperCase());
-                }
-                const { data, error } = await query;
-                if (error) throw error;
-                return res.status(200).json({ success: true, company_id: String(targetCid), messages: data || [], inbox: data || [] });
-            }
-
-            case 'decide_incoming_sms': {
-                const decision = normalizeDecision(srcPayload.decision);
-                const resDec = await decideIncomingPaymentSms(targetCid, srcPayload, actor);
-                return res.status(200).json({
-                    success: true,
-                    decision,
-                    already_consumed: resDec.alreadyConsumed,
-                    activated_account: resDec.activatedAccount,
-                    message: resDec.updated
-                });
-            }
-
-            default:
-                return res.status(400).json({ success: false, message: 'Invalid approval proxy action.' });
-        }
-    } catch (error) {
-        console.error('[APPROVAL PROXY ERROR]:', error);
-        const msg = error?.message || 'Internal server error.';
-        const status = /ইতিমধ্যে ব্যবহৃত|already been consumed|23505/i.test(msg) ? 409 : 500;
-        return res.status(status).json({ success: false, message: msg });
-    }
-}
+    return jsonResponse(res, 400, { success: false, message: `Unsupported approval action: ${action}` });
+  } catch (err) {
+    return jsonResponse(res, err.status || 500, {
+      success: false,
+      message: err.message || 'Approval proxy error'
+    });
+  }
+};
