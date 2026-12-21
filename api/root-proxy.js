@@ -12,9 +12,7 @@ const PUBLIC_ACTIONS = new Set([
   'request_password_reset'
 ]);
 
-const ADMIN_ACTIONS = new Set([
-  'admin_authenticate'
-]);
+const ADMIN_ACTIONS = new Set([]);
 
 function jsonResponse(res, status, data) {
   res.statusCode = status;
@@ -186,6 +184,7 @@ function isSasPortalRequest(req, body, payload) {
     getHeader(req, 'x-portal-page') || ''
   ).trim().toLowerCase();
   const referer = String(getHeader(req, 'referer') || getHeader(req, 'referrer') || '').toLowerCase();
+  const reqUrl = String(req.url || '').toLowerCase();
   return (
     target === 'sas' ||
     target === 'sas.html' ||
@@ -194,7 +193,8 @@ function isSasPortalRequest(req, body, payload) {
     target === 'sa' ||
     referer.includes('sas.html') ||
     referer.includes('saas.html') ||
-    referer.endsWith('/sa')
+    referer.endsWith('/sa') ||
+    reqUrl.includes('saas')
   );
 }
 
@@ -245,9 +245,20 @@ module.exports = async function handler(req, res) {
 
       const isSas = action === 'admin_authenticate' || isSasPortalRequest(req, body, payload);
       if (isSas) {
-        const vaultRows = await sbRequest('super_admin_vault', {
-          query: `or=(admin_id.eq.${encodeURIComponent(userName)},admin_key.eq.${encodeURIComponent(userName)})&select=*&limit=5`
-        });
+        let vaultRows = [];
+        try {
+          vaultRows = await sbRequest('super_admin_vault', {
+            query: `admin_id=eq.${encodeURIComponent(userName)}&select=*&limit=5`
+          });
+          if (!Array.isArray(vaultRows) || vaultRows.length === 0) {
+            vaultRows = await sbRequest('super_admin_vault', {
+              query: `admin_key=eq.${encodeURIComponent(userName)}&select=*&limit=5`
+            });
+          }
+        } catch (_) {
+          vaultRows = [];
+        }
+
         const vaultMatch = Array.isArray(vaultRows)
           ? vaultRows.find((r) => verifyPasswordMatch(password, r.password))
           : null;
