@@ -140,12 +140,59 @@ function hashPassword(password) {
   return crypto.createHash('sha256').update(String(password || '')).digest('hex');
 }
 
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a), 'utf8');
+  const bufB = Buffer.from(String(b), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function verifyPasswordMatch(plain, stored) {
   if (!plain || !stored) return false;
-  const s = String(stored);
-  if (s === plain) return true;
-  const hex = hashPassword(plain);
-  return s.toLowerCase() === hex.toLowerCase();
+  const p = String(plain);
+  const s = String(stored).trim();
+
+  if (s.startsWith('scrypt:')) {
+    const parts = s.split(':');
+    if (parts.length === 3) {
+      const [, salt, hashHex] = parts;
+      if (!salt || !hashHex) return false;
+      const expected = Buffer.from(hashHex, 'hex');
+      const derived = crypto.scryptSync(p, salt, expected.length || 64);
+      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+    }
+    if (parts.length === 6) {
+      const [, nStr, rStr, pStr, salt, hashHex] = parts;
+      const N = Number(nStr);
+      const r = Number(rStr);
+      const pCost = Number(pStr);
+      if (!N || !r || !pCost || !salt || !hashHex) return false;
+      const expected = Buffer.from(hashHex, 'hex');
+      const derived = crypto.scryptSync(p, salt, expected.length || 64, { N, r, p: pCost });
+      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+    }
+    return false;
+  }
+
+  if (timingSafeEqualStr(p, s)) return true;
+  const hex = hashPassword(p);
+  return timingSafeEqualStr(hex.toLowerCase(), s.toLowerCase());
+}
+
+function isSasPortalRequest(req, body, payload) {
+  const target = String(
+    payload?.page || payload?.portal || payload?.target ||
+    body?.page || body?.portal || body?.target ||
+    getHeader(req, 'x-portal-page') || ''
+  ).trim().toLowerCase();
+  const referer = String(getHeader(req, 'referer') || getHeader(req, 'referrer') || '').toLowerCase();
+  return (
+    target === 'sas' ||
+    target === 'sas.html' ||
+    target === 'sa' ||
+    referer.includes('sas.html') ||
+    referer.endsWith('/sa')
+  );
 }
 
 module.exports = async function handler(req, res) {
@@ -193,21 +240,62 @@ module.exports = async function handler(req, res) {
         return jsonResponse(res, 400, { success: false, message: 'Username and password are required' });
       }
 
+      // sas.html লগইন (বা admin_authenticate): আগে super_admin_vault চেক
+      if (action === 'admin_authenticate' || isSasPortalRequest(req, body, payload)) {
+        const vaultRows = await sbRequest('super_admin_vault', {
+          query: `or=(admin_id.eq.${encodeURIComponent(userName)},admin_key.eq.${encodeURIComponent(userName)})&select=*&limit=5`
+        });
+        const vaultMatch = Array.isArray(vaultRows)
+          ? vaultRows.find((r) => verifyPasswordMatch(password, r.password))
+          : null;
+
+        if (vaultMatch) {
+          const adminId = String(vaultMatch.admin_id || userName);
+          const exp = Date.now() + 24 * 60 * 60 * 1000;
+          const sessionToken = signSessionToken({
+            sub: adminId,
+            user_name: adminId,
+            company_id: String(vaultMatch.company_id || companyId),
+            role: 'super_admin',
+            exp
+          });
+
+          return jsonResponse(res, 200, {
+            success: true,
+            session_token: sessionToken,
+            role: 'super_admin',
+            composite_user_id: adminId,
+            user_name: adminId,
+            coupon_code: String(vaultMatch.admin_mobile || '').replace(/\D/g, '').slice(-4),
+            wallet_balance: 0,
+            user: {
+              composite_user_id: adminId,
+              user_name: adminId,
+              buyer_email: '',
+              coupon_code: String(vaultMatch.admin_mobile || '').replace(/\D/g, '').slice(-4),
+              wallet_balance: 0,
+              role: 'super_admin'
+            }
+          });
+        }
+
+        if (action === 'admin_authenticate') {
+          return jsonResponse(res, 401, { success: false, message: 'Invalid admin credentials' });
+        }
+      }
+
+      // সাধারণ ইউজার লগইন: accounts_master (শুধু password কলাম)
       const accounts = await sbRequest('accounts_master', {
-        query: `or=(user_name.eq.${encodeURIComponent(userName)},composite_user_id.eq.${encodeURIComponent(userName)})&select=id,company_id,composite_user_id,user_name,buyer_email,buyer_mobile,coupon_code,wallet_balance,role,status,password_hash,password`
+        query: `or=(user_name.eq.${encodeURIComponent(userName)},composite_user_id.eq.${encodeURIComponent(userName)})&select=id,company_id,composite_user_id,user_name,buyer_email,buyer_mobile,coupon_code,wallet_balance,role,status,password`
       });
 
       const user = Array.isArray(accounts) ? accounts[0] : null;
-      const storedPass = user?.password_hash || user?.password || '';
+      const storedPass = user?.password || '';
       if (!user || !verifyPasswordMatch(password, storedPass)) {
         return jsonResponse(res, 401, { success: false, message: 'Invalid credentials' });
       }
 
-      const userRole = String(user.role || (action === 'admin_authenticate' ? 'admin' : 'user'));
-      if (action === 'admin_authenticate' && !['superadmin', 'super_admin', 'admin', 'company_admin', 'root', 'owner'].includes(userRole.toLowerCase())) {
-        return jsonResponse(res, 403, { success: false, message: 'Admin access denied' });
-      }
-
+      const userRole = String(user.role || 'user');
       const exp = Date.now() + 24 * 60 * 60 * 1000;
       const sessionToken = signSessionToken({
         sub: user.composite_user_id,
