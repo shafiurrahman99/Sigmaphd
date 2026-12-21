@@ -189,8 +189,11 @@ function isSasPortalRequest(req, body, payload) {
   return (
     target === 'sas' ||
     target === 'sas.html' ||
+    target === 'saas' ||
+    target === 'saas.html' ||
     target === 'sa' ||
     referer.includes('sas.html') ||
+    referer.includes('saas.html') ||
     referer.endsWith('/sa')
   );
 }
@@ -240,8 +243,8 @@ module.exports = async function handler(req, res) {
         return jsonResponse(res, 400, { success: false, message: 'Username and password are required' });
       }
 
-      // sas.html লগইন (বা admin_authenticate): আগে super_admin_vault চেক
-      if (action === 'admin_authenticate' || isSasPortalRequest(req, body, payload)) {
+      const isSas = action === 'admin_authenticate' || isSasPortalRequest(req, body, payload);
+      if (isSas) {
         const vaultRows = await sbRequest('super_admin_vault', {
           query: `or=(admin_id.eq.${encodeURIComponent(userName)},admin_key.eq.${encodeURIComponent(userName)})&select=*&limit=5`
         });
