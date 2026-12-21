@@ -34,42 +34,20 @@
       padding: 0;
       overflow-x: hidden;
     }
+    input, textarea, select { user-select: text; }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); border-radius: 9999px; }
     ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.45); border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.7); }
 
-    /* My Chat hidden */
-    #tab-btn-chat,
-    #view-chat {
-      display: none !important;
-    }
+    #tab-btn-chat, #view-chat { display: none !important; }
 
-    table {
-      border-collapse: separate;
-      border-spacing: 0;
-    }
-    th, td {
-      overflow-wrap: anywhere;
-      word-break: break-word;
-      vertical-align: middle;
-    }
-    .cell-nowrap {
-      white-space: nowrap !important;
-      overflow-wrap: normal !important;
-      word-break: normal !important;
-    }
-    .cell-desc {
-      min-width: 120px;
-      max-width: 240px;
-      line-height: 1.35;
-    }
+    table { border-collapse: separate; border-spacing: 0; }
+    th, td { overflow-wrap: anywhere; word-break: break-word; vertical-align: middle; }
+    .cell-nowrap { white-space: nowrap !important; overflow-wrap: normal !important; word-break: normal !important; }
+    .cell-desc { min-width: 120px; max-width: 240px; line-height: 1.35; }
     @media (max-width: 639px) {
-      .cell-desc {
-        min-width: 105px;
-        max-width: 150px;
-        font-size: 11.5px;
-      }
+      .cell-desc { min-width: 105px; max-width: 150px; font-size: 11.5px; }
     }
 
     .section-fullscreen {
@@ -86,40 +64,12 @@
       background-color: #0c1322 !important;
       padding: 0.75rem !important;
     }
-    .section-fullscreen .scroll-region {
-      flex: 1 1 auto !important;
-      max-height: none !important;
-      width: 100% !important;
-      overflow: auto !important;
-    }
-    .section-fullscreen table {
-      width: 100% !important;
-      min-width: 640px !important;
-      table-layout: auto !important;
-    }
-    .section-fullscreen th,
-    .section-fullscreen td {
-      white-space: nowrap !important;
-      overflow-wrap: normal !important;
-      word-break: normal !important;
-      vertical-align: middle !important;
-      text-align: left !important;
-    }
-    .section-fullscreen th.hidden,
-    .section-fullscreen td.hidden {
-      display: table-cell !important;
-    }
-    .section-fullscreen th.row-select-cb,
-    .section-fullscreen td.row-select-cb {
-      display: table-cell !important;
-      width: 2.5rem !important;
-      text-align: center !important;
-    }
-    .section-fullscreen th.text-right,
-    .section-fullscreen td.text-right { text-align: right !important; }
-    @media (orientation: portrait) {
-      .section-fullscreen { padding: 0.85rem 0.65rem !important; }
-    }
+    .section-fullscreen .scroll-region { flex: 1 1 auto !important; max-height: none !important; width: 100% !important; overflow: auto !important; }
+    .section-fullscreen table { width: 100% !important; min-width: 640px !important; table-layout: auto !important; }
+    .section-fullscreen th, .section-fullscreen td { white-space: nowrap !important; overflow-wrap: normal !important; word-break: normal !important; vertical-align: middle !important; text-align: left !important; }
+    .section-fullscreen th.hidden, .section-fullscreen td.hidden { display: table-cell !important; }
+    .section-fullscreen th.row-select-cb, .section-fullscreen td.row-select-cb { display: table-cell !important; width: 2.5rem !important; text-align: center !important; }
+    .section-fullscreen th.text-right, .section-fullscreen td.text-right { text-align: right !important; }
     .row-select-cb { display: none !important; }
     .section-fullscreen .row-select-cb { display: table-cell !important; }
     body.in-iframe #iframe-top-header { display: none !important; }
@@ -138,14 +88,10 @@
           class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 shadow-md transition-all cursor-pointer">
           Dashboard
         </button>
-        <button id="tab-btn-chat" type="button" aria-hidden="true" tabindex="-1"
-          class="hidden py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold bg-navy-850 hover:bg-navy-800 text-slate-200 border border-slate-800/70 cursor-pointer transition-all">
-          My Chat
-        </button>
+        <button id="tab-btn-chat" type="button" aria-hidden="true" tabindex="-1" class="hidden">My Chat</button>
         <button id="tab-btn-memo" type="button" onclick="switchTopTab('memo')"
           class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold bg-navy-850 hover:bg-navy-800 text-slate-200 border border-slate-800/70 cursor-pointer transition-all flex items-center justify-center gap-1.5">
-          <span>🧾</span>
-          <span>Cash Memo</span>
+          <span>🧾</span><span>Cash Memo</span>
         </button>
       </nav>
 
@@ -163,7 +109,7 @@
     <!-- ==================== DASHBOARD VIEW ==================== -->
     <main id="view-dashboard" class="space-y-4">
 
-      <!-- 1. Monthly & Yearly Summary Card -->
+      <!-- 1. Monthly Summary -->
       <section id="sec-monthly-summary" data-expandable-section
         class="bg-navy-900/95 border border-slate-800/90 rounded-2xl p-3.5 sm:p-5 shadow-xl space-y-3.5 transition-all select-none">
         <div class="flex flex-wrap items-center justify-between gap-2.5">
@@ -173,7 +119,6 @@
               Monthly Summary (Income, Expense, Invest, Surplus)
             </h2>
           </div>
-
           <div class="flex items-center gap-2 shrink-0">
             <button id="btn-delete-summary" type="button" onclick="deleteSelectedSummary()"
               class="hidden px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow cursor-pointer transition-all">
@@ -197,24 +142,18 @@
                 <th class="py-2.5 pl-3 pr-1 w-7 row-select-cb cell-nowrap"></th>
                 <th class="py-2.5 pl-3 pr-2 cell-nowrap">Period</th>
                 <th class="py-2.5 px-2.5 cell-nowrap">
-                  <button type="button" onclick="openIncomeListModal()"
-                    class="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 underline decoration-emerald-500/40 underline-offset-4 cursor-pointer cell-nowrap">
-                    <span>Total Income (৳)</span>
-                    <span class="text-[10px]">↗</span>
+                  <button type="button" onclick="openIncomeListModal()" class="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 underline decoration-emerald-500/40 underline-offset-4 cursor-pointer cell-nowrap">
+                    <span>Total Income (৳)</span><span class="text-[10px]">↗</span>
                   </button>
                 </th>
                 <th class="py-2.5 px-2.5 cell-nowrap">
-                  <button type="button" onclick="scrollToSection('sec-daily-expenses')"
-                    class="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300 underline decoration-rose-500/40 underline-offset-4 cursor-pointer cell-nowrap">
-                    <span>Total Expense (৳)</span>
-                    <span class="text-[10px]">↗</span>
+                  <button type="button" onclick="scrollToSection('sec-daily-expenses')" class="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300 underline decoration-rose-500/40 underline-offset-4 cursor-pointer cell-nowrap">
+                    <span>Total Expense (৳)</span><span class="text-[10px]">↗</span>
                   </button>
                 </th>
                 <th class="py-2.5 px-2.5 cell-nowrap">
-                  <button type="button" onclick="openInvestListModal()"
-                    class="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline decoration-sky-500/40 underline-offset-4 cursor-pointer cell-nowrap">
-                    <span>Total Invest (৳)</span>
-                    <span class="text-[10px]">↗</span>
+                  <button type="button" onclick="openInvestListModal()" class="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline decoration-sky-500/40 underline-offset-4 cursor-pointer cell-nowrap">
+                    <span>Total Invest (৳)</span><span class="text-[10px]">↗</span>
                   </button>
                 </th>
                 <th class="py-2.5 px-3 text-right cell-nowrap">Net Surplus (৳)</th>
@@ -225,15 +164,13 @@
         </div>
       </section>
 
-      <!-- 2. Loan & Credit Records Card -->
-      <section id="sec-loan-records"
-        class="bg-navy-900/95 border border-slate-800/90 rounded-2xl p-3.5 sm:p-5 shadow-xl space-y-4 transition-all">
+      <!-- 2. Loan & Credit Records -->
+      <section id="sec-loan-records" class="bg-navy-900/95 border border-slate-800/90 rounded-2xl p-3.5 sm:p-5 shadow-xl space-y-4 transition-all">
         <div class="flex flex-wrap items-center justify-between gap-2.5">
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center text-base shrink-0">💰</span>
             <h2 class="text-sm sm:text-base font-bold text-slate-100 leading-tight">Loan &amp; Credit Records</h2>
           </div>
-
           <button type="button" onclick="openLoanEntryModal()"
             class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-lg shadow-amber-400/20 transition-all cursor-pointer cell-nowrap">
             + New Entry
@@ -255,12 +192,9 @@
               </button>
               <span id="receivable-total-display" class="text-xs sm:text-sm font-bold text-emerald-400 cell-nowrap">Total Due: ৳ 0.00</span>
               <button type="button" onclick="exitFullscreenSection()" aria-label="Close Fullscreen"
-                class="fs-exit-btn hidden w-7 h-7 rounded-lg text-xs font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 flex items-center justify-center cursor-pointer">
-                ✕
-              </button>
+                class="fs-exit-btn hidden w-7 h-7 rounded-lg text-xs font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 flex items-center justify-center cursor-pointer">✕</button>
             </div>
           </div>
-
           <div class="scroll-region overflow-x-auto overflow-y-auto max-h-[180px] rounded-xl border border-slate-800/80 bg-navy-900/70">
             <table class="w-full min-w-[330px] sm:min-w-[620px] text-left">
               <thead class="sticky top-0 z-10 bg-navy-850 text-[11px] font-semibold text-slate-400 border-b border-slate-800">
@@ -294,12 +228,9 @@
               </button>
               <span id="payable-total-display" class="text-xs sm:text-sm font-bold text-rose-400 cell-nowrap">Total Due: ৳ 0.00</span>
               <button type="button" onclick="exitFullscreenSection()" aria-label="Close Fullscreen"
-                class="fs-exit-btn hidden w-7 h-7 rounded-lg text-xs font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 flex items-center justify-center cursor-pointer">
-                ✕
-              </button>
+                class="fs-exit-btn hidden w-7 h-7 rounded-lg text-xs font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 flex items-center justify-center cursor-pointer">✕</button>
             </div>
           </div>
-
           <div class="scroll-region overflow-x-auto overflow-y-auto max-h-[180px] rounded-xl border border-slate-800/80 bg-navy-900/70">
             <table class="w-full min-w-[330px] sm:min-w-[620px] text-left">
               <thead class="sticky top-0 z-10 bg-navy-850 text-[11px] font-semibold text-slate-400 border-b border-slate-800">
@@ -319,17 +250,14 @@
         </div>
       </section>
 
-      <!-- 3. Daily Expenses Log Card -->
+      <!-- 3. Daily Expenses Log -->
       <section id="sec-daily-expenses" data-expandable-section
         class="bg-navy-900/95 border border-slate-800/90 rounded-2xl p-3.5 sm:p-5 shadow-xl space-y-3.5 transition-all select-none">
         <div class="flex flex-wrap items-center justify-between gap-2.5">
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="w-8 h-8 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-300 flex items-center justify-center text-base shrink-0">🛒</span>
-            <h2 class="text-sm sm:text-base font-bold text-slate-100 leading-tight">
-              Daily Expenses Log (Auto Expense Sync)
-            </h2>
+            <h2 class="text-sm sm:text-base font-bold text-slate-100 leading-tight">Daily Expenses Log (Auto Expense Sync)</h2>
           </div>
-
           <div class="flex items-center gap-2 shrink-0">
             <button id="btn-delete-expenses" type="button" onclick="deleteSelectedExpenses()"
               class="hidden px-2.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow cursor-pointer transition-all">
@@ -340,12 +268,9 @@
               + New Expense Entry
             </button>
             <button type="button" onclick="exitFullscreenSection()" aria-label="Close Fullscreen"
-              class="fs-exit-btn hidden w-8 h-8 rounded-lg text-sm font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 flex items-center justify-center cursor-pointer">
-              ✕
-            </button>
+              class="fs-exit-btn hidden w-8 h-8 rounded-lg text-sm font-bold bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 flex items-center justify-center cursor-pointer">✕</button>
           </div>
         </div>
-
         <div class="scroll-region overflow-x-auto overflow-y-auto max-h-[200px] rounded-xl border border-slate-800/80 bg-navy-950/60">
           <table class="w-full min-w-[330px] sm:min-w-[500px] text-left">
             <thead class="sticky top-0 z-10 bg-navy-850 text-[11px] sm:text-xs font-semibold text-slate-400 border-b border-slate-800">
@@ -363,37 +288,26 @@
       </section>
     </main>
 
-    <!-- ==================== MY CHAT VIEW (HIDDEN) ==================== -->
-    <section id="view-chat" aria-hidden="true" class="hidden bg-navy-900/95 border border-slate-800/90 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div>
-          <h2 class="text-base font-bold text-slate-100">Ledger Notes &amp; Quick Log</h2>
-          <p class="text-xs text-slate-400">Keep quick financial notes or reminders alongside your ledger.</p>
-        </div>
-        <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold">Active</span>
-      </div>
-      <div id="chat-messages-list" class="space-y-2.5 max-h-[300px] overflow-y-auto pr-1"></div>
-      <form id="chat-note-form" onsubmit="handleChatSubmit(event)" class="flex gap-2 pt-1">
-        <input id="chat-note-input" type="text" maxlength="500" required placeholder="Write a note..."
-          class="flex-1 bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 outline-none" />
-        <button type="submit"
-          class="px-4 py-2.5 rounded-xl text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer transition-all">
-          Send
-        </button>
-      </form>
-    </section>
+    <!-- Hidden Chat View -->
+    <section id="view-chat" aria-hidden="true" class="hidden"></section>
 
-    <!-- ==================== CASH MEMO VIEW ==================== -->
+    <!-- Cash Memo View -->
     <section id="view-memo" class="hidden bg-navy-900/95 border border-slate-800/90 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
         <div>
           <h2 class="text-base font-bold text-slate-100">Cash Memo &amp; Ledger Summary</h2>
           <p class="text-xs text-slate-400">Synced securely with backend ledger.</p>
         </div>
-        <button type="button" onclick="syncLedgerWithRemote()"
-          class="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer transition-all">
-          Refresh Summary
-        </button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="exportCurrentLedgerMemo()"
+            class="px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer transition-all">
+            Download Memo
+          </button>
+          <button type="button" onclick="syncLedgerWithRemote()"
+            class="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer transition-all">
+            Refresh Summary
+          </button>
+        </div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div class="bg-navy-950/80 border border-slate-800 rounded-xl p-3.5">
@@ -414,84 +328,64 @@
         </div>
       </div>
     </section>
-
   </div>
 
-  <!-- ==================== DASHBOARD MODALS ==================== -->
-  <div id="modal-income-expense" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
+  <!-- Modals -->
+  <div id="modal-income-expense" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-3">
     <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-bold text-slate-100">+ New Income / Expense / Invest</h3>
-        <button type="button" onclick="closeModal('modal-income-expense')" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">✕</button>
+        <button type="button" onclick="closeModal('modal-income-expense')" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
       </div>
       <form id="form-income-expense" onsubmit="handleIncomeExpenseSubmit(event)" class="space-y-3.5">
         <div>
           <label for="ie-type" class="block text-xs font-semibold text-slate-300 mb-1">Entry Type</label>
-          <select id="ie-type" name="ie_type" onchange="setIEModalType(this.value)"
-            class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-100 outline-none cursor-pointer">
+          <select id="ie-type" name="ie_type" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-100 outline-none">
             <option value="income">Income</option>
             <option value="expense">Expense</option>
             <option value="invest">Invest</option>
           </select>
         </div>
-        <div id="income-list-radio-box" class="bg-navy-950/80 border border-emerald-500/25 rounded-xl p-2.5 flex items-center justify-between gap-2">
-          <label class="flex items-center gap-2 text-xs font-semibold text-emerald-300 cursor-pointer">
-            <input id="radio-view-income-list" type="radio" name="incomeViewRadio"
-              onchange="if (this.checked) { closeModal('modal-income-expense'); openIncomeListModal(); this.checked = false; }"
-              class="w-4 h-4 accent-emerald-400 cursor-pointer" />
-            <span>View Date-wise Total Income Entries List</span>
-          </label>
-          <span class="text-[11px] text-slate-400">List ↗</span>
-        </div>
-        <div id="invest-list-radio-box" class="bg-navy-950/80 border border-sky-500/25 rounded-xl p-2.5 flex items-center justify-between gap-2">
-          <label class="flex items-center gap-2 text-xs font-semibold text-sky-300 cursor-pointer">
-            <input id="radio-view-invest-list" type="radio" name="investViewRadio"
-              onchange="if (this.checked) { closeModal('modal-income-expense'); openInvestListModal(); this.checked = false; }"
-              class="w-4 h-4 accent-sky-400 cursor-pointer" />
-            <span>View Date-wise Total Invest Entries List</span>
-          </label>
-          <span class="text-[11px] text-slate-400">List ↗</span>
-        </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Date</label>
-            <input id="ie-date" type="date" required class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+            <input id="ie-date" type="date" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Amount (৳)</label>
-            <input id="ie-amount" type="number" step="0.01" min="0.01" max="100000000" required placeholder="0.00" class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+            <input id="ie-amount" type="number" step="0.01" min="0.01" max="100000000" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
           </div>
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-300 mb-1">Description</label>
-          <input id="ie-description" type="text" maxlength="200" required placeholder="e.g., Client Payment / Office Lunch / Fixed Deposit" class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+          <input id="ie-description" type="text" maxlength="200" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" onclick="closeModal('modal-income-expense')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer">Save Entry</button>
+          <button type="button" onclick="closeModal('modal-income-expense')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 cursor-pointer">Save Entry</button>
         </div>
       </form>
     </div>
   </div>
 
-  <div id="modal-loan-entry" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
+  <div id="modal-loan-entry" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-3">
     <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-bold text-slate-100">+ New Loan / Credit Entry</h3>
-        <button type="button" onclick="closeModal('modal-loan-entry')" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">✕</button>
+        <button type="button" onclick="closeModal('modal-loan-entry')" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
       </div>
       <form id="form-loan-entry" onsubmit="handleLoanEntrySubmit(event)" class="space-y-3.5">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Record Type</label>
-            <select id="loan-direction" onchange="updateLoanEntryHint()" class="w-full bg-navy-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none">
+            <select id="loan-direction" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none">
               <option value="receivable">Receivable</option>
               <option value="payable">Payable</option>
             </select>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Status</label>
-            <select id="loan-status" class="w-full bg-navy-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none">
+            <select id="loan-status" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none">
               <option value="Due">Due</option>
               <option value="Paid">Paid</option>
             </select>
@@ -499,147 +393,77 @@
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-300 mb-1">Description / Party Name</label>
-          <input id="loan-description" type="text" maxlength="160" required placeholder="e.g., Mayurganj Loan / Rahim" class="w-full bg-navy-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+          <input id="loan-description" type="text" maxlength="160" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Amount (৳)</label>
-            <input id="loan-amount" type="number" step="0.01" min="0.01" max="100000000" required placeholder="0.00" class="w-full bg-navy-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+            <input id="loan-amount" type="number" step="0.01" min="0.01" max="100000000" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
           </div>
           <div>
-            <label id="loan-date-label" class="block text-xs font-semibold text-slate-300 mb-1">Receivable Date</label>
-            <input id="loan-date" type="date" required class="w-full bg-navy-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+            <label id="loan-date-label" class="block text-xs font-semibold text-slate-300 mb-1">Entry Date</label>
+            <input id="loan-date" type="date" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
           </div>
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" onclick="closeModal('modal-loan-entry')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer">Save Entry</button>
+          <button type="button" onclick="closeModal('modal-loan-entry')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-amber-400 text-slate-950 cursor-pointer">Save Entry</button>
         </div>
       </form>
     </div>
   </div>
 
-  <div id="modal-receivable-settle" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
-    <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-bold text-emerald-400">Receive Due Amount</h3>
-        <button type="button" onclick="closeModal('modal-receivable-settle')" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">✕</button>
-      </div>
-      <form id="form-receivable-settle" onsubmit="handleReceivableSettleSubmit(event)" class="space-y-3.5">
-        <input id="rec-settle-id" type="hidden" />
-        <div class="bg-navy-950/90 border border-slate-800 rounded-xl p-3 text-xs space-y-1">
-          <div class="flex justify-between"><span class="text-slate-400">Description:</span><span id="rec-settle-desc" class="font-bold text-slate-100"></span></div>
-          <div class="flex justify-between"><span class="text-slate-400">Principal Amount:</span><span id="rec-settle-principal" class="font-bold text-emerald-400"></span></div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Receive Date</label>
-            <input id="rec-settle-date" type="date" required class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Extra Amount (৳)</label>
-            <input id="rec-settle-extra" type="number" step="0.01" min="0" max="100000000" value="0" class="w-full bg-navy-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
-          </div>
-        </div>
-        <div class="flex justify-end gap-2 pt-1">
-          <button type="button" onclick="closeModal('modal-receivable-settle')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer">Confirm</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <div id="modal-payable-settle" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
-    <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-bold text-rose-400">Payable Due Payment</h3>
-        <button type="button" onclick="closeModal('modal-payable-settle')" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">✕</button>
-      </div>
-      <form id="form-payable-settle" onsubmit="handlePayableSettleSubmit(event)" class="space-y-3.5">
-        <input id="pay-settle-id" type="hidden" />
-        <div class="bg-navy-950/90 border border-slate-800 rounded-xl p-3 text-xs space-y-1">
-          <div class="flex justify-between"><span class="text-slate-400">Description:</span><span id="pay-settle-desc" class="font-bold text-slate-100"></span></div>
-          <div class="flex justify-between"><span class="text-slate-400">Principal Amount:</span><span id="pay-settle-principal" class="font-bold text-rose-400"></span></div>
-          <div class="flex justify-between"><span class="text-slate-400">Source:</span><span id="pay-settle-source" class="font-semibold text-slate-300"></span></div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Payment Date</label>
-            <input id="pay-settle-date" type="date" required class="w-full bg-navy-950 border border-slate-700 focus:border-rose-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Extra Amount (৳)</label>
-            <input id="pay-settle-extra" type="number" step="0.01" min="0" max="100000000" value="0" class="w-full bg-navy-950 border border-slate-700 focus:border-rose-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
-          </div>
-        </div>
-        <div class="flex justify-end gap-2 pt-1">
-          <button type="button" onclick="closeModal('modal-payable-settle')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-500 hover:bg-rose-400 text-white cursor-pointer">Confirm</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <div id="modal-daily-expense" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
+  <div id="modal-daily-expense" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-3">
     <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-bold text-violet-300">+ Daily Expense Entry</h3>
-        <button type="button" onclick="closeModal('modal-daily-expense')" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">✕</button>
+        <button type="button" onclick="closeModal('modal-daily-expense')" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
       </div>
       <form id="form-daily-expense" onsubmit="handleDailyExpenseSubmit(event)" class="space-y-3.5">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Date</label>
-            <input id="dexp-date" type="date" required class="w-full bg-navy-950 border border-slate-700 focus:border-violet-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+            <input id="dexp-date" type="date" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Amount (৳)</label>
-            <input id="dexp-amount" type="number" step="0.01" min="0.01" max="100000000" required placeholder="0.00" class="w-full bg-navy-950 border border-slate-700 focus:border-violet-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+            <input id="dexp-amount" type="number" step="0.01" min="0.01" max="100000000" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
           </div>
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-300 mb-1">Description</label>
-          <input id="dexp-description" type="text" maxlength="200" required placeholder="e.g., Transport / Grocery / Bill" class="w-full bg-navy-950 border border-slate-700 focus:border-violet-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
+          <input id="dexp-description" type="text" maxlength="200" required class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none" />
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-300 mb-1">Status</label>
-          <select id="dexp-status" class="w-full bg-navy-950 border border-slate-700 focus:border-violet-500 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none">
+          <select id="dexp-status" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 outline-none">
             <option value="Paid">Paid</option>
             <option value="Due">Due</option>
           </select>
         </div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" onclick="closeModal('modal-daily-expense')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-violet-600 hover:bg-violet-500 text-white cursor-pointer">Save Expense</button>
+          <button type="button" onclick="closeModal('modal-daily-expense')" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-violet-600 text-white cursor-pointer">Save Expense</button>
         </div>
       </form>
     </div>
   </div>
 
-  <div id="modal-income-list" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
+  <div id="modal-income-list" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-3">
     <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-2xl p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
       <div class="flex items-center justify-between gap-2">
-        <div>
-          <h3 class="text-base font-bold text-emerald-400">All Total Income Entries (Date-wise)</h3>
-          <p class="text-[11px] text-slate-400">Select rows with checkbox to delete from ledger</p>
-        </div>
+        <h3 class="text-base font-bold text-emerald-400">All Total Income Entries (Date-wise)</h3>
         <div class="flex items-center gap-2">
-          <button id="btn-delete-incomes" type="button" onclick="deleteSelectedIncomes()"
-            class="hidden px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow cursor-pointer transition-all">
+          <button id="btn-delete-incomes" type="button" onclick="deleteSelectedIncomes()" class="hidden px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 text-white cursor-pointer">
             Delete (<span id="count-del-incomes">0</span>)
           </button>
-          <button type="button" onclick="closeModal('modal-income-list')" class="text-slate-400 hover:text-white text-lg leading-none px-2 py-1 cursor-pointer">✕</button>
+          <button type="button" onclick="closeModal('modal-income-list')" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
         </div>
       </div>
       <div class="overflow-x-auto overflow-y-auto flex-1 rounded-xl border border-slate-800 bg-navy-950/70">
         <table class="w-full min-w-[460px] text-left">
-          <thead class="sticky top-0 z-10 bg-navy-850 text-[11px] sm:text-xs font-semibold text-slate-400 border-b border-slate-800">
-            <tr>
-              <th class="py-2.5 pl-3 pr-1 w-7 cell-nowrap"></th>
-              <th class="py-2.5 px-2.5 cell-nowrap">Date</th>
-              <th class="py-2.5 px-2.5 cell-nowrap">Description</th>
-              <th class="py-2.5 pl-2.5 pr-3 text-right cell-nowrap">Amount (৳)</th>
-            </tr>
+          <thead class="sticky top-0 bg-navy-850 text-xs text-slate-400 border-b border-slate-800">
+            <tr><th class="py-2.5 pl-3 pr-1 w-7"></th><th class="py-2.5 px-2.5">Date</th><th class="py-2.5 px-2.5">Description</th><th class="py-2.5 pl-2.5 pr-3 text-right">Amount (৳)</th></tr>
           </thead>
           <tbody id="income-list-modal-body" class="divide-y divide-slate-800/60 text-xs sm:text-sm"></tbody>
         </table>
@@ -647,31 +471,21 @@
     </div>
   </div>
 
-  <!-- All Total Invest Entries Modal -->
-  <div id="modal-invest-list" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-3">
+  <div id="modal-invest-list" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-3">
     <div class="bg-navy-900 border border-slate-700/90 rounded-2xl w-full max-w-2xl p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
       <div class="flex items-center justify-between gap-2">
-        <div>
-          <h3 class="text-base font-bold text-sky-400">All Total Invest Entries (Date-wise)</h3>
-          <p class="text-[11px] text-slate-400">Select rows with checkbox to delete from ledger</p>
-        </div>
+        <h3 class="text-base font-bold text-sky-400">All Total Invest Entries (Date-wise)</h3>
         <div class="flex items-center gap-2">
-          <button id="btn-delete-invests" type="button" onclick="deleteSelectedInvests()"
-            class="hidden px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow cursor-pointer transition-all">
+          <button id="btn-delete-invests" type="button" onclick="deleteSelectedInvests()" class="hidden px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 text-white cursor-pointer">
             Delete (<span id="count-del-invests">0</span>)
           </button>
-          <button type="button" onclick="closeModal('modal-invest-list')" class="text-slate-400 hover:text-white text-lg leading-none px-2 py-1 cursor-pointer">✕</button>
+          <button type="button" onclick="closeModal('modal-invest-list')" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
         </div>
       </div>
       <div class="overflow-x-auto overflow-y-auto flex-1 rounded-xl border border-slate-800 bg-navy-950/70">
         <table class="w-full min-w-[460px] text-left">
-          <thead class="sticky top-0 z-10 bg-navy-850 text-[11px] sm:text-xs font-semibold text-slate-400 border-b border-slate-800">
-            <tr>
-              <th class="py-2.5 pl-3 pr-1 w-7 cell-nowrap"></th>
-              <th class="py-2.5 px-2.5 cell-nowrap">Date</th>
-              <th class="py-2.5 px-2.5 cell-nowrap">Description</th>
-              <th class="py-2.5 pl-2.5 pr-3 text-right cell-nowrap">Amount (৳)</th>
-            </tr>
+          <thead class="sticky top-0 bg-navy-850 text-xs text-slate-400 border-b border-slate-800">
+            <tr><th class="py-2.5 pl-3 pr-1 w-7"></th><th class="py-2.5 px-2.5">Date</th><th class="py-2.5 px-2.5">Description</th><th class="py-2.5 pl-2.5 pr-3 text-right">Amount (৳)</th></tr>
           </thead>
           <tbody id="invest-list-modal-body" class="divide-y divide-slate-800/60 text-xs sm:text-sm"></tbody>
         </table>
@@ -679,56 +493,330 @@
     </div>
   </div>
 
-  <!-- Child Iframe Bridge (Same-Origin & Source Protected) -->
   <script>
-    (function initChildIframeBridge() {
+    (function initDashboardCore() {
       const CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
       const TRUSTED_ORIGIN = window.location.origin;
       const isEmbedded = window.self !== window.top;
-
       if (isEmbedded) document.body.classList.add('in-iframe');
 
-      function sanitizeSafeId(raw) {
-        if (typeof raw !== 'string') return '';
-        return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+      window.ACTIVE_COMPOSITE_USER_ID = '';
+      window.GLOBAL_COMPANY_ID = '101';
+      window.ledgerData = { summaries: [], incomes: [], expenses: [], invests: [], receivables: [], payables: [] };
+
+      function sanitizeId(raw) {
+        return String(raw || '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
+      }
+      function esc(str) {
+        return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+      function money(num) {
+        return '৳ ' + Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      function showToast(msg, tone = 'info') {
+        const host = document.getElementById('toast-container');
+        if (!host) return;
+        const el = document.createElement('div');
+        const cls = tone === 'error' ? 'bg-rose-950 border-rose-500/60 text-rose-200'
+          : tone === 'success' ? 'bg-emerald-950 border-emerald-500/60 text-emerald-200'
+          : 'bg-slate-900 border-slate-700 text-slate-100';
+        el.className = `border rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xl ${cls}`;
+        el.textContent = String(msg || '');
+        host.appendChild(el);
+        setTimeout(() => el.remove(), 3200);
       }
 
-      function getInitialCompositeUserId() {
-        const params = new URLSearchParams(window.location.search);
-        return sanitizeSafeId((params.get('composite_user_id') || window.ACTIVE_COMPOSITE_USER_ID || '').trim());
-      }
-
-      window.ACTIVE_COMPOSITE_USER_ID = getInitialCompositeUserId();
-
-      function applyCompositeUserScope(userId) {
-        const cleanId = sanitizeSafeId(String(userId || '').trim());
-        if (!cleanId) return;
-        window.ACTIVE_COMPOSITE_USER_ID = cleanId;
-        if (typeof window.onCompositeUserChanged === 'function') {
-          window.onCompositeUserChanged(window.ACTIVE_COMPOSITE_USER_ID);
+      function getToken() {
+        for (const k of ['SIGMA_SESSION_TOKEN', 'sigmaphd_session_token', 'sigma_session_token']) {
+          const v = sessionStorage.getItem(k) || localStorage.getItem(k);
+          if (v) return v.trim();
         }
+        return '';
       }
 
-      function emitHeightToParent() {
+      window.callBackendApi = async function (action, payload = {}) {
+        const token = getToken();
+        const key = `dash_${action}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const headers = { 'Content-Type': 'application/json', 'X-Idempotency-Key': key };
+        if (token) headers.Authorization = `Bearer ${token}`;
+
+        const res = await fetch('/api/root-proxy', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            action,
+            company_id: window.GLOBAL_COMPANY_ID || '101',
+            session_token: token || undefined,
+            payload: { composite_user_id: window.ACTIVE_COMPOSITE_USER_ID || '', ...payload }
+          })
+        });
+        return res.json().catch(() => ({ success: false, message: 'Invalid JSON response' }));
+      };
+
+      window.openModal = (id) => { const m = document.getElementById(id); m?.classList.remove('hidden'); m?.classList.add('flex'); };
+      window.closeModal = (id) => { const m = document.getElementById(id); m?.classList.add('hidden'); m?.classList.remove('flex'); };
+      window.openIncomeExpenseModal = (type = 'income') => {
+        const sel = document.getElementById('ie-type');
+        if (sel) sel.value = type;
+        const d = document.getElementById('ie-date');
+        if (d && !d.value) d.value = new Date().toISOString().slice(0, 10);
+        window.openModal('modal-income-expense');
+      };
+      window.openLoanEntryModal = () => {
+        const d = document.getElementById('loan-date');
+        if (d && !d.value) d.value = new Date().toISOString().slice(0, 10);
+        window.openModal('modal-loan-entry');
+      };
+      window.openDailyExpenseModal = () => {
+        const d = document.getElementById('dexp-date');
+        if (d && !d.value) d.value = new Date().toISOString().slice(0, 10);
+        window.openModal('modal-daily-expense');
+      };
+      window.scrollToSection = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+      window.switchTopTab = function (tabName) {
+        const target = String(tabName || 'dashboard').toLowerCase() === 'chat' ? 'dashboard' : tabName;
+        document.getElementById('view-dashboard')?.classList.toggle('hidden', target !== 'dashboard');
+        document.getElementById('view-memo')?.classList.toggle('hidden', target !== 'memo');
+        document.getElementById('view-chat')?.classList.add('hidden');
+
+        const btnDash = document.getElementById('tab-btn-dashboard');
+        const btnMemo = document.getElementById('tab-btn-memo');
+        if (btnDash) btnDash.className = target === 'dashboard'
+          ? 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 shadow-md cursor-pointer'
+          : 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold bg-navy-850 text-slate-200 border border-slate-800/70 cursor-pointer';
+        if (btnMemo) btnMemo.className = target === 'memo'
+          ? 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 shadow-md cursor-pointer flex items-center justify-center gap-1.5'
+          : 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold bg-navy-850 text-slate-200 border border-slate-800/70 cursor-pointer flex items-center justify-center gap-1.5';
+      };
+
+      function renderLedger() {
+        const d = window.ledgerData;
+        const sumBody = document.getElementById('monthly-summary-body');
+        if (sumBody) {
+          sumBody.innerHTML = d.summaries.length ? d.summaries.map((s) => {
+            const inc = Number(s.total_income || 0), exp = Number(s.total_expense || 0), inv = Number(s.total_invest || 0);
+            const sur = inc - exp - inv;
+            return `<tr data-period="${esc(s.period)}"><td class="py-2.5 pl-3 pr-2 font-mono cell-nowrap">${esc(s.period)}</td><td class="py-2.5 px-2.5 text-emerald-400 font-mono cell-nowrap">${money(inc)}</td><td class="py-2.5 px-2.5 text-rose-400 font-mono cell-nowrap">${money(exp)}</td><td class="py-2.5 px-2.5 text-sky-400 font-mono cell-nowrap">${money(inv)}</td><td class="py-2.5 px-3 text-right font-bold font-mono cell-nowrap">${money(sur)}</td></tr>`;
+          }).join('') : `<tr><td colspan="5" class="py-5 text-center text-slate-400">No summary records yet.</td></tr>`;
+        }
+
+        const renderLoan = (rows, bodyId, totalId, badgeId, cat) => {
+          const body = document.getElementById(bodyId);
+          const totalEl = document.getElementById(totalId);
+          const badgeEl = document.getElementById(badgeId);
+          let dueSum = 0, dueCount = 0;
+          rows.forEach((r) => {
+            const st = String(r.status || r.loan_records_status || 'Due');
+            if (st.toLowerCase() === 'due') { dueSum += Number(r.amount ?? r.loan_records_amount ?? 0); dueCount += 1; }
+          });
+          if (totalEl) totalEl.textContent = `Total Due: ${money(dueSum)}`;
+          if (badgeEl) badgeEl.textContent = dueCount ? `${dueCount} Due` : 'All Settled';
+          if (body) {
+            body.innerHTML = rows.length ? rows.map((r) => {
+              const id = r.id ?? '';
+              const desc = r.description ?? r.loan_records_description ?? '-';
+              const amt = Number(r.amount ?? r.loan_records_amount ?? 0);
+              const dt = r.loan_records_entry_date || '-';
+              const sdt = r.loan_records_settled_date || '-';
+              const ext = Number(r.loan_records_extra_amount || 0);
+              const st = String(r.status ?? r.loan_records_status ?? 'Due');
+              return `<tr data-id="${esc(id)}" data-cat="${cat}"><td class="py-2 px-2 cell-desc">${esc(desc)}</td><td class="py-2 px-2 font-mono cell-nowrap">${money(amt)}</td><td class="py-2 px-2 hidden sm:table-cell font-mono cell-nowrap">${esc(dt)}</td><td class="py-2 px-2 hidden sm:table-cell font-mono cell-nowrap">${esc(sdt)}</td><td class="py-2 px-2 hidden sm:table-cell font-mono cell-nowrap">${money(ext)}</td><td class="py-2 pl-2 pr-2.5 text-right cell-nowrap"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${st.toLowerCase() === 'paid' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}">${esc(st)}</span></td></tr>`;
+            }).join('') : `<tr><td colspan="6" class="py-4 text-center text-slate-400">No ${cat} records.</td></tr>`;
+          }
+        };
+
+        renderLoan(d.receivables, 'receivable-list-body', 'receivable-total-display', 'receivable-due-count-badge', 'receivable');
+        renderLoan(d.payables, 'payable-list-body', 'payable-total-display', 'payable-due-count-badge', 'payable');
+
+        const expBody = document.getElementById('daily-expenses-body');
+        if (expBody) {
+          expBody.innerHTML = d.expenses.length ? d.expenses.map((e) => {
+            const id = e.id ?? '';
+            const dt = e.date ?? e.income_expense_date ?? '-';
+            const desc = e.description ?? e.income_expense_description ?? '-';
+            const amt = Number(e.amount ?? e.income_expense_amount ?? 0);
+            const st = String(e.status ?? e.income_expense_status ?? 'Paid');
+            return `<tr data-id="${esc(id)}"><td class="py-2.5 px-2 hidden sm:table-cell font-mono cell-nowrap">${esc(dt)}</td><td class="py-2.5 px-2 cell-desc">${esc(desc)}</td><td class="py-2.5 px-2 font-mono text-rose-400 cell-nowrap">${money(amt)}</td><td class="py-2.5 pl-2 pr-2.5 text-right cell-nowrap">${esc(st)}</td></tr>`;
+          }).join('') : `<tr><td colspan="4" class="py-5 text-center text-slate-400">No expense entries.</td></tr>`;
+        }
+
+        const totalInc = d.incomes.reduce((a, b) => a + Number(b.amount ?? b.income_expense_amount ?? 0), 0);
+        const totalExp = d.expenses.reduce((a, b) => a + Number(b.amount ?? b.income_expense_amount ?? 0), 0);
+        const totalInv = d.invests.reduce((a, b) => a + Number(b.amount ?? b.income_expense_amount ?? 0), 0);
+        document.getElementById('memo-total-income').textContent = money(totalInc);
+        document.getElementById('memo-total-expense').textContent = money(totalExp);
+        document.getElementById('memo-total-invest').textContent = money(totalInv);
+        document.getElementById('memo-net-surplus').textContent = money(totalInc - totalExp - totalInv);
+      }
+
+      window.loadAllDatabaseRecords = async function () {
+        const res = await window.callBackendApi('get_ledger_snapshot', { composite_user_id: window.ACTIVE_COMPOSITE_USER_ID });
+        if (res && res.success !== false) {
+          window.ledgerData = {
+            summaries: Array.isArray(res.summaries) ? res.summaries : [],
+            incomes: Array.isArray(res.incomes) ? res.incomes : [],
+            expenses: Array.isArray(res.expenses) ? res.expenses : [],
+            invests: Array.isArray(res.invests) ? res.invests : [],
+            receivables: Array.isArray(res.receivables) ? res.receivables : [],
+            payables: Array.isArray(res.payables) ? res.payables : []
+          };
+          renderLedger();
+        }
+      };
+
+      window.handleIncomeExpenseSubmit = async function (e) {
+        e.preventDefault();
+        const type = document.getElementById('ie-type').value;
+        const date = document.getElementById('ie-date').value;
+        const amount = Number(document.getElementById('ie-amount').value);
+        const description = document.getElementById('ie-description').value.trim();
+        const res = await window.callBackendApi('create_income_expense', {
+          income_expense_type: type,
+          income_expense_date: date,
+          date,
+          income_expense_amount: amount,
+          amount,
+          income_expense_description: description,
+          description
+        });
+        if (res?.success !== false) {
+          window.closeModal('modal-income-expense');
+          e.target.reset();
+          showToast('Entry saved.', 'success');
+          await window.loadAllDatabaseRecords();
+        } else showToast(res?.message || 'Save failed.', 'error');
+      };
+
+      window.handleLoanEntrySubmit = async function (e) {
+        e.preventDefault();
+        const direction = document.getElementById('loan-direction').value;
+        const status = document.getElementById('loan-status').value;
+        const description = document.getElementById('loan-description').value.trim();
+        const amount = Number(document.getElementById('loan-amount').value);
+        const entryDate = document.getElementById('loan-date').value;
+        const res = await window.callBackendApi('create_loan_record', {
+          loan_records_direction: direction,
+          loan_records_status: status,
+          status,
+          loan_records_description: description,
+          description,
+          loan_records_amount: amount,
+          amount,
+          loan_records_entry_date: entryDate
+        });
+        if (res?.success !== false) {
+          window.closeModal('modal-loan-entry');
+          e.target.reset();
+          showToast('Loan entry saved.', 'success');
+          await window.loadAllDatabaseRecords();
+        } else showToast(res?.message || 'Save failed.', 'error');
+      };
+
+      window.handleDailyExpenseSubmit = async function (e) {
+        e.preventDefault();
+        const date = document.getElementById('dexp-date').value;
+        const amount = Number(document.getElementById('dexp-amount').value);
+        const description = document.getElementById('dexp-description').value.trim();
+        const status = document.getElementById('dexp-status').value;
+        const res = await window.callBackendApi('create_income_expense', {
+          income_expense_type: 'expense',
+          income_expense_date: date,
+          date,
+          income_expense_amount: amount,
+          amount,
+          income_expense_description: description,
+          description,
+          income_expense_status: status
+        });
+        if (res?.success !== false) {
+          window.closeModal('modal-daily-expense');
+          e.target.reset();
+          showToast('Expense saved.', 'success');
+          await window.loadAllDatabaseRecords();
+        } else showToast(res?.message || 'Save failed.', 'error');
+      };
+
+      window.openIncomeListModal = function () {
+        const tbody = document.getElementById('income-list-modal-body');
+        const rows = window.ledgerData.incomes || [];
+        tbody.innerHTML = rows.length ? rows.map((r) => `<tr><td class="py-2 pl-3 pr-1"><input type="checkbox" class="inc-cb accent-rose-500" value="${esc(r.id)}" onchange="toggleDel('btn-delete-incomes','count-del-incomes','.inc-cb')"></td><td class="py-2 px-2.5 font-mono">${esc(r.date ?? r.income_expense_date ?? '-')}</td><td class="py-2 px-2.5">${esc(r.description ?? r.income_expense_description ?? '-')}</td><td class="py-2 pl-2.5 pr-3 text-right font-mono text-emerald-400">${money(r.amount ?? r.income_expense_amount ?? 0)}</td></tr>`).join('')
+          : `<tr><td colspan="4" class="py-5 text-center text-slate-400">No income entries.</td></tr>`;
+        window.openModal('modal-income-list');
+      };
+
+      window.openInvestListModal = function () {
+        const tbody = document.getElementById('invest-list-modal-body');
+        const rows = window.ledgerData.invests || [];
+        tbody.innerHTML = rows.length ? rows.map((r) => `<tr><td class="py-2 pl-3 pr-1"><input type="checkbox" class="inv-cb accent-rose-500" value="${esc(r.id)}" onchange="toggleDel('btn-delete-invests','count-del-invests','.inv-cb')"></td><td class="py-2 px-2.5 font-mono">${esc(r.date ?? r.income_expense_date ?? '-')}</td><td class="py-2 px-2.5">${esc(r.description ?? r.income_expense_description ?? '-')}</td><td class="py-2 pl-2.5 pr-3 text-right font-mono text-sky-400">${money(r.amount ?? r.income_expense_amount ?? 0)}</td></tr>`).join('')
+          : `<tr><td colspan="4" class="py-5 text-center text-slate-400">No invest entries.</td></tr>`;
+        window.openModal('modal-invest-list');
+      };
+
+      window.toggleDel = (btnId, countId, sel) => {
+        const c = document.querySelectorAll(`${sel}:checked`).length;
+        document.getElementById(countId).textContent = String(c);
+        document.getElementById(btnId).classList.toggle('hidden', c === 0);
+      };
+
+      window.deleteSelectedIncomes = async () => {
+        const ids = Array.from(document.querySelectorAll('.inc-cb:checked')).map((x) => x.value);
+        if (!ids.length) return;
+        await window.callBackendApi('delete_income_expense', { ids });
+        await window.loadAllDatabaseRecords();
+        window.openIncomeListModal();
+      };
+
+      window.deleteSelectedInvests = async () => {
+        const ids = Array.from(document.querySelectorAll('.inv-cb:checked')).map((x) => x.value);
+        if (!ids.length) return;
+        await window.callBackendApi('delete_income_expense', { ids });
+        await window.loadAllDatabaseRecords();
+        window.openInvestListModal();
+      };
+
+      window.deleteSelectedSummary = async () => {
+        const periods = Array.from(document.querySelectorAll('.summary-row-cb:checked')).map((x) => x.value);
+        if (!periods.length) return;
+        await window.callBackendApi('delete_monthly_summary', { periods });
+        await window.loadAllDatabaseRecords();
+      };
+
+      window.exportCurrentLedgerMemo = function () {
+        const now = new Date();
+        const memoNo = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-SIGMAPHD-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+        const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(memoNo)}</title></head><body style="font-family:sans-serif;padding:24px;"><h2>Cash Memo: ${esc(memoNo)}</h2><p>Composite User: ${esc(window.ACTIVE_COMPOSITE_USER_ID || '-')}</p><p>Income: ${esc(document.getElementById('memo-total-income').textContent)}</p><p>Expense: ${esc(document.getElementById('memo-total-expense').textContent)}</p><p>Invest: ${esc(document.getElementById('memo-total-invest').textContent)}</p><p>Net Surplus: ${esc(document.getElementById('memo-net-surplus').textContent)}</p></body></html>`;
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${memoNo}.html`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1200);
+      };
+
+      function emitHeight() {
         if (!isEmbedded || !window.parent) return;
         const shell = document.getElementById('dashboard-app-shell');
-        const height = shell ? shell.scrollHeight + 24 : document.documentElement.scrollHeight;
-        window.parent.postMessage({
-          channel: CHANNEL,
-          type: 'FRAME_HEIGHT',
-          compositeUserId: window.ACTIVE_COMPOSITE_USER_ID,
-          height
-        }, TRUSTED_ORIGIN);
+        window.parent.postMessage({ channel: CHANNEL, type: 'FRAME_HEIGHT', height: shell ? shell.scrollHeight + 20 : 760 }, TRUSTED_ORIGIN);
       }
 
-      window.bridgeNotifyParent = function bridgeNotifyParent(type, payload = {}) {
-        if (!isEmbedded || !window.parent) return;
-        window.parent.postMessage({
-          channel: CHANNEL,
-          type,
-          compositeUserId: window.ACTIVE_COMPOSITE_USER_ID,
-          ...payload
-        }, TRUSTED_ORIGIN);
+      window.exitFullscreenSection = () => {
+        document.querySelectorAll('.section-fullscreen').forEach((s) => {
+          s.classList.remove('section-fullscreen');
+          s.querySelectorAll('.fs-exit-btn').forEach((b) => b.classList.add('hidden'));
+        });
+        emitHeight();
+      };
+
+      window.syncLedgerWithRemote = async () => {
+        const badge = document.getElementById('sync-status-badge');
+        if (badge) badge.textContent = 'Syncing...';
+        try { await window.loadAllDatabaseRecords(); if (badge) badge.textContent = 'Synced'; }
+        catch (_) { if (badge) badge.textContent = 'Bridge Ready'; }
+        emitHeight();
       };
 
       window.addEventListener('message', (event) => {
@@ -736,423 +824,39 @@
         if (isEmbedded && event.source !== window.parent) return;
         const data = event.data;
         if (!data || data.channel !== CHANNEL) return;
-
         if (data.type === 'SET_USER_SCOPE') {
-          const nextId = (data.payload && data.payload.composite_user_id) || data.compositeUserId;
-          applyCompositeUserScope(nextId);
-          emitHeightToParent();
-        } else if (data.type === 'SWITCH_TAB' && data.payload?.tab) {
-          const targetTab = data.payload.tab === 'chat' ? 'dashboard' : data.payload.tab;
-          if (typeof window.switchTopTab === 'function') window.switchTopTab(targetTab);
-          emitHeightToParent();
+          const cid = sanitizeId(data.payload?.composite_user_id || data.compositeUserId || '');
+          if (cid) { window.ACTIVE_COMPOSITE_USER_ID = cid; window.syncLedgerWithRemote(); }
+        } else if (data.type === 'SWITCH_TAB') {
+          window.switchTopTab(data.payload?.tab || 'dashboard');
         } else if (data.type === 'REQUEST_HEIGHT') {
-          emitHeightToParent();
+          emitHeight();
         }
+      });
+
+      document.querySelectorAll('[data-expandable-section]').forEach((sec) => {
+        sec.addEventListener('dblclick', (e) => {
+          if (e.target.closest('button, input, select, textarea, a, label')) return;
+          const isFs = sec.classList.contains('section-fullscreen');
+          window.exitFullscreenSection();
+          if (!isFs) {
+            sec.classList.add('section-fullscreen');
+            sec.querySelectorAll('.fs-exit-btn').forEach((b) => b.classList.remove('hidden'));
+          }
+        });
       });
 
       window.addEventListener('load', () => {
-        if (window.ACTIVE_COMPOSITE_USER_ID) applyCompositeUserScope(window.ACTIVE_COMPOSITE_USER_ID);
         if (isEmbedded && window.parent) {
           window.parent.postMessage({ channel: CHANNEL, type: 'REQUEST_USER_SCOPE' }, TRUSTED_ORIGIN);
         }
-        emitHeightToParent();
+        emitHeight();
       });
-
       if (typeof ResizeObserver !== 'undefined') {
         const shell = document.getElementById('dashboard-app-shell');
-        if (shell) new ResizeObserver(() => emitHeightToParent()).observe(shell);
+        if (shell) new ResizeObserver(emitHeight).observe(shell);
       }
     })();
-  </script>
-
-  <script src="./script.js"></script>
-
-  <!-- Tab Guard, Memo Number & Device Download Helpers, Table Layout & Fullscreen -->
-  <script>
-    (function guardHiddenChatTab() {
-      const originalSwitchTab = window.switchTopTab;
-      window.switchTopTab = function guardedSwitchTopTab(tabName) {
-        const safeTab = String(tabName || 'dashboard').toLowerCase() === 'chat' ? 'dashboard' : tabName;
-        const chatSec = document.getElementById('view-chat');
-        if (chatSec) chatSec.classList.add('hidden');
-        if (typeof originalSwitchTab === 'function') {
-          return originalSwitchTab.call(this, safeTab);
-        }
-      };
-    })();
-
-    window.formatCompanySlug = function formatCompanySlug(companyName) {
-      const clean = String(companyName || 'SIGMAPHD')
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '');
-      return clean || 'SIGMAPHD';
-    };
-
-    window.generateDateTimeMemoNumber = function generateDateTimeMemoNumber(companyName = 'SIGMAPHD', memoDateStr = '') {
-      const company = window.formatCompanySlug(companyName);
-      let dateSource = new Date();
-      if (memoDateStr) {
-        const parsed = new Date(memoDateStr);
-        if (!Number.isNaN(parsed.getTime())) dateSource = parsed;
-      }
-      const yyyy = String(dateSource.getFullYear());
-      const mm = String(dateSource.getMonth() + 1).padStart(2, '0');
-      const dd = String(dateSource.getDate()).padStart(2, '0');
-
-      const now = new Date();
-      const hh = String(now.getHours()).padStart(2, '0');
-      const min = String(now.getMinutes()).padStart(2, '0');
-
-      return `${yyyy}${mm}${dd}-${company}-${hh}${min}`;
-    };
-
-    window.downloadCashMemoToDevice = function downloadCashMemoToDevice(memoData = {}) {
-      const memoNo = memoData.memoNo || window.generateDateTimeMemoNumber(memoData.companyName || 'SIGMAPHD', memoData.date);
-      const safeFileBase = String(memoNo).replace(/[^a-zA-Z0-9_-]+/g, '-');
-      const fileName = `${safeFileBase}.html`;
-
-      const rowsHtml = (memoData.items || []).map((item) => `
-        <tr>
-          <td style="padding:8px;border:1px solid #cbd5e1;">${escapeHtmlFallback(item.name)}</td>
-          <td style="padding:8px;border:1px solid #cbd5e1;text-align:right;">${Number(item.qty || 0)}</td>
-          <td style="padding:8px;border:1px solid #cbd5e1;text-align:right;">৳ ${Number(item.rate || 0).toFixed(2)}</td>
-          <td style="padding:8px;border:1px solid #cbd5e1;text-align:right;">৳ ${Number(item.total || 0).toFixed(2)}</td>
-        </tr>
-      `).join('');
-
-      const htmlContent = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <title>Cash Memo - ${escapeHtmlFallback(memoNo)}</title>
-  <style>
-    body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; }
-    h1 { margin: 0 0 4px; font-size: 22px; }
-    .meta { margin: 14px 0; font-size: 14px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
-    .total { margin-top: 16px; text-align: right; font-size: 18px; font-weight: bold; }
-    @media print { button { display: none; } }
-  </style>
-</head>
-<body>
-  <h1>${escapeHtmlFallback(memoData.companyName || 'Sigma PhD™')}</h1>
-  <div>CASH MEMO — <strong>${escapeHtmlFallback(memoNo)}</strong></div>
-  <div class="meta">
-    <div><strong>Customer:</strong> ${escapeHtmlFallback(memoData.customer || '-')}</div>
-    <div><strong>Mobile:</strong> ${escapeHtmlFallback(memoData.mobile || '-')}</div>
-    <div><strong>Date:</strong> ${escapeHtmlFallback(memoData.date || '-')}</div>
-  </div>
-  <table>
-    <thead>
-      <tr>
-        <th style="padding:8px;border:1px solid #cbd5e1;text-align:left;">Item</th>
-        <th style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Qty</th>
-        <th style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Rate</th>
-        <th style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Total</th>
-      </tr>
-    </thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
-  <div class="total">Grand Total: ৳ ${Number(memoData.grandTotal || 0).toFixed(2)}</div>
-  <script>window.onload = function () { setTimeout(() => window.print(), 250); };<\/script>
-</body>
-</html>`;
-
-      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-    };
-
-    window.getSelectedIncomeExpenseType = function getSelectedIncomeExpenseType() {
-      const sel = document.getElementById('ie-type');
-      const val = String(sel?.value || 'income').trim().toLowerCase();
-      if (val === 'expense' || val === 'invest') return val;
-      return 'income';
-    };
-
-    if (typeof window.setIEModalType !== 'function') {
-      window.setIEModalType = function setIEModalType(type) {
-        const normalized = ['income', 'expense', 'invest'].includes(String(type || '').toLowerCase())
-          ? String(type).toLowerCase()
-          : 'income';
-        const sel = document.getElementById('ie-type');
-        if (sel && sel.value !== normalized) sel.value = normalized;
-      };
-    }
-
-    function updateInvestDeleteCounter() {
-      const btn = document.getElementById('btn-delete-invests');
-      const countEl = document.getElementById('count-del-invests');
-      const checked = document.querySelectorAll('.invest-row-cb:checked');
-      if (countEl) countEl.textContent = String(checked.length);
-      if (btn) btn.classList.toggle('hidden', checked.length === 0);
-    }
-
-    function escapeHtmlFallback(str) {
-      return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function formatMoneyFallback(num) {
-      const val = Number(num || 0);
-      return '৳ ' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
-
-    window.renderInvestListModalRows = function renderInvestListModalRows(entries) {
-      const tbody = document.getElementById('invest-list-modal-body');
-      if (!tbody) return;
-      const list = Array.isArray(entries) ? entries : [];
-      if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="4" class="py-6 px-3 text-center text-slate-400">No invest entries found.</td></tr>';
-        updateInvestDeleteCounter();
-        return;
-      }
-
-      tbody.innerHTML = list.map((item, idx) => {
-        const id = String(item?.id ?? item?.entry_id ?? item?.row_id ?? idx);
-        const dateText = escapeHtmlFallback(item?.date || item?.entry_date || item?.created_at || '-');
-        const descText = escapeHtmlFallback(item?.description || item?.desc || item?.title || '-');
-        const amountNum = Number(item?.amount ?? 0);
-        const amountText = typeof window.formatMoney === 'function'
-          ? window.formatMoney(amountNum)
-          : formatMoneyFallback(amountNum);
-
-        return `
-          <tr class="hover:bg-navy-850/70 transition-colors">
-            <td class="py-2.5 pl-3 pr-1 cell-nowrap">
-              <input type="checkbox" value="${escapeHtmlFallback(id)}" onchange="updateInvestDeleteCounter()"
-                class="invest-row-cb w-4 h-4 accent-rose-500 cursor-pointer rounded" />
-            </td>
-            <td class="py-2.5 px-2.5 text-slate-300 cell-nowrap">${dateText}</td>
-            <td class="py-2.5 px-2.5 text-slate-100 cell-desc">${descText}</td>
-            <td class="py-2.5 pl-2.5 pr-3 text-right font-semibold text-sky-400 cell-nowrap">${amountText}</td>
-          </tr>
-        `;
-      }).join('');
-
-      updateInvestDeleteCounter();
-    };
-
-    if (typeof window.openInvestListModal !== 'function') {
-      window.openInvestListModal = async function openInvestListModal() {
-        const modal = document.getElementById('modal-invest-list');
-        const tbody = document.getElementById('invest-list-modal-body');
-        if (modal) {
-          modal.classList.remove('hidden');
-          modal.classList.add('flex');
-        }
-        if (tbody) {
-          tbody.innerHTML = '<tr><td colspan="4" class="py-6 px-3 text-center text-slate-400">Loading invest entries...</td></tr>';
-        }
-        updateInvestDeleteCounter();
-
-        const cachedEntries =
-          window.allInvestEntries ||
-          window.investEntries ||
-          window.ledgerData?.invests ||
-          window.ledgerData?.investments;
-
-        if (Array.isArray(cachedEntries)) {
-          window.renderInvestListModalRows(cachedEntries);
-          return;
-        }
-
-        if (typeof window.callBackendApi === 'function') {
-          try {
-            const res = await window.callBackendApi('get_invest_entries', { type: 'invest' });
-            const items = res?.entries || res?.data || res?.invests || [];
-            if (Array.isArray(items)) {
-              window.renderInvestListModalRows(items);
-              return;
-            }
-          } catch (_) {}
-        }
-
-        if (tbody) {
-          tbody.innerHTML = '<tr><td colspan="4" class="py-6 px-3 text-center text-amber-300">Connect invest entries fetcher in script.js to load database rows.</td></tr>';
-        }
-      };
-    }
-
-    if (typeof window.deleteSelectedInvests !== 'function') {
-      window.deleteSelectedInvests = async function deleteSelectedInvests() {
-        const ids = Array.from(document.querySelectorAll('.invest-row-cb:checked')).map((cb) => cb.value).filter(Boolean);
-        if (!ids.length) return;
-
-        if (typeof window.callBackendApi === 'function') {
-          const res = await window.callBackendApi('delete_invest_entries', { ids, type: 'invest' });
-          if (res?.success) {
-            if (typeof window.loadAllDatabaseRecords === 'function') {
-              await window.loadAllDatabaseRecords();
-            }
-            if (typeof window.openInvestListModal === 'function') {
-              await window.openInvestListModal();
-            }
-            if (typeof showToast === 'function') {
-              showToast(`Deleted ${ids.length} invest entry(s).`, 'success');
-            }
-            return;
-          }
-          if (res?.message && typeof showToast === 'function') {
-            showToast(res.message, 'error');
-            return;
-          }
-        }
-
-        if (typeof showToast === 'function') {
-          showToast('Delete handler in script.js is required for database deletion.', 'error');
-        }
-      };
-    }
-
-    function normalizeTableCellsLayout() {
-      const tableConfigs = [
-        { tbodyId: 'monthly-summary-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5] },
-        { tbodyId: 'receivable-list-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5, 6] },
-        { tbodyId: 'payable-list-body', descIndex: 1, nowrapIndices: [2, 3, 4, 5, 6] },
-        { tbodyId: 'daily-expenses-body', descIndex: 2, nowrapIndices: [1, 3, 4] },
-        { tbodyId: 'income-list-modal-body', descIndex: 2, nowrapIndices: [1, 3] },
-        { tbodyId: 'invest-list-modal-body', descIndex: 2, nowrapIndices: [1, 3] }
-      ];
-
-      tableConfigs.forEach((cfg) => {
-        const tbody = document.getElementById(cfg.tbodyId);
-        if (!tbody) return;
-        tbody.querySelectorAll('tr').forEach((tr) => {
-          if (tr.querySelector('td[colspan]')) return;
-          Array.from(tr.cells).forEach((td, idx) => {
-            if (idx === cfg.descIndex) {
-              td.classList.add('cell-desc');
-              td.classList.remove('whitespace-nowrap');
-            } else if (cfg.nowrapIndices.includes(idx)) {
-              td.classList.add('cell-nowrap');
-            }
-          });
-        });
-      });
-    }
-
-    function exitFullscreenSection() {
-      if (typeof window.switchTopTab === 'function') window.switchTopTab('dashboard');
-      document.querySelectorAll('.section-fullscreen').forEach((sec) => {
-        sec.classList.remove('section-fullscreen');
-        sec.querySelectorAll('.fs-exit-btn').forEach((btn) => btn.classList.add('hidden'));
-        const sr = sec.querySelector('.scroll-region');
-        if (sr) { sr.classList.remove('flex-1', 'max-h-none'); sr.classList.add('max-h-[190px]'); }
-      });
-      if (typeof notifyParentFrameHeight === 'function') notifyParentFrameHeight();
-    }
-
-    function enterFullscreenSection(sectionEl) {
-      if (!sectionEl) return;
-      if (typeof window.switchTopTab === 'function') window.switchTopTab('dashboard');
-      exitFullscreenSection();
-      sectionEl.classList.add('section-fullscreen');
-      sectionEl.querySelectorAll('.fs-exit-btn').forEach((btn) => btn.classList.remove('hidden'));
-      const sr = sectionEl.querySelector('.scroll-region');
-      if (sr) { sr.classList.remove('max-h-[190px]', 'max-h-[180px]', 'max-h-[200px]'); sr.classList.add('flex-1', 'max-h-none'); }
-    }
-
-    function bindExpandableDoubleClick() {
-      document.querySelectorAll('[data-expandable-section], [data-expandable-section] .scroll-region, [data-expandable-section] tbody').forEach((el) => {
-        if (el.dataset.dblBound === '1') return;
-        el.dataset.dblBound = '1';
-        el.addEventListener('dblclick', (e) => {
-          if (e.target.closest('button, input, select, textarea, a, label')) return;
-          e.stopPropagation();
-          const sec = el.matches('[data-expandable-section]') ? el : el.closest('[data-expandable-section]');
-          if (!sec) return;
-          sec.classList.contains('section-fullscreen') ? exitFullscreenSection() : enterFullscreenSection(sec);
-        });
-      });
-    }
-
-    async function syncLedgerWithRemote() {
-      const badge = document.getElementById('sync-status-badge');
-      if (badge) badge.textContent = 'Syncing...';
-      try {
-        if (typeof window.loadAllDatabaseRecords === 'function') await window.loadAllDatabaseRecords();
-        normalizeTableCellsLayout();
-        bindExpandableDoubleClick();
-        if (badge) badge.textContent = 'Synced';
-      } catch (err) {
-        console.warn('Sync warning:', err);
-        if (badge) badge.textContent = 'Bridge Ready';
-      }
-    }
-
-    async function deleteSelectedSummary() {
-      const periods = Array.from(document.querySelectorAll('.summary-row-cb:checked')).map((cb) => cb.value);
-      if (!periods.length || typeof window.callBackendApi !== 'function') return;
-      const res = await window.callBackendApi('delete_monthly_summary', { periods });
-      if (res?.success && typeof window.loadAllDatabaseRecords === 'function') {
-        await window.loadAllDatabaseRecords();
-      } else if (res?.message && typeof showToast === 'function') {
-        showToast(res.message, 'error');
-      }
-    }
-
-    function ensureRowCheckboxesForFullscreen() {
-      const configs = [
-        { tbodyId: 'monthly-summary-body', cbClass: 'summary-row-cb', btnId: 'btn-delete-summary', countId: 'count-del-summary', selector: '.summary-row-cb' },
-        { tbodyId: 'receivable-list-body', cbClass: 'loan-row-cb', btnId: 'btn-delete-receivable', countId: 'count-del-receivable', selector: ".loan-row-cb[data-cat='receivable']", extraAttr: 'receivable' },
-        { tbodyId: 'payable-list-body', cbClass: 'loan-row-cb', btnId: 'btn-delete-payable', countId: 'count-del-payable', selector: ".loan-row-cb[data-cat='payable']", extraAttr: 'payable' },
-        { tbodyId: 'daily-expenses-body', cbClass: 'expense-row-cb', btnId: 'btn-delete-expenses', countId: 'count-del-expenses', selector: '.expense-row-cb' }
-      ];
-
-      configs.forEach((cfg) => {
-        const tbody = document.getElementById(cfg.tbodyId);
-        if (!tbody) return;
-        tbody.querySelectorAll('tr').forEach((tr) => {
-          if (tr.querySelector('td[colspan]')) return;
-          const firstCell = tr.cells[0];
-          const val = ((firstCell?.textContent?.trim()) || tr.dataset.id || '').replace(/[^a-zA-Z0-9_.-]/g, '');
-          const hasCb = firstCell?.classList.contains('row-select-cb') && firstCell.querySelector('input[type="checkbox"]');
-          if (!hasCb) {
-            const td = document.createElement('td');
-            td.className = 'py-2.5 pl-2.5 pr-1 row-select-cb cell-nowrap';
-            const cb = document.createElement('input');
-            cb.type = 'checkbox';
-            cb.value = val;
-            if (cfg.extraAttr) cb.dataset.cat = cfg.extraAttr;
-            cb.className = `${cfg.cbClass} accent-rose-500 cursor-pointer`;
-            cb.addEventListener('change', () => {
-              if (typeof window.updateDeleteCounter === 'function') {
-                window.updateDeleteCounter(cfg.btnId, cfg.countId, cfg.selector);
-              }
-            });
-            td.appendChild(cb);
-            tr.insertBefore(td, tr.firstChild);
-          }
-        });
-      });
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-      const chatSec = document.getElementById('view-chat');
-      if (chatSec) chatSec.classList.add('hidden');
-      ensureRowCheckboxesForFullscreen();
-      normalizeTableCellsLayout();
-      bindExpandableDoubleClick();
-      const shell = document.getElementById('dashboard-app-shell');
-      if (shell) {
-        new MutationObserver(() => {
-          ensureRowCheckboxesForFullscreen();
-          normalizeTableCellsLayout();
-          bindExpandableDoubleClick();
-        }).observe(shell, { childList: true, subtree: true });
-      }
-    });
   </script>
 </body>
 </html>
