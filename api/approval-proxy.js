@@ -87,11 +87,53 @@ function hashPassword(password) {
   return crypto.createHash('sha256').update(String(password || '')).digest('hex');
 }
 
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a), 'utf8');
+  const bufB = Buffer.from(String(b), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function verifyPasswordMatch(plain, stored) {
   if (!plain || !stored) return false;
-  const s = String(stored);
-  if (s === plain) return true;
-  return s.toLowerCase() === hashPassword(plain).toLowerCase();
+  const p = String(plain);
+  const s = String(stored).trim();
+
+  if (s.startsWith('scrypt:')) {
+    const parts = s.split(':');
+    if (parts.length === 3) {
+      const [, salt, hashHex] = parts;
+      if (!salt || !hashHex) return false;
+      const expected = Buffer.from(hashHex, 'hex');
+      const derived = crypto.scryptSync(p, salt, expected.length || 64);
+      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+    }
+    if (parts.length === 6) {
+      const [, nStr, rStr, pStr, salt, hashHex] = parts;
+      const N = Number(nStr);
+      const r = Number(rStr);
+      const pCost = Number(pStr);
+      if (!N || !r || !pCost || !salt || !hashHex) return false;
+      const expected = Buffer.from(hashHex, 'hex');
+      const derived = crypto.scryptSync(p, salt, expected.length || 64, { N, r, p: pCost });
+      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+    }
+    return false;
+  }
+
+  if (timingSafeEqualStr(p, s)) return true;
+  return timingSafeEqualStr(hashPassword(p).toLowerCase(), s.toLowerCase());
+}
+
+function normalizeDecision(raw) {
+  const d = String(raw || '').trim().toLowerCase();
+  if (d === 'approved' || d === 'approve') return 'Approved';
+  if (d === 'rejected' || d === 'reject') return 'Rejected';
+  return '';
+}
+
+function toInboxDbStatus(decision) {
+  return decision === 'Approved' ? 'APPROVED' : 'REJECTED';
 }
 
 async function sbRequest(path, { method = 'GET', query = '', body = null, prefer = '' } = {}) {
@@ -173,11 +215,59 @@ module.exports = async function handler(req, res) {
         return jsonResponse(res, 401, { success: false, message: 'Username and password required' });
       }
 
+      // 1) super_admin_vault চেক
+      let vaultRows = [];
+      try {
+        vaultRows = await sbRequest('super_admin_vault', {
+          query: `admin_id=eq.${encodeURIComponent(username)}&select=*&limit=5`
+        });
+        if (!Array.isArray(vaultRows) || vaultRows.length === 0) {
+          vaultRows = await sbRequest('super_admin_vault', {
+            query: `admin_key=eq.${encodeURIComponent(username)}&select=*&limit=5`
+          });
+        }
+      } catch (_) {
+        vaultRows = [];
+      }
+
+      const vaultMatch = Array.isArray(vaultRows)
+        ? vaultRows.find((r) => verifyPasswordMatch(password, r.password))
+        : null;
+
+      if (vaultMatch) {
+        const adminId = String(vaultMatch.admin_id || username);
+        const exp = Date.now() + 24 * 60 * 60 * 1000;
+        const sessionToken = signSessionToken({
+          sub: adminId,
+          user_name: adminId,
+          company_id: String(vaultMatch.company_id || companyId),
+          role: 'super_admin',
+          exp
+        });
+
+        return jsonResponse(res, 200, {
+          success: true,
+          session_token: sessionToken,
+          role: 'super_admin',
+          user_name: adminId,
+          permissions: {
+            all_permissions: true,
+            sms_ingest: true,
+            sms_inbox: true,
+            sms_decide: true,
+            approval_fetch: true,
+            approval_decide: true,
+            accounts_view: true
+          }
+        });
+      }
+
+      // 2) accounts_master ফলব্যাক
       const accounts = await sbRequest('accounts_master', {
-        query: `or=(user_name.eq.${encodeURIComponent(username)},composite_user_id.eq.${encodeURIComponent(username)})&select=id,company_id,composite_user_id,user_name,role,status,password_hash,password`
+        query: `or=(user_name.eq.${encodeURIComponent(username)},composite_user_id.eq.${encodeURIComponent(username)})&select=id,company_id,composite_user_id,user_name,role,status,password`
       });
       const user = Array.isArray(accounts) ? accounts[0] : null;
-      const storedPass = user?.password_hash || user?.password || '';
+      const storedPass = user?.password || '';
       if (!user || !verifyPasswordMatch(password, storedPass)) {
         return jsonResponse(res, 401, { success: false, message: 'Invalid admin credentials' });
       }
@@ -292,7 +382,7 @@ module.exports = async function handler(req, res) {
         notes: String(payload.notes || '').slice(0, 200),
         ingested_by: actor,
         cross_check_status: crossStatus,
-        status: matched ? 'matched_pending_approval' : 'wait_for_admin_approval',
+        status: 'wait_for_admin_approval',
         updated_at: new Date().toISOString()
       };
 
@@ -331,32 +421,35 @@ module.exports = async function handler(req, res) {
     }
 
     if (action === 'decide_incoming_sms') {
-      const id = Number(payload.id || 0);
-      const txnId = normalizeTxnId(payload.txn_id);
-      const decision = String(payload.decision || '').trim();
-      if (!['Approved', 'Rejected'].includes(decision)) {
-        return jsonResponse(res, 400, { success: false, message: 'Invalid decision' });
+      const id = Number(payload.id || body.id || 0);
+      const txnId = normalizeTxnId(payload.txn_id || body.txn_id);
+      const decision = normalizeDecision(payload.decision || body.decision || payload.status);
+      if (!decision || (!id && !txnId)) {
+        return jsonResponse(res, 400, { success: false, message: 'Invalid decision or target id/txn_id' });
       }
-      const filter = id ? `id=eq.${id}` : `company_id=eq.${encodeURIComponent(companyId)}&txn_id=eq.${encodeURIComponent(txnId)}`;
+      const filter = id
+        ? `id=eq.${id}`
+        : `company_id=eq.${encodeURIComponent(companyId)}&txn_id=eq.${encodeURIComponent(txnId)}`;
+
       await sbRequest('mobile_banking_sms_inbox', {
         method: 'PATCH',
         query: filter,
         body: {
-          status: decision,
+          status: toInboxDbStatus(decision),
           decided_by: actor,
           decided_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         }
       });
       await writeAuditLog({ companyId, actor, approvalType: 'sms', targetId: id || txnId, decision });
-      return jsonResponse(res, 200, { success: true, decision });
+      return jsonResponse(res, 200, { success: true, decision, status: toInboxDbStatus(decision) });
     }
 
     if (action === 'decide_approval') {
-      const approvalType = String(payload.approval_type || '').toLowerCase();
-      const id = Number(payload.id || 0);
-      const decision = String(payload.decision || '').trim();
-      if (!id || !['Approved', 'Rejected'].includes(decision)) {
+      const approvalType = String(payload.approval_type || body.approval_type || '').toLowerCase();
+      const id = Number(payload.id || body.id || 0);
+      const decision = normalizeDecision(payload.decision || body.decision || payload.status);
+      if (!id || !decision) {
         return jsonResponse(res, 400, { success: false, message: 'Invalid approval payload' });
       }
 
@@ -405,7 +498,7 @@ module.exports = async function handler(req, res) {
           method: 'PATCH',
           query: `id=eq.${id}`,
           body: {
-            status: decision,
+            status: toInboxDbStatus(decision),
             decided_by: actor,
             decided_at: new Date().toISOString()
           }
