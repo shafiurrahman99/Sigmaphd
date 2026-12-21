@@ -23,7 +23,6 @@ function timingSafeEqualStr(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-// নতুন scrypt হ্যাশ জেনারেটর (accounts_master.password কলামে বসানোর জন্য)
 function createScryptPassword(plainPassword, options = {}) {
   const plain = String(plainPassword ?? '');
   if (!plain) {
@@ -38,7 +37,6 @@ function createScryptPassword(plainPassword, options = {}) {
   return `scrypt:${salt}:${derivedHex}`;
 }
 
-// লগইনের সময় scrypt / SHA-256 / legacy fallback যাচাই
 function verifyPasswordMatch(plainPassword, storedValue) {
   if (!plainPassword || !storedValue) return false;
   const plain = String(plainPassword);
@@ -47,7 +45,6 @@ function verifyPasswordMatch(plainPassword, storedValue) {
   if (stored.startsWith('scrypt:')) {
     const parts = stored.split(':');
 
-    // scrypt:<saltHex>:<hashHex>
     if (parts.length === 3) {
       const [, salt, hashHex] = parts;
       if (!salt || !hashHex) return false;
@@ -56,7 +53,6 @@ function verifyPasswordMatch(plainPassword, storedValue) {
       return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
     }
 
-    // scrypt:<N>:<r>:<p>:<saltHex>:<hashHex>
     if (parts.length === 6) {
       const [, nStr, rStr, pStr, salt, hashHex] = parts;
       const N = Number(nStr);
@@ -77,6 +73,15 @@ function verifyPasswordMatch(plainPassword, storedValue) {
   }
 
   return timingSafeEqualStr(plain, stored);
+}
+
+if (require.main === module) {
+  const plain = process.argv[2];
+  if (!plain) {
+    console.error('Usage: node api/_password-helper.js "YourPassword"');
+    process.exit(1);
+  }
+  console.log(createScryptPassword(plain));
 }
 
 module.exports = {
