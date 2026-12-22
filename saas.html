@@ -1,571 +1,345 @@
-<!DOCTYPE html>
-<html lang="bn">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="X-Content-Type-Options" content="nosniff" />
-  <meta name="referrer" content="strict-origin-when-cross-origin" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https:; frame-ancestors 'self'; object-src 'none'; base-uri 'self';" />
-  <title>Sigma PhD™ — Admin &amp; SaaS Portal</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      font-family: 'Inter', 'Hind Siliguri', sans-serif;
-      background-color: #070b14;
-      color: #f1f5f9;
-      margin: 0;
-      padding: 0;
-      overflow-x: hidden;
+<script>
+  (function initSaasAdminPortal() {
+    const SESSION_KEY = 'SIGMA_SESSION_TOKEN';
+    const META_ROLE_KEY = 'SIGMA_ADMIN_ROLE';
+    const META_USER_KEY = 'SIGMA_ADMIN_USER';
+    let adminSession = {
+      token: '',
+      role: sessionStorage.getItem(META_ROLE_KEY) || '',
+      username: sessionStorage.getItem(META_USER_KEY) || ''
+    };
+
+    function esc(v) {
+      return String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
-    input, textarea, select { user-select: text; }
-  </style>
-</head>
-<body class="bg-[#070b14] text-slate-100 min-h-screen antialiased">
 
-  <div id="saasToastHost" class="fixed top-4 right-4 z-[95] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+    function toast(msg, tone = 'info') {
+      const host = document.getElementById('saasToastHost');
+      if (!host) return;
+      const el = document.createElement('div');
+      const cls = tone === 'error'
+        ? 'bg-rose-950 border-rose-500/60 text-rose-200'
+        : tone === 'success'
+        ? 'bg-emerald-950 border-emerald-500/60 text-emerald-200'
+        : 'bg-slate-900 border-slate-700 text-slate-100';
+      el.className = `border rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xl ${cls}`;
+      el.textContent = String(msg || '');
+      host.appendChild(el);
+      setTimeout(() => el.remove(), 3400);
+    }
 
-  <!-- ==================== FAIL-CLOSED AUTH SCREEN ==================== -->
-  <section id="initialAuthScreen" class="min-h-screen flex flex-col items-center justify-center p-4">
-    <div id="authAlertBox" class="hidden w-full max-w-md mb-3 p-2.5 rounded-lg text-xs text-center font-medium border"></div>
-    <div class="w-full max-w-md bg-[#0c1322] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
-      <div class="text-center space-y-1">
-        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-bold">
-          <i class="fa-solid fa-user-shield"></i>
-          <span>Sigmaphd Admin Console</span>
-        </div>
-        <h1 class="text-xl font-extrabold text-white">SaaS Control Panel</h1>
-        <p class="text-xs text-slate-400">Company 101 • Approvals &amp; MFS SMS Cross-Check</p>
-      </div>
+    function getSessionToken() {
+      const v = sessionStorage.getItem(SESSION_KEY);
+      return (v && v.trim()) || adminSession.token || '';
+    }
 
-      <form id="initialAuthForm" onsubmit="handleInitialAuth(event)" class="space-y-3">
-        <div>
-          <label for="initialUsername" class="block text-xs font-semibold text-slate-300 mb-1">Admin Username</label>
-          <input id="initialUsername" type="text" required autocomplete="username" placeholder="Enter admin username"
-            class="w-full bg-[#070b14] border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none" />
-        </div>
-        <div>
-          <label for="initialPassword" class="block text-xs font-semibold text-slate-300 mb-1">Password</label>
-          <input id="initialPassword" type="password" required autocomplete="current-password" placeholder="Enter password"
-            class="w-full bg-[#070b14] border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none" />
-        </div>
-        <button id="initialAuthBtn" type="submit"
-          class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer transition">
-          Sign In to Admin Portal
-        </button>
-      </form>
-    </div>
-  </section>
+    function updateSessionMeta() {
+      const meta = document.getElementById('adminSessionMeta');
+      if (!meta) return;
+      meta.textContent = `Role: ${adminSession.role || 'unknown'} • User: ${adminSession.username || 'admin'}`;
+    }
 
-  <!-- ==================== MAIN ADMIN WORKSPACE ==================== -->
-  <div id="sigmaMainWrapper" class="hidden max-w-7xl mx-auto px-3 sm:px-6 py-4 space-y-4">
-    <header class="bg-[#0c1322] border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xl">
-      <div class="flex items-center gap-3">
-        <span class="px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-xs font-extrabold">
-          Company #101
-        </span>
-        <div>
-          <h2 class="text-sm sm:text-base font-extrabold text-white">Sigma PhD™ Admin Workspace</h2>
-          <p id="adminSessionMeta" class="text-[11px] font-mono text-slate-400">Role: - • Session Active</p>
-        </div>
-      </div>
+    function setAuthScreenVisible(visible) {
+      document.getElementById('initialAuthScreen')?.classList.toggle('hidden', !visible);
+      document.getElementById('sigmaMainWrapper')?.classList.toggle('hidden', visible);
+    }
 
-      <div class="flex flex-wrap items-center gap-2 text-xs">
-        <button type="button" onclick="switchWorkspaceBlock('validity')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold cursor-pointer">
-          Validity (<span id="badgeValidityCount">0</span>)
-        </button>
-        <button type="button" onclick="switchWorkspaceBlock('license')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold cursor-pointer">
-          License (<span id="badgeLicenseCount">0</span>)
-        </button>
-        <button type="button" onclick="switchWorkspaceBlock('lot')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold cursor-pointer">
-          Lot (<span id="badgeLotCount">0</span>)
-        </button>
-        <button type="button" onclick="switchWorkspaceBlock('inbox')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-300 font-bold cursor-pointer">
-          SMS Inbox (<span id="badgeInboxCount">0</span>)
-        </button>
-        <button type="button" onclick="refreshAllAdminData()" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer">
-          ↻ Refresh
-        </button>
-        <button type="button" onclick="handleAdminLogout()" class="px-3 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 font-bold cursor-pointer">
-          Log Out
-        </button>
-      </div>
-    </header>
+    function showAuthAlert(msg) {
+      const box = document.getElementById('authAlertBox');
+      if (!box) return;
+      box.className = 'w-full max-w-md mb-3 p-2.5 rounded-lg text-xs text-center font-medium border bg-rose-950/70 border-rose-500/50 text-rose-200';
+      box.textContent = msg;
+      box.classList.remove('hidden');
+    }
 
-    <!-- Block 1: Validity Approvals -->
-    <section id="block-validity" class="bg-[#0c1322] border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
-      <div class="flex items-center justify-between">
-        <h3 class="text-sm font-extrabold text-amber-300">Validity Extension Approvals</h3>
-        <span class="text-[11px] font-mono text-slate-400">Table: validity_extension_requests</span>
-      </div>
-      <div class="overflow-x-auto rounded-xl border border-slate-800">
-        <table class="w-full min-w-[780px] text-left text-xs">
-          <thead class="bg-[#111a2e] text-slate-400 border-b border-slate-800">
-            <tr>
-              <th class="py-2.5 px-3">ID</th>
-              <th class="py-2.5 px-3">Composite User</th>
-              <th class="py-2.5 px-3">Days</th>
-              <th class="py-2.5 px-3">Payable</th>
-              <th class="py-2.5 px-3">TxnID</th>
-              <th class="py-2.5 px-3">Status</th>
-              <th class="py-2.5 px-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody id="validityApprovalsBody" class="divide-y divide-slate-800/70"></tbody>
-        </table>
-      </div>
-    </section>
+    function hideAuthAlert() {
+      const box = document.getElementById('authAlertBox');
+      if (box) {
+        box.textContent = '';
+        box.classList.add('hidden');
+      }
+    }
 
-    <!-- Block 2: License Approvals -->
-    <section id="block-license" class="hidden bg-[#0c1322] border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
-      <div class="flex items-center justify-between">
-        <h3 class="text-sm font-extrabold text-emerald-300">New License / Payment Submissions</h3>
-        <span class="text-[11px] font-mono text-slate-400">Table: payment_submissions</span>
-      </div>
-      <div class="overflow-x-auto rounded-xl border border-slate-800">
-        <table class="w-full min-w-[780px] text-left text-xs">
-          <thead class="bg-[#111a2e] text-slate-400 border-b border-slate-800">
-            <tr>
-              <th class="py-2.5 px-3">ID</th>
-              <th class="py-2.5 px-3">Buyer</th>
-              <th class="py-2.5 px-3">Channel</th>
-              <th class="py-2.5 px-3">Amount</th>
-              <th class="py-2.5 px-3">TxnID</th>
-              <th class="py-2.5 px-3">Status</th>
-              <th class="py-2.5 px-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody id="licenseApprovalsBody" class="divide-y divide-slate-800/70"></tbody>
-        </table>
-      </div>
-    </section>
+    function makeIdemKey(prefix) {
+      return `saas_${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
 
-    <!-- Block 3: Lot Approvals -->
-    <section id="block-lot" class="hidden bg-[#0c1322] border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
-      <div class="flex items-center justify-between">
-        <h3 class="text-sm font-extrabold text-sky-300">Lot Purchase Approvals</h3>
-        <span class="text-[11px] font-mono text-slate-400">Table: lot_approvals</span>
-      </div>
-      <div class="overflow-x-auto rounded-xl border border-slate-800">
-        <table class="w-full min-w-[780px] text-left text-xs">
-          <thead class="bg-[#111a2e] text-slate-400 border-b border-slate-800">
-            <tr>
-              <th class="py-2.5 px-3">ID</th>
-              <th class="py-2.5 px-3">Lot ID</th>
-              <th class="py-2.5 px-3">Owner</th>
-              <th class="py-2.5 px-3">Qty</th>
-              <th class="py-2.5 px-3">Status</th>
-              <th class="py-2.5 px-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody id="lotApprovalsBody" class="divide-y divide-slate-800/70"></tbody>
-        </table>
-      </div>
-    </section>
+    async function callProxyEndpoint(path, body, prefix = 'admin') {
+      const token = getSessionToken();
+      if (!token) {
+        window.handleAdminLogout('');
+        return { success: false, unauthorized: true, message: 'Session required' };
+      }
 
-    <!-- Block 4: Incoming SMS Inbox & Auto Parser -->
-    <section id="block-inbox" class="hidden bg-[#0c1322] border border-slate-800 rounded-2xl p-4 shadow-xl space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h3 class="text-sm font-extrabold text-indigo-300">Incoming MFS SMS Inbox &amp; Cross-Check</h3>
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <input id="inboxCompanyFilter" type="text" value="101" placeholder="company_id"
-            class="w-24 bg-[#070b14] border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-white outline-none" />
-          <select id="inboxOrderTypeFilter" onchange="loadIncomingSmsInbox()"
-            class="bg-[#070b14] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white outline-none">
-            <option value="all">All Orders</option>
-            <option value="single">Single License</option>
-            <option value="lot">Lot Order</option>
-            <option value="validity">Validity Extension</option>
-          </select>
-          <button type="button" onclick="loadIncomingSmsInbox()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer">
-            Load Inbox
-          </button>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 bg-[#070b14] border border-slate-800 rounded-xl p-3 text-xs">
-        <div class="lg:col-span-2 space-y-2">
-          <label class="block text-slate-300 font-semibold">Paste Incoming Receiver SMS</label>
-          <textarea id="rawIncomingSmsInput" rows="2" oninput="autoParseIncomingSmsFields()"
-            placeholder="You have received Tk 500.00 from 017XXXXXXXX. Fee Tk 0.00. Balance Tk 1,200.00. TxnID ABC123XYZ. 21/12/2026 14:40"
-            class="w-full bg-[#0c1322] border border-slate-700 rounded-xl p-2.5 text-white font-mono outline-none"></textarea>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
-            <input id="smsChannelInput" type="text" placeholder="channel" class="bg-[#0c1322] border border-slate-700 rounded-lg px-2 py-1.5 text-amber-300" />
-            <input id="smsSenderInput" type="text" placeholder="sender" class="bg-[#0c1322] border border-slate-700 rounded-lg px-2 py-1.5 text-white" />
-            <input id="smsAmountInput" type="number" step="0.01" placeholder="amount" class="bg-[#0c1322] border border-slate-700 rounded-lg px-2 py-1.5 text-emerald-300" />
-            <input id="smsTxnInput" type="text" placeholder="txn_id" class="bg-[#0c1322] border border-slate-700 rounded-lg px-2 py-1.5 text-sky-300" />
-          </div>
-        </div>
-        <div class="flex flex-col justify-between gap-2">
-          <div id="smsLastSwitchResult" class="bg-[#0c1322] border border-slate-800 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 min-h-[64px]">
-            Switch Result: Ready
-          </div>
-          <button type="button" onclick="ingestIncomingSms()" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer">
-            Ingest &amp; Cross-Check SMS
-          </button>
-        </div>
-      </div>
-
-      <div class="overflow-x-auto rounded-xl border border-slate-800">
-        <table class="w-full min-w-[920px] text-left text-xs">
-          <thead class="bg-[#111a2e] text-slate-400 border-b border-slate-800">
-            <tr>
-              <th class="py-2.5 px-3">ID</th>
-              <th class="py-2.5 px-3">Company</th>
-              <th class="py-2.5 px-3">Channel</th>
-              <th class="py-2.5 px-3">TxnID</th>
-              <th class="py-2.5 px-3">Amount</th>
-              <th class="py-2.5 px-3">Cross-Check</th>
-              <th class="py-2.5 px-3">Matched Outgoing</th>
-              <th class="py-2.5 px-3">Status</th>
-              <th class="py-2.5 px-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody id="smsInboxBody" class="divide-y divide-slate-800/70 font-mono"></tbody>
-        </table>
-      </div>
-    </section>
-  </div>
-
-  <script>
-    (function initSaasAdminPortal() {
-      const SESSION_KEYS = ['SIGMA_SESSION_TOKEN', 'sigmaphd_session_token', 'sigma_session_token'];
-      const META_ROLE_KEY = 'SIGMA_ADMIN_ROLE';
-      const META_USER_KEY = 'SIGMA_ADMIN_USER';
-      let adminSession = {
-        token: '',
-        role: sessionStorage.getItem(META_ROLE_KEY) || localStorage.getItem(META_ROLE_KEY) || '',
-        username: sessionStorage.getItem(META_USER_KEY) || localStorage.getItem(META_USER_KEY) || ''
+      const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'x-sigma-session': token,
+        'X-Portal-Page': 'saas.html',
+        'X-Idempotency-Key': makeIdemKey(prefix)
       };
 
-      function esc(v) {
-        return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-      }
+      const res = await fetch(path, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(Object.assign({ page: 'saas.html' }, body))
+      });
+      const data = await res.json().catch(() => ({ success: false, message: 'Invalid JSON response' }));
 
-      function toast(msg, tone = 'info') {
-        const host = document.getElementById('saasToastHost');
-        if (!host) return;
-        const el = document.createElement('div');
-        const cls = tone === 'error' ? 'bg-rose-950 border-rose-500/60 text-rose-200'
-          : tone === 'success' ? 'bg-emerald-950 border-emerald-500/60 text-emerald-200'
-          : 'bg-slate-900 border-slate-700 text-slate-100';
-        el.className = `border rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xl ${cls}`;
-        el.textContent = String(msg || '');
-        host.appendChild(el);
-        setTimeout(() => el.remove(), 3400);
+      if (res.status === 401) {
+        window.handleAdminLogout(data.message || 'Session expired. Please sign in again.');
+        return { success: false, unauthorized: true, status: 401, message: data.message };
       }
-
-      function getSessionToken() {
-        for (const k of SESSION_KEYS) {
-          const v = sessionStorage.getItem(k) || localStorage.getItem(k);
-          if (v && v.trim()) return v.trim();
-        }
-        return adminSession.token || '';
+      if (res.status === 403) {
+        const msg = data.message || `Forbidden (403) on ${path}`;
+        toast(msg, 'error');
+        return { success: false, forbidden: true, status: 403, message: msg };
       }
+      return data;
+    }
 
-      function updateSessionMeta() {
-        const meta = document.getElementById('adminSessionMeta');
-        if (!meta) return;
-        const roleLabel = adminSession.role || 'unknown';
-        const userLabel = adminSession.username || 'admin';
-        meta.textContent = `Role: ${roleLabel} • User: ${userLabel}`;
-      }
+    window.handleInitialAuth = async function (event) {
+      event.preventDefault();
+      const username = (document.getElementById('initialUsername')?.value || '').trim();
+      const password = document.getElementById('initialPassword')?.value || '';
+      const btn = document.getElementById('initialAuthBtn');
+      if (!username || !password) return;
 
-      function setAuthScreenVisible(visible) {
-        document.getElementById('initialAuthScreen')?.classList.toggle('hidden', !visible);
-        document.getElementById('sigmaMainWrapper')?.classList.toggle('hidden', visible);
-      }
-
-      function showAuthAlert(msg) {
-        const box = document.getElementById('authAlertBox');
-        if (!box) return;
-        box.className = 'w-full max-w-md mb-3 p-2.5 rounded-lg text-xs text-center font-medium border bg-rose-950/70 border-rose-500/50 text-rose-200';
-        box.textContent = msg;
-        box.classList.remove('hidden');
-      }
-
-      function hideAuthAlert() {
-        const box = document.getElementById('authAlertBox');
-        if (box) box.classList.add('hidden');
-      }
-
-      function makeIdemKey(prefix) {
-        return `saas_${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      }
-
-      async function callProxyEndpoint(path, body, prefix = 'admin') {
-        const token = getSessionToken();
-        const headers = {
-          'Content-Type': 'application/json',
-          'X-Portal-Page': 'saas.html',
-          'X-Idempotency-Key': makeIdemKey(prefix)
-        };
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-          headers['x-sigma-session'] = token;
-        }
-        const payloadBody = Object.assign({ page: 'saas.html' }, body);
-        const res = await fetch(path, {
+      hideAuthAlert();
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/root-proxy', {
           method: 'POST',
-          headers,
-          body: JSON.stringify(payloadBody)
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Portal-Page': 'saas.html',
+            'X-Idempotency-Key': makeIdemKey('admin_login')
+          },
+          body: JSON.stringify({
+            action: 'admin_authenticate',
+            company_id: '101',
+            page: 'saas.html',
+            payload: { user_name: username, username, password, page: 'saas.html' }
+          })
         });
-        const data = await res.json().catch(() => ({ success: false, message: 'Invalid JSON response' }));
-
-        if (res.status === 401) {
-          handleAdminLogout(data.message || 'Session expired. Please sign in again.');
-          throw new Error(data.message || 'Unauthorized');
-        }
-        if (res.status === 403) {
-          const msg = data.message || `Forbidden (403) on ${path}`;
-          toast(msg, 'error');
-          return { success: false, forbidden: true, status: 403, message: msg };
-        }
-        return data;
-      }
-
-      window.handleInitialAuth = async function (event) {
-        event.preventDefault();
-        const username = (document.getElementById('initialUsername')?.value || '').trim();
-        const password = document.getElementById('initialPassword')?.value || '';
-        const btn = document.getElementById('initialAuthBtn');
-        if (!username || !password) return;
-
-        hideAuthAlert();
-        if (btn) btn.disabled = true;
-        try {
-          const res = await fetch('/api/root-proxy', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Portal-Page': 'saas.html',
-              'X-Idempotency-Key': makeIdemKey('admin_login')
-            },
-            body: JSON.stringify({
-              action: 'admin_authenticate',
-              company_id: '101',
-              page: 'saas.html',
-              payload: { user_name: username, username, password, page: 'saas.html' }
-            })
-          });
-          const data = await res.json().catch(() => ({}));
-          const token = String(data.session_token || data.token || '').trim();
-          if (!res.ok || data.success === false || !token) {
-            showAuthAlert(data.message || data.error || 'Admin authentication failed.');
-            setAuthScreenVisible(true);
-            return;
-          }
-          adminSession = {
-            token,
-            role: String(data.role || 'super_admin'),
-            username: String(data.user_name || username)
-          };
-          SESSION_KEYS.forEach((k) => {
-            sessionStorage.setItem(k, token);
-            localStorage.setItem(k, token);
-          });
-          sessionStorage.setItem(META_ROLE_KEY, adminSession.role);
-          localStorage.setItem(META_ROLE_KEY, adminSession.role);
-          sessionStorage.setItem(META_USER_KEY, adminSession.username);
-          localStorage.setItem(META_USER_KEY, adminSession.username);
-
-          updateSessionMeta();
-          setAuthScreenVisible(false);
-          toast(`Signed in as ${adminSession.username} (${adminSession.role})`, 'success');
-          await window.refreshAllAdminData();
-        } catch (err) {
-          showAuthAlert(err.message || 'Authentication error.');
+        const data = await res.json().catch(() => ({}));
+        const token = String(data.session_token || data.token || '').trim();
+        if (!res.ok || data.success === false || !token) {
+          showAuthAlert(data.message || data.error || 'Admin authentication failed.');
           setAuthScreenVisible(true);
-        } finally {
-          if (btn) btn.disabled = false;
-        }
-      };
-
-      window.handleAdminLogout = function (reason) {
-        adminSession = { token: '', role: '', username: '' };
-        SESSION_KEYS.forEach((k) => {
-          sessionStorage.removeItem(k);
-          localStorage.removeItem(k);
-        });
-        sessionStorage.removeItem(META_ROLE_KEY);
-        localStorage.removeItem(META_ROLE_KEY);
-        sessionStorage.removeItem(META_USER_KEY);
-        localStorage.removeItem(META_USER_KEY);
-        setAuthScreenVisible(true);
-        if (reason) showAuthAlert(reason);
-      };
-
-      window.switchWorkspaceBlock = function (block) {
-        ['validity', 'license', 'lot', 'inbox'].forEach((name) => {
-          document.getElementById(`block-${name}`)?.classList.toggle('hidden', name !== block);
-        });
-      };
-
-      function actionButtons(type, id) {
-        const safeId = esc(id);
-        return `
-          <button type="button" onclick="decideApprovalItem('${type}','${safeId}','Approved')" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer">Approve</button>
-          <button type="button" onclick="decideApprovalItem('${type}','${safeId}','Rejected')" class="px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer ml-1">Reject</button>
-        `;
-      }
-
-      window.decideApprovalItem = async function (type, id, decision) {
-        if (!getSessionToken()) { handleAdminLogout('Session required.'); return; }
-        const data = await callProxyEndpoint('/api/approval-proxy', {
-          action: 'decide_approval',
-          company_id: (document.getElementById('inboxCompanyFilter')?.value || '101').trim(),
-          payload: { approval_type: type, id, decision }
-        }, `decide_${type}`);
-        if (data.success === false) {
-          toast(data.message || 'Action failed', 'error');
           return;
         }
-        toast(`${type} #${id} -> ${decision}`, 'success');
-        await window.refreshAllAdminData();
-      };
-
-      window.normalizeTxnIdClient = function (raw) {
-        return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
-      };
-
-      window.autoParseIncomingSmsFields = function () {
-        const raw = (document.getElementById('rawIncomingSmsInput')?.value || '').trim();
-        if (!raw) return;
-        const ch = /bkash/i.test(raw) ? 'bkash' : /rocket/i.test(raw) ? 'rocket' : 'nagad';
-        const snd = raw.match(/\b(01\d{9}|\+?8801\d{9})\b/);
-        const amt = raw.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-        const trx = raw.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
-        document.getElementById('smsChannelInput').value = ch;
-        if (snd) document.getElementById('smsSenderInput').value = snd[1];
-        if (amt) document.getElementById('smsAmountInput').value = amt[1].replace(/,/g, '');
-        if (trx) document.getElementById('smsTxnInput').value = window.normalizeTxnIdClient(trx[1]);
-      };
-
-      window.ingestIncomingSms = async function () {
-        if (!getSessionToken()) { handleAdminLogout('Session required.'); return; }
-        const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
-        const payload = {
-          role: 'receiver',
-          direction: 'incoming',
-          mfs_channel: (document.getElementById('smsChannelInput')?.value || 'nagad').trim(),
-          sender_account: (document.getElementById('smsSenderInput')?.value || '').trim(),
-          amount: Number(document.getElementById('smsAmountInput')?.value || 0),
-          txn_id: window.normalizeTxnIdClient(document.getElementById('smsTxnInput')?.value || ''),
-          incoming_sms: (document.getElementById('rawIncomingSmsInput')?.value || '').trim()
+        adminSession = {
+          token,
+          role: String(data.role || 'super_admin'),
+          username: String(data.user_name || username)
         };
-        const data = await callProxyEndpoint('/api/root-proxy', {
-          action: 'submit_payment_sms',
-          company_id: companyId,
-          payload
-        }, 'ingest_sms');
-        const sw = data?.switch_result;
-        document.getElementById('smsLastSwitchResult').textContent = sw?.executed
-          ? `Switch: ${sw.order_type} (${sw.commission?.mode || 'ok'})`
-          : `Status: ${data?.cross_check?.status || data?.status || 'INGESTED'}`;
-        toast(data?.message || 'SMS ingested.', data?.success === false ? 'error' : 'success');
-        await window.loadIncomingSmsInbox();
-      };
+        sessionStorage.setItem(SESSION_KEY, token);
+        sessionStorage.setItem(META_ROLE_KEY, adminSession.role);
+        sessionStorage.setItem(META_USER_KEY, adminSession.username);
 
-      window.loadIncomingSmsInbox = async function () {
-        if (!getSessionToken()) return;
-        const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
-        const orderType = document.getElementById('inboxOrderTypeFilter')?.value || 'all';
-        try {
-          const data = await callProxyEndpoint('/api/approval-proxy', {
-            action: 'list_incoming_sms',
-            company_id: companyId,
-            payload: { order_type: orderType }
-          }, 'inbox_list');
-          const rows = Array.isArray(data.rows) ? data.rows : [];
-          document.getElementById('badgeInboxCount').textContent = String(rows.length);
-          const body = document.getElementById('smsInboxBody');
-          body.innerHTML = rows.length ? rows.map((r) => `
-            <tr>
-              <td class="py-2 px-3">${esc(r.id)}</td>
-              <td class="py-2 px-3">${esc(r.company_id)}</td>
-              <td class="py-2 px-3">${esc(r.mfs_channel || '-')}</td>
-              <td class="py-2 px-3 text-sky-300">${esc(r.txn_id)}</td>
-              <td class="py-2 px-3 text-emerald-300">${esc(r.amount)}</td>
-              <td class="py-2 px-3 text-amber-300">${esc(r.cross_check_status || '-')}</td>
-              <td class="py-2 px-3">${esc(r.matched_outgoing_id || '-')}</td>
-              <td class="py-2 px-3">${esc(r.status || '-')}</td>
-              <td class="py-2 px-3 text-right font-sans">${actionButtons('sms', r.id)}</td>
-            </tr>
-          `).join('') : `<tr><td colspan="9" class="py-5 text-center text-slate-400 font-sans">No incoming SMS records.</td></tr>`;
-        } catch (_) {}
-      };
-
-      window.refreshAllAdminData = async function () {
-        if (!getSessionToken()) { setAuthScreenVisible(true); return; }
-        const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
-        try {
-          const data = await callProxyEndpoint('/api/approval-proxy', {
-            action: 'get_approval_queues',
-            company_id: companyId
-          }, 'queues');
-
-          const valRows = Array.isArray(data.validity) ? data.validity : [];
-          const licRows = Array.isArray(data.licenses) ? data.licenses : [];
-          const lotRows = Array.isArray(data.lots) ? data.lots : [];
-
-          document.getElementById('badgeValidityCount').textContent = String(valRows.length);
-          document.getElementById('badgeLicenseCount').textContent = String(licRows.length);
-          document.getElementById('badgeLotCount').textContent = String(lotRows.length);
-
-          document.getElementById('validityApprovalsBody').innerHTML = valRows.length ? valRows.map((r) => `
-            <tr>
-              <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
-              <td class="py-2 px-3 font-mono">${esc(r.composite_user_id || '-')}</td>
-              <td class="py-2 px-3">${esc(r.days_requested)}</td>
-              <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.payable_amount)}</td>
-              <td class="py-2 px-3 font-mono text-sky-300">${esc(r.trx_id)}</td>
-              <td class="py-2 px-3">${esc(r.status)}</td>
-              <td class="py-2 px-3 text-right">${actionButtons('validity', r.id)}</td>
-            </tr>
-          `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending validity requests.</td></tr>`;
-
-          document.getElementById('licenseApprovalsBody').innerHTML = licRows.length ? licRows.map((r) => `
-            <tr>
-              <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
-              <td class="py-2 px-3">${esc(r.buyer_name || r.buyer_email || '-')}</td>
-              <td class="py-2 px-3 font-mono">${esc(r.mfs_channel || '-')}</td>
-              <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.amount)}</td>
-              <td class="py-2 px-3 font-mono text-sky-300">${esc(r.txn_id || r.trx_id || '-')}</td>
-              <td class="py-2 px-3">${esc(r.status || '-')}</td>
-              <td class="py-2 px-3 text-right">${actionButtons('license', r.id)}</td>
-            </tr>
-          `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending license submissions.</td></tr>`;
-
-          document.getElementById('lotApprovalsBody').innerHTML = lotRows.length ? lotRows.map((r) => `
-            <tr>
-              <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
-              <td class="py-2 px-3 font-mono text-amber-300">${esc(r.lot_id)}</td>
-              <td class="py-2 px-3 font-mono">${esc(r.owner_composite_user_id)}</td>
-              <td class="py-2 px-3">${esc(r.qty)}</td>
-              <td class="py-2 px-3">${esc(r.status)}</td>
-              <td class="py-2 px-3 text-right">${actionButtons('lot', r.id)}</td>
-            </tr>
-          `).join('') : `<tr><td colspan="6" class="py-4 text-center text-slate-400">No pending lot approvals.</td></tr>`;
-        } catch (_) {}
-
-        await window.loadIncomingSmsInbox();
-      };
-
-      // Fail-closed initial boot
-      const existingToken = getSessionToken();
-      if (existingToken) {
-        adminSession.token = existingToken;
         updateSessionMeta();
         setAuthScreenVisible(false);
-        window.refreshAllAdminData().catch(() => {});
-      } else {
+        toast(`Signed in as ${adminSession.username} (${adminSession.role})`, 'success');
+        await window.refreshAllAdminData();
+      } catch (err) {
+        showAuthAlert(err.message || 'Authentication error.');
         setAuthScreenVisible(true);
+      } finally {
+        if (btn) btn.disabled = false;
       }
-    })();
-  </script>
-</body>
-</html>
+    };
+
+    window.handleAdminLogout = function (reason) {
+      adminSession = { token: '', role: '', username: '' };
+      sessionStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(META_ROLE_KEY);
+      sessionStorage.removeItem(META_USER_KEY);
+      setAuthScreenVisible(true);
+      if (reason && String(reason).trim()) {
+        showAuthAlert(String(reason).trim());
+      } else {
+        hideAuthAlert();
+      }
+    };
+
+    window.switchWorkspaceBlock = function (block) {
+      ['validity', 'license', 'lot', 'inbox'].forEach((name) => {
+        document.getElementById(`block-${name}`)?.classList.toggle('hidden', name !== block);
+      });
+    };
+
+    function actionButtons(type, id) {
+      const safeId = esc(id);
+      return `
+        <button type="button" onclick="decideApprovalItem('${type}','${safeId}','Approved')" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer">Approve</button>
+        <button type="button" onclick="decideApprovalItem('${type}','${safeId}','Rejected')" class="px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer ml-1">Reject</button>
+      `;
+    }
+
+    window.decideApprovalItem = async function (type, id, decision) {
+      if (!getSessionToken()) { window.handleAdminLogout(''); return; }
+      const data = await callProxyEndpoint('/api/approval-proxy', {
+        action: 'decide_approval',
+        company_id: (document.getElementById('inboxCompanyFilter')?.value || '101').trim(),
+        payload: { approval_type: type, id, decision }
+      }, `decide_${type}`);
+      if (data.unauthorized) return;
+      if (data.success === false) {
+        toast(data.message || 'Action failed', 'error');
+        return;
+      }
+      toast(`${type} #${id} -> ${decision}`, 'success');
+      await window.refreshAllAdminData();
+    };
+
+    window.normalizeTxnIdClient = function (raw) {
+      return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+    };
+
+    window.autoParseIncomingSmsFields = function () {
+      const raw = (document.getElementById('rawIncomingSmsInput')?.value || '').trim();
+      if (!raw) return;
+      const ch = /bkash/i.test(raw) ? 'bkash' : /rocket/i.test(raw) ? 'rocket' : 'nagad';
+      const snd = raw.match(/\b(01\d{9}|\+?8801\d{9})\b/);
+      const amt = raw.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+      const trx = raw.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
+      document.getElementById('smsChannelInput').value = ch;
+      if (snd) document.getElementById('smsSenderInput').value = snd[1];
+      if (amt) document.getElementById('smsAmountInput').value = amt[1].replace(/,/g, '');
+      if (trx) document.getElementById('smsTxnInput').value = window.normalizeTxnIdClient(trx[1]);
+    };
+
+    window.ingestIncomingSms = async function () {
+      if (!getSessionToken()) { window.handleAdminLogout(''); return; }
+      const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
+      const payload = {
+        role: 'receiver',
+        direction: 'incoming',
+        mfs_channel: (document.getElementById('smsChannelInput')?.value || 'nagad').trim(),
+        sender_account: (document.getElementById('smsSenderInput')?.value || '').trim(),
+        amount: Number(document.getElementById('smsAmountInput')?.value || 0),
+        txn_id: window.normalizeTxnIdClient(document.getElementById('smsTxnInput')?.value || ''),
+        incoming_sms: (document.getElementById('rawIncomingSmsInput')?.value || '').trim()
+      };
+      const data = await callProxyEndpoint('/api/root-proxy', {
+        action: 'submit_payment_sms',
+        company_id: companyId,
+        payload
+      }, 'ingest_sms');
+      if (data.unauthorized) return;
+      const sw = data?.switch_result;
+      document.getElementById('smsLastSwitchResult').textContent = sw?.executed
+        ? `Switch: ${sw.order_type} (${sw.commission?.mode || 'ok'})`
+        : `Status: ${data?.cross_check?.status || data?.status || 'INGESTED'}`;
+      toast(data?.message || 'SMS ingested.', data?.success === false ? 'error' : 'success');
+      await window.loadIncomingSmsInbox();
+    };
+
+    window.loadIncomingSmsInbox = async function () {
+      if (!getSessionToken()) return;
+      const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
+      const orderType = document.getElementById('inboxOrderTypeFilter')?.value || 'all';
+      try {
+        const data = await callProxyEndpoint('/api/approval-proxy', {
+          action: 'list_incoming_sms',
+          company_id: companyId,
+          payload: { order_type: orderType }
+        }, 'inbox_list');
+        if (data.unauthorized) return;
+        const rows = Array.isArray(data.rows) ? data.rows : [];
+        document.getElementById('badgeInboxCount').textContent = String(rows.length);
+        const body = document.getElementById('smsInboxBody');
+        body.innerHTML = rows.length ? rows.map((r) => `
+          <tr>
+            <td class="py-2 px-3">${esc(r.id)}</td>
+            <td class="py-2 px-3">${esc(r.company_id)}</td>
+            <td class="py-2 px-3">${esc(r.mfs_channel || '-')}</td>
+            <td class="py-2 px-3 text-sky-300">${esc(r.txn_id)}</td>
+            <td class="py-2 px-3 text-emerald-300">${esc(r.amount)}</td>
+            <td class="py-2 px-3 text-amber-300">${esc(r.cross_check_status || '-')}</td>
+            <td class="py-2 px-3">${esc(r.matched_outgoing_id || '-')}</td>
+            <td class="py-2 px-3">${esc(r.status || '-')}</td>
+            <td class="py-2 px-3 text-right font-sans">${actionButtons('sms', r.id)}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="9" class="py-5 text-center text-slate-400 font-sans">No incoming SMS records.</td></tr>`;
+      } catch (err) {
+        console.warn('[inbox load error]:', err);
+      }
+    };
+
+    window.refreshAllAdminData = async function () {
+      if (!getSessionToken()) { window.handleAdminLogout(''); return; }
+      const companyId = (document.getElementById('inboxCompanyFilter')?.value || '101').trim();
+      try {
+        const data = await callProxyEndpoint('/api/approval-proxy', {
+          action: 'get_approval_queues',
+          company_id: companyId
+        }, 'queues');
+        if (data.unauthorized) return;
+
+        const valRows = Array.isArray(data.validity) ? data.validity : [];
+        const licRows = Array.isArray(data.licenses) ? data.licenses : [];
+        const lotRows = Array.isArray(data.lots) ? data.lots : [];
+
+        document.getElementById('badgeValidityCount').textContent = String(valRows.length);
+        document.getElementById('badgeLicenseCount').textContent = String(licRows.length);
+        document.getElementById('badgeLotCount').textContent = String(lotRows.length);
+
+        document.getElementById('validityApprovalsBody').innerHTML = valRows.length ? valRows.map((r) => `
+          <tr>
+            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+            <td class="py-2 px-3 font-mono">${esc(r.composite_user_id || '-')}</td>
+            <td class="py-2 px-3">${esc(r.days_requested)}</td>
+            <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.payable_amount)}</td>
+            <td class="py-2 px-3 font-mono text-sky-300">${esc(r.trx_id)}</td>
+            <td class="py-2 px-3">${esc(r.status)}</td>
+            <td class="py-2 px-3 text-right">${actionButtons('validity', r.id)}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending validity requests.</td></tr>`;
+
+        document.getElementById('licenseApprovalsBody').innerHTML = licRows.length ? licRows.map((r) => `
+          <tr>
+            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+            <td class="py-2 px-3">${esc(r.buyer_name || r.buyer_email || '-')}</td>
+            <td class="py-2 px-3 font-mono">${esc(r.mfs_channel || '-')}</td>
+            <td class="py-2 px-3 font-mono text-emerald-300">${esc(r.amount)}</td>
+            <td class="py-2 px-3 font-mono text-sky-300">${esc(r.txn_id || r.trx_id || '-')}</td>
+            <td class="py-2 px-3">${esc(r.status || '-')}</td>
+            <td class="py-2 px-3 text-right">${actionButtons('license', r.id)}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">No pending license submissions.</td></tr>`;
+
+        document.getElementById('lotApprovalsBody').innerHTML = lotRows.length ? lotRows.map((r) => `
+          <tr>
+            <td class="py-2 px-3 font-mono">${esc(r.id)}</td>
+            <td class="py-2 px-3 font-mono text-amber-300">${esc(r.lot_id)}</td>
+            <td class="py-2 px-3 font-mono">${esc(r.owner_composite_user_id)}</td>
+            <td class="py-2 px-3">${esc(r.qty)}</td>
+            <td class="py-2 px-3">${esc(r.status)}</td>
+            <td class="py-2 px-3 text-right">${actionButtons('lot', r.id)}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="6" class="py-4 text-center text-slate-400">No pending lot approvals.</td></tr>`;
+      } catch (err) {
+        console.warn('[queues load error]:', err);
+      }
+
+      await window.loadIncomingSmsInbox();
+    };
+
+    const existingToken = getSessionToken();
+    if (existingToken) {
+      adminSession.token = existingToken;
+      updateSessionMeta();
+      setAuthScreenVisible(false);
+      window.refreshAllAdminData().catch((err) => console.warn('[init refresh error]:', err));
+    } else {
+      window.handleAdminLogout('');
+    }
+  })();
+</script>
