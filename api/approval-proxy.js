@@ -2,7 +2,7 @@ const crypto = require('crypto');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const SESSION_SECRET = process.env.SIGMA_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const SESSION_SECRET = process.env.SIGMA_SESSION_SECRET || process.env.SESSION_SECRET || '';
 
 const ADMIN_ROLES = new Set([
   'superadmin',
@@ -15,7 +15,7 @@ const ADMIN_ROLES = new Set([
   'owner'
 ]);
 
-const LOGIN_ACTIONS = new Set(['auth_login', 'admin_login']);
+const LOGIN_ACTIONS = new Set(['auth_login', 'admin_login', 'admin_authenticate']);
 
 function jsonResponse(res, status, data) {
   res.statusCode = status;
@@ -83,10 +83,6 @@ function normalizeTxnId(raw) {
     .slice(0, 40);
 }
 
-function hashPassword(password) {
-  return crypto.createHash('sha256').update(String(password || '')).digest('hex');
-}
-
 function timingSafeEqualStr(a, b) {
   const bufA = Buffer.from(String(a), 'utf8');
   const bufB = Buffer.from(String(b), 'utf8');
@@ -121,8 +117,7 @@ function verifyPasswordMatch(plain, stored) {
     return false;
   }
 
-  if (timingSafeEqualStr(p, s)) return true;
-  return timingSafeEqualStr(hashPassword(p).toLowerCase(), s.toLowerCase());
+  return false;
 }
 
 function normalizeDecision(raw) {
@@ -151,7 +146,8 @@ async function sbRequest(path, { method = 'GET', query = '', body = null, prefer
   const resp = await fetch(url, {
     method,
     headers,
-    body: body !== null ? JSON.stringify(body) : undefined
+    body: body !== null ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(8000)
   });
   const text = await resp.text();
   let data = null;
@@ -179,14 +175,15 @@ async function writeAuditLog({ companyId, actor, approvalType, targetId, decisio
         notes: String(notes || '').slice(0, 300)
       }
     });
-  } catch (_) {
-    // Non-blocking audit fallback
-  }
+  } catch (_) {}
 }
 
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
     return jsonResponse(res, 405, { success: false, message: 'Method Not Allowed' });
+  }
+  if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
+    return jsonResponse(res, 500, { success: false, message: 'Server session secret not configured.' });
   }
 
   let body = req.body;
@@ -215,17 +212,11 @@ module.exports = async function handler(req, res) {
         return jsonResponse(res, 401, { success: false, message: 'Username and password required' });
       }
 
-      // 1) super_admin_vault চেক
       let vaultRows = [];
       try {
         vaultRows = await sbRequest('super_admin_vault', {
           query: `admin_id=eq.${encodeURIComponent(username)}&select=*&limit=5`
         });
-        if (!Array.isArray(vaultRows) || vaultRows.length === 0) {
-          vaultRows = await sbRequest('super_admin_vault', {
-            query: `admin_key=eq.${encodeURIComponent(username)}&select=*&limit=5`
-          });
-        }
       } catch (_) {
         vaultRows = [];
       }
@@ -236,39 +227,27 @@ module.exports = async function handler(req, res) {
 
       if (vaultMatch) {
         const adminId = String(vaultMatch.admin_id || username);
-        const exp = Date.now() + 24 * 60 * 60 * 1000;
         const sessionToken = signSessionToken({
           sub: adminId,
           user_name: adminId,
           company_id: String(vaultMatch.company_id || companyId),
           role: 'super_admin',
-          exp
+          exp: Date.now() + 24 * 60 * 60 * 1000
         });
 
         return jsonResponse(res, 200, {
           success: true,
           session_token: sessionToken,
           role: 'super_admin',
-          user_name: adminId,
-          permissions: {
-            all_permissions: true,
-            sms_ingest: true,
-            sms_inbox: true,
-            sms_decide: true,
-            approval_fetch: true,
-            approval_decide: true,
-            accounts_view: true
-          }
+          user_name: adminId
         });
       }
 
-      // 2) accounts_master ফলব্যাক
       const accounts = await sbRequest('accounts_master', {
-        query: `or=(user_name.eq.${encodeURIComponent(username)},composite_user_id.eq.${encodeURIComponent(username)})&select=id,company_id,composite_user_id,user_name,role,status,password`
+        query: `user_name=eq.${encodeURIComponent(username)}&select=id,company_id,composite_user_id,user_name,role,status,password&limit=1`
       });
       const user = Array.isArray(accounts) ? accounts[0] : null;
-      const storedPass = user?.password || '';
-      if (!user || !verifyPasswordMatch(password, storedPass)) {
+      if (!user || !verifyPasswordMatch(password, user.password)) {
         return jsonResponse(res, 401, { success: false, message: 'Invalid admin credentials' });
       }
 
@@ -277,29 +256,19 @@ module.exports = async function handler(req, res) {
         return jsonResponse(res, 403, { success: false, message: 'Admin privileges required' });
       }
 
-      const exp = Date.now() + 24 * 60 * 60 * 1000;
       const sessionToken = signSessionToken({
         sub: user.composite_user_id,
         user_name: user.user_name,
         company_id: String(user.company_id || companyId),
         role,
-        exp
+        exp: Date.now() + 24 * 60 * 60 * 1000
       });
 
       return jsonResponse(res, 200, {
         success: true,
         session_token: sessionToken,
         role,
-        user_name: user.user_name,
-        permissions: {
-          all_permissions: true,
-          sms_ingest: true,
-          sms_inbox: true,
-          sms_decide: true,
-          approval_fetch: true,
-          approval_decide: true,
-          accounts_view: true
-        }
+        user_name: user.user_name
       });
     }
 
@@ -313,136 +282,40 @@ module.exports = async function handler(req, res) {
     }
 
     const actor = session.user_name || session.sub || 'admin';
+    const scopedCid = String(session.role || '').toLowerCase() === 'super_admin' || String(session.role || '').toLowerCase() === 'superadmin'
+      ? companyId
+      : String(session.company_id || companyId);
+    const cidFilter = `company_id=eq.${encodeURIComponent(scopedCid)}`;
 
     if (action === 'get_approval_queues' || action === 'fetch_pending_approvals') {
       const [validity, licenses, lots] = await Promise.all([
         sbRequest('validity_extension_requests', {
-          query: `company_id=eq.${encodeURIComponent(companyId)}&status=eq.Admin%20Approval&order=id.desc`
+          query: `${cidFilter}&status=eq.Admin%20Approval&order=id.desc`
         }).catch(() => []),
         sbRequest('payment_submissions', {
-          query: `company_id=eq.${encodeURIComponent(companyId)}&status=in.(wait_for_admin_approval,matched_pending_approval,Pending)&order=id.desc`
+          query: `${cidFilter}&status=in.(wait_for_admin_approval,matched_pending_approval,Pending)&order=id.desc`
         }).catch(() => []),
         sbRequest('lot_approvals', {
-          query: `company_id=eq.${encodeURIComponent(companyId)}&status=eq.Lot_Pending&order=id.desc`
+          query: `${cidFilter}&status=eq.Lot_Pending&order=id.desc`
         }).catch(() => [])
       ]);
 
       return jsonResponse(res, 200, {
         success: true,
         validity: Array.isArray(validity) ? validity : [],
-        pending_validity: Array.isArray(validity) ? validity : [],
         licenses: Array.isArray(licenses) ? licenses : [],
-        pending_licenses: Array.isArray(licenses) ? licenses : [],
-        lots: Array.isArray(lots) ? lots : [],
-        pending_lots: Array.isArray(lots) ? lots : []
+        lots: Array.isArray(lots) ? lots : []
       });
-    }
-
-    if (action === 'fetch_supervisors_and_accounts') {
-      const accounts = await sbRequest('accounts_master', {
-        query: `company_id=eq.${encodeURIComponent(companyId)}&order=id.desc&limit=200`
-      }).catch(() => []);
-      return jsonResponse(res, 200, { success: true, accounts: Array.isArray(accounts) ? accounts : [] });
     }
 
     if (action === 'list_incoming_sms' || action === 'fetch_incoming_sms_inbox') {
       const rows = await sbRequest('mobile_banking_sms_inbox', {
-        query: `company_id=eq.${encodeURIComponent(companyId)}&order=id.desc&limit=100`
+        query: `${cidFilter}&order=id.desc&limit=100`
       }).catch(() => []);
       return jsonResponse(res, 200, {
         success: true,
-        rows: Array.isArray(rows) ? rows : [],
-        messages: Array.isArray(rows) ? rows : []
+        rows: Array.isArray(rows) ? rows : []
       });
-    }
-
-    if (action === 'ingest_incoming_payment_sms') {
-      const txnId = normalizeTxnId(payload.txn_id || payload.trx_id);
-      if (!txnId) {
-        return jsonResponse(res, 400, { success: false, message: 'Valid txn_id is required' });
-      }
-      const amount = Number(payload.amount || 0);
-      const channel = String(payload.mfs_channel || 'nagad').toLowerCase();
-
-      const existingRows = await sbRequest('mobile_banking_sms_inbox', {
-        query: `company_id=eq.${encodeURIComponent(companyId)}&txn_id=eq.${encodeURIComponent(txnId)}`
-      });
-      const existing = Array.isArray(existingRows) ? existingRows[0] : null;
-      const matched = existing && Math.abs(Number(existing.amount || 0) - amount) < 0.01;
-      const crossStatus = matched ? 'CROSS_MATCHED' : 'INCOMING_ONLY';
-
-      const rowData = {
-        company_id: companyId,
-        mfs_channel: channel,
-        sender_account: String(payload.sender_account || '').slice(0, 32),
-        txn_id: txnId,
-        amount,
-        payment_datetime: String(payload.payment_datetime || new Date().toISOString()).slice(0, 60),
-        incoming_sms: String(payload.incoming_sms || '').slice(0, 600),
-        notes: String(payload.notes || '').slice(0, 200),
-        ingested_by: actor,
-        cross_check_status: crossStatus,
-        status: 'wait_for_admin_approval',
-        updated_at: new Date().toISOString()
-      };
-
-      if (existing) {
-        await sbRequest('mobile_banking_sms_inbox', {
-          method: 'PATCH',
-          query: `id=eq.${existing.id}`,
-          body: rowData
-        });
-      } else {
-        await sbRequest('mobile_banking_sms_inbox', {
-          method: 'POST',
-          prefer: 'return=minimal',
-          body: rowData
-        });
-      }
-
-      await writeAuditLog({
-        companyId,
-        actor,
-        approvalType: 'sms_ingest',
-        targetId: txnId,
-        decision: crossStatus,
-        notes: `Channel=${channel}, Amount=${amount}`
-      });
-
-      return jsonResponse(res, 200, {
-        success: true,
-        status: rowData.status,
-        cross_check: {
-          status: crossStatus,
-          matched_outgoing_id: existing?.matched_outgoing_id || null,
-          outgoing_sms_created_at: existing?.updated_at || null
-        }
-      });
-    }
-
-    if (action === 'decide_incoming_sms') {
-      const id = Number(payload.id || body.id || 0);
-      const txnId = normalizeTxnId(payload.txn_id || body.txn_id);
-      const decision = normalizeDecision(payload.decision || body.decision || payload.status);
-      if (!decision || (!id && !txnId)) {
-        return jsonResponse(res, 400, { success: false, message: 'Invalid decision or target id/txn_id' });
-      }
-      const filter = id
-        ? `id=eq.${id}`
-        : `company_id=eq.${encodeURIComponent(companyId)}&txn_id=eq.${encodeURIComponent(txnId)}`;
-
-      await sbRequest('mobile_banking_sms_inbox', {
-        method: 'PATCH',
-        query: filter,
-        body: {
-          status: toInboxDbStatus(decision),
-          decided_by: actor,
-          decided_at: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        }
-      });
-      await writeAuditLog({ companyId, actor, approvalType: 'sms', targetId: id || txnId, decision });
-      return jsonResponse(res, 200, { success: true, decision, status: toInboxDbStatus(decision) });
     }
 
     if (action === 'decide_approval') {
@@ -454,11 +327,11 @@ module.exports = async function handler(req, res) {
       }
 
       if (approvalType === 'validity') {
-        const reqRows = await sbRequest('validity_extension_requests', { query: `id=eq.${id}` });
+        const reqRows = await sbRequest('validity_extension_requests', { query: `id=eq.${id}&${cidFilter}` });
         const reqRow = Array.isArray(reqRows) ? reqRows[0] : null;
         await sbRequest('validity_extension_requests', {
           method: 'PATCH',
-          query: `id=eq.${id}`,
+          query: `id=eq.${id}&${cidFilter}`,
           body: {
             status: decision,
             approved_at: decision === 'Approved' ? new Date().toISOString() : null
@@ -466,28 +339,35 @@ module.exports = async function handler(req, res) {
         });
         if (decision === 'Approved' && reqRow?.account_id) {
           const days = Math.max(1, Number(reqRow.days_requested || 30));
-          const accRows = await sbRequest('accounts_master', { query: `id=eq.${reqRow.account_id}&select=id,validity_date` });
+          const accRows = await sbRequest('accounts_master', {
+            query: `id=eq.${reqRow.account_id}&select=id,validity_expires_at,validity_days`
+          });
           const acc = Array.isArray(accRows) ? accRows[0] : null;
-          const baseDate = acc?.validity_date && new Date(acc.validity_date) > new Date()
-            ? new Date(acc.validity_date)
-            : new Date();
-          baseDate.setUTCDate(baseDate.getUTCDate() + days);
+          const nowMs = Date.now();
+          const curMs = acc?.validity_expires_at ? new Date(acc.validity_expires_at).getTime() : 0;
+          const baseMs = Math.max(nowMs, Number.isNaN(curMs) ? 0 : curMs);
           await sbRequest('accounts_master', {
             method: 'PATCH',
             query: `id=eq.${reqRow.account_id}`,
-            body: { validity_date: baseDate.toISOString().slice(0, 10) }
+            body: {
+              status: 'Active',
+              validity_days: Number(acc?.validity_days || 30) + days,
+              validity_expires_at: new Date(baseMs + days * 86400000).toISOString(),
+              pending_validity_days: 0,
+              validity_approval_status: 'Approved'
+            }
           });
         }
       } else if (approvalType === 'license') {
         await sbRequest('payment_submissions', {
           method: 'PATCH',
-          query: `id=eq.${id}`,
+          query: `id=eq.${id}&${cidFilter}`,
           body: { status: decision }
         });
       } else if (approvalType === 'lot') {
         await sbRequest('lot_approvals', {
           method: 'PATCH',
-          query: `id=eq.${id}`,
+          query: `id=eq.${id}&${cidFilter}`,
           body: {
             status: decision === 'Approved' ? 'In_Stock' : 'Rejected',
             approved_at: decision === 'Approved' ? new Date().toISOString() : null
@@ -496,7 +376,7 @@ module.exports = async function handler(req, res) {
       } else if (approvalType === 'sms') {
         await sbRequest('mobile_banking_sms_inbox', {
           method: 'PATCH',
-          query: `id=eq.${id}`,
+          query: `id=eq.${id}&${cidFilter}`,
           body: {
             status: toInboxDbStatus(decision),
             decided_by: actor,
@@ -507,7 +387,7 @@ module.exports = async function handler(req, res) {
         return jsonResponse(res, 400, { success: false, message: 'Unknown approval_type' });
       }
 
-      await writeAuditLog({ companyId, actor, approvalType, targetId: id, decision });
+      await writeAuditLog({ companyId: scopedCid, actor, approvalType, targetId: id, decision });
       return jsonResponse(res, 200, { success: true, approval_type: approvalType, id, decision });
     }
 
