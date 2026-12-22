@@ -1,679 +1,508 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="X-Content-Type-Options" content="nosniff" />
-  <meta name="referrer" content="strict-origin-when-cross-origin" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self';" />
-  <title>Sigma PhD — Portal &amp; Workspace</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      font-family: 'Inter', 'Hind Siliguri', sans-serif;
-      background-color: #070b14;
-      color: #f1f5f9;
-      margin: 0;
-      padding: 0;
-      user-select: none;
-      overflow-x: hidden;
-    }
-    input, textarea, select, [contenteditable="true"], #landingFourRows, #landingCrosscheckPanel {
-      user-select: text;
-    }
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 70;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 0.75rem;
-      background: rgba(2, 6, 23, 0.82);
-      backdrop-filter: blur(6px);
-    }
-    .modal-backdrop.is-open {
-      display: flex;
-    }
-    body.parent-modal-locked #parentBottomChrome {
-      display: none !important;
-    }
-  </style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-Content-Type-Options" content="nosniff">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self'; object-src 'none'; base-uri 'self';">
+    <title>My Develop App - Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        bgMain: '#07090d',
+                        cardBg: '#131822',
+                        innerDark: '#080a0f',
+                        accentGreen: '#0fa968',
+                        accentOrange: '#f59e0b',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'Hind Siliguri', 'sans-serif'],
+                        bengali: ['Hind Siliguri', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Inter', 'Hind Siliguri', sans-serif;
+            background-color: #07090d;
+            color: #e2e8f0;
+            user-select: none;
+        }
+        .gradient-text {
+            background: linear-gradient(135deg, #f59e0b 0%, #ef4444 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .buy-btn-gradient {
+            background: linear-gradient(90deg, #f59e0b 0%, #f43f5e 50%, #ec4899 100%);
+            transition: all 0.3s ease;
+        }
+        .buy-btn-gradient:hover {
+            opacity: 0.95;
+            transform: translateY(-1px);
+        }
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: #0d1117; }
+        ::-webkit-scrollbar-thumb { background: #1f293d; border-radius: 10px; }
+        #accountsFrame {
+            width: 100%;
+            min-height: 76px;
+            border: 0;
+            border-radius: 1.25rem;
+            background: transparent;
+            display: block;
+        }
+        #dashboardFrame {
+            width: 100%;
+            min-height: 780px;
+            border: 0;
+            border-radius: 1.25rem;
+            background: transparent;
+            display: block;
+        }
+        @media print {
+            body * { visibility: hidden; }
+            #a4MemoPrintArea, #a4MemoPrintArea * { visibility: visible; }
+            #a4MemoPrintArea {
+                position: fixed; left: 0; top: 0; width: 210mm; min-height: 297mm;
+                margin: 0; padding: 15mm; background: white !important; color: black !important; box-shadow: none !important; z-index: 9999;
+            }
+        }
+    </style>
 </head>
-<body class="bg-[#070b14] text-slate-100 min-h-screen antialiased">
+<body class="min-h-screen flex flex-col items-center justify-start p-2 sm:p-4 bg-slate-950">
 
-  <div id="landingToastHost" class="fixed top-4 right-4 z-[95] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
-
-  <!-- ==================== AUTH GATE (SHOWN BEFORE LOGIN) ==================== -->
-  <section id="portalAuthSection" class="min-h-screen flex items-center justify-center p-4">
-    <div class="w-full max-w-md bg-[#0c1322] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
-      <div class="text-center space-y-1">
-        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
-          <i class="fa-solid fa-shield-halved"></i>
-          <span>Sigmaphd Central Gateway</span>
-        </div>
-        <h1 class="text-2xl font-extrabold text-white tracking-tight">Sigma PhD™</h1>
-        <p class="text-xs text-slate-400">Login with your account or buy a new license ID</p>
-      </div>
-
-      <form id="mainSignInForm" onsubmit="handleMainSignIn(event)" class="space-y-3.5">
-        <div>
-          <label for="loginUserName" class="block text-xs font-semibold text-slate-300 mb-1">User Name / ID</label>
-          <input id="loginUserName" type="text" required autocomplete="username" placeholder="e.g., shafiur_user"
-            class="w-full bg-[#070b14] border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none" />
-        </div>
-        <div>
-          <label for="loginPassword" class="block text-xs font-semibold text-slate-300 mb-1">Password</label>
-          <input id="loginPassword" type="password" required autocomplete="current-password" placeholder="••••••••"
-            class="w-full bg-[#070b14] border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none" />
-        </div>
-
-        <div id="loginErrorBox" class="hidden rounded-xl bg-rose-950/70 border border-rose-500/40 px-3 py-2 text-xs text-rose-200"></div>
-
-        <button id="mainSignInBtn" type="submit"
-          class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm shadow-lg transition cursor-pointer">
-          Sign In
+    <!-- Toast Notification -->
+    <div id="toast" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-[120] w-11/12 max-w-md bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center justify-between text-sm font-medium transition-all duration-300">
+        <span id="toast-text">Action successful!</span>
+        <button type="button" onclick="hideToast()" class="text-white hover:text-emerald-200 ml-2">
+            <i class="fa-solid fa-xmark text-base"></i>
         </button>
-      </form>
-
-      <div class="grid grid-cols-2 gap-2.5 pt-1">
-        <button type="button" onclick="openBuyNewIdModal()"
-          class="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer transition">
-          + Buy New ID
-        </button>
-        <button type="button" onclick="openForgotPasswordModal()"
-          class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs cursor-pointer transition">
-          Forgot Password
-        </button>
-      </div>
     </div>
-  </section>
 
-  <!-- ==================== MAIN WORKSPACE SHELL ==================== -->
-  <div id="portalWorkspaceSection" class="hidden max-w-5xl mx-auto px-3 sm:px-5 py-4 space-y-4">
-    <header class="bg-[#0c1322] border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xl">
-      <div class="space-y-0.5">
-        <div class="flex items-center gap-2">
-          <span class="text-sm font-extrabold text-white">Sigma PhD™</span>
-          <span id="portalUserBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">-</span>
+    <!-- ================= PAGE 1: LOGIN & LANDING ================= -->
+    <div id="page1" class="w-full max-w-md mx-auto space-y-4 my-auto py-4">
+        <div class="bg-[#131822] rounded-3xl p-5 sm:p-6 shadow-2xl border border-slate-800/80 relative overflow-hidden">
+            <div class="flex items-start justify-between mb-5">
+                <div>
+                    <h1 class="text-2xl font-extrabold text-white tracking-tight">My Personal ERP</h1>
+                    <p class="font-bengali text-emerald-400 font-semibold text-sm mt-0.5 tracking-wide"></p>
+                </div>
+                <div class="text-right">
+                    <span class="gradient-text font-black text-lg italic tracking-wider block">Sigma PhD™</span>
+                </div>
+            </div>
+
+            <form onsubmit="handleMainSignIn(event)" class="space-y-4" autocomplete="off">
+                <div>
+                    <input type="text" id="mainUserName" required maxlength="64" pattern="[A-Za-z0-9_@.-]+" autocomplete="username" placeholder="Enter Username"
+                        class="w-full bg-[#080a0f] border border-slate-700/60 rounded-2xl py-3 px-4 text-emerald-400 font-medium tracking-wide focus:outline-none focus:border-emerald-500 transition-all text-sm">
+                </div>
+                <div>
+                    <input type="password" id="mainUserPassword" required minlength="4" maxlength="128" autocomplete="current-password" placeholder="Enter Password"
+                        class="w-full bg-[#080a0f] border border-slate-700/60 rounded-2xl py-3 px-4 text-emerald-400 font-medium tracking-widest focus:outline-none focus:border-emerald-500 transition-all text-sm">
+                </div>
+
+                <button type="submit"
+                    class="w-full bg-[#0fa968] hover:bg-[#0c8e57] text-slate-950 font-bold py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 transition-all active:scale-95 shadow-lg shadow-emerald-900/20 text-base mt-2">
+                    <span>Sign In</span>
+                    <i class="fa-solid fa-arrow-right text-sm"></i>
+                </button>
+            </form>
+
+            <div class="my-4 border-t border-slate-800"></div>
+
+            <button type="button" onclick="openBuyLicenseLandingModal()"
+                class="w-full buy-btn-gradient text-slate-950 font-extrabold py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 shadow-lg active:scale-95 text-base">
+                <i class="fa-solid fa-credit-card text-base text-slate-900"></i>
+                <span>Buy New ID</span>
+            </button>
         </div>
-        <div class="text-[11px] font-mono text-slate-400">
-          Composite ID: <strong id="portalCompositeIdText" class="text-slate-200">-</strong> •
-          Coupon: <strong id="portalCouponText" class="text-amber-300">-</strong>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <button type="button" id="topTabLedgerBtn" onclick="switchPortalTab('ledger')"
-          class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-emerald-500 text-slate-950 cursor-pointer">
-          Ledger &amp; Accounts
-        </button>
-        <button type="button" id="topTabBuyBtn" onclick="openBuyNewIdModal()"
-          class="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-400/15 text-amber-300 border border-amber-400/30 hover:bg-amber-400/25 cursor-pointer">
-          Buy New ID
-        </button>
-        <button type="button" onclick="handlePortalLogout()"
-          class="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600/20 text-rose-300 border border-rose-500/40 hover:bg-rose-600/30 cursor-pointer">
-          Log Out
-        </button>
-      </div>
-    </header>
-
-    <!-- Accounts Sub-frame -->
-    <section class="bg-[#0c1322] border border-slate-800 rounded-2xl p-2.5 shadow-xl">
-      <iframe id="accountsFrame" src="./accounts.html" title="User Account and Devices"
-        sandbox="allow-scripts allow-same-origin allow-forms"
-        class="w-full h-[220px] rounded-xl border-0 bg-transparent transition-all"></iframe>
-    </section>
-
-    <!-- Dashboard Sub-frame -->
-    <section class="bg-[#0c1322] border border-slate-800 rounded-2xl p-2.5 shadow-xl">
-      <iframe id="dashboardFrame" src="./dashboard.html" title="Financial Dashboard and Ledger"
-        sandbox="allow-scripts allow-same-origin allow-forms"
-        class="w-full h-[760px] rounded-xl border-0 bg-transparent transition-all"></iframe>
-    </section>
-
-    <div id="parentBottomChrome" class="text-center text-[11px] text-slate-500 font-mono py-1">
-      Sigmaphd Multi-Tenant Portal • Bridge Active
     </div>
-  </div>
 
-  <!-- ==================== BUY NEW ID MODAL (STEP 1 -> STEP 2) ==================== -->
-  <div id="buyNewIdModal" class="modal-backdrop" onclick="if (event.target === this) closeBuyNewIdModal()">
-    <div class="w-full max-w-lg bg-[#0c1322] border border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div>
-          <h3 class="text-base font-extrabold text-white">Buy New License ID</h3>
-          <p class="text-[11px] text-slate-400">Step 1: Buyer Info → Step 2: MFS Payment &amp; SMS Verify</p>
-        </div>
-        <button type="button" onclick="closeBuyNewIdModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
-      </div>
+    <!-- ================= PAGE 2: HOME SHELL ================= -->
+    <div id="page2" class="hidden w-full max-w-3xl mx-auto space-y-4 py-2">
+        <span id="currentLoggedInUser" class="hidden"></span>
 
-      <!-- Step 1 -->
-      <form id="buyStep1Form" onsubmit="proceedBuyStep2(event)" class="space-y-3 text-xs">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-slate-300 font-semibold mb-1">Buyer Name *</label>
-            <input id="buyBuyerName" type="text" required maxlength="100" placeholder="Full Name"
-              class="w-full bg-[#070b14] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500" />
-          </div>
-          <div>
-            <label class="block text-slate-300 font-semibold mb-1">Mobile Number *</label>
-            <input id="buyBuyerMobile" type="tel" required maxlength="20" placeholder="01XXXXXXXXX"
-              class="w-full bg-[#070b14] border border-slate-700 rounded-xl px-3 py-2 text-white font-mono outline-none focus:border-emerald-500" />
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-slate-300 font-semibold mb-1">Buyer Email *</label>
-            <input id="buyBuyerEmail" type="email" required maxlength="120" placeholder="buyer@example.com"
-              class="w-full bg-[#070b14] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500" />
-          </div>
-          <div>
-            <label class="block text-slate-300 font-semibold mb-1">Coupon Code (Optional)</label>
-            <input id="landingCouponCode" type="text" maxlength="32" placeholder="e.g., 9423"
-              class="w-full bg-[#070b14] border border-slate-700 rounded-xl px-3 py-2 text-amber-300 font-mono outline-none focus:border-amber-400" />
-          </div>
-        </div>
-        <div class="flex items-center justify-between bg-[#070b14] border border-slate-800 rounded-xl px-3.5 py-2.5">
-          <span class="text-slate-400">License Price:</span>
-          <strong id="buyExpectedAmountText" class="text-emerald-400 font-mono text-sm">৳ 500.00</strong>
-        </div>
-        <button type="submit"
-          class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer">
-          Continue to Payment (Step 2)
-        </button>
-      </form>
-
-      <!-- Step 2 -->
-      <div id="buyStep2Panel" class="hidden space-y-3 text-xs">
-        <div class="flex items-center justify-between bg-[#070b14] border border-slate-800 rounded-xl p-3">
-          <div>
-            <div id="landingReceiverMeta" class="text-[10px] text-slate-400 uppercase font-bold">NAGAD • PERSONAL</div>
-            <div id="landingReceiverAccount" class="text-sm font-mono font-extrabold text-emerald-400">-</div>
-          </div>
-          <div class="flex gap-1.5">
-            <button type="button" onclick="selectLandingChannel('nagad')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 font-bold cursor-pointer">Nagad</button>
-            <button type="button" onclick="selectLandingChannel('bkash')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-pink-300 font-bold cursor-pointer">bKash</button>
-            <button type="button" onclick="selectLandingChannel('rocket')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-indigo-300 font-bold cursor-pointer">Rocket</button>
-          </div>
+        <!-- Accounts Module (accounts.html) -->
+        <div id="accountsIframeSection" class="bg-[#131822]/70 border border-slate-800/80 rounded-3xl p-1.5 sm:p-2 shadow-2xl overflow-hidden">
+            <iframe
+                id="accountsFrame"
+                src="accounts.html"
+                title="User Account & Devices"
+                sandbox="allow-scripts allow-same-origin allow-forms"
+                loading="eager"></iframe>
         </div>
 
-        <div>
-          <label class="block text-slate-300 font-semibold mb-1">Sender Mobile Number *</label>
-          <input id="landingSenderMobile" type="tel" maxlength="20" placeholder="01XXXXXXXXX"
-            class="w-full bg-[#070b14] border border-slate-700 rounded-xl px-3 py-2 text-white font-mono outline-none" />
+        <!-- Navigation Tabs Bar -->
+        <div class="bg-[#131822] border border-slate-800/80 rounded-2xl p-2 shadow-xl">
+            <div class="grid grid-cols-3 gap-1 text-xs">
+                <button type="button" onclick="setDashboardFrameTab('dashboard')" class="bg-emerald-600 text-white font-bold py-2 rounded-xl text-center shadow-md">Dashboard</button>
+                <button type="button" onclick="openMyChatModal()" class="bg-[#1a2130] hover:bg-slate-800 text-slate-300 font-medium py-2 rounded-xl text-center border border-slate-700/50">My Chat</button>
+                <button type="button" onclick="openCashMemoModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 rounded-xl text-center shadow-md flex items-center justify-center space-x-1">
+                    <i class="fa-solid fa-receipt"></i>
+                    <span>Cash Memo</span>
+                </button>
+            </div>
         </div>
 
-        <div>
-          <label class="block text-slate-300 font-semibold mb-1">Paste Outgoing Payment SMS *</label>
-          <textarea id="landingSmsInput" rows="3" oninput="parseLandingSmsPreview()"
-            placeholder="Payment to 018... Tk 500 TxnID ABC123XYZ 21/12/2026 14:40"
-            class="w-full bg-[#070b14] border border-slate-700 rounded-xl p-2.5 text-white font-mono outline-none"></textarea>
+        <!-- Dashboard Module (dashboard.html) -->
+        <div id="dashboardIframeSection" class="bg-[#131822]/70 border border-slate-800/80 rounded-3xl p-1.5 sm:p-2 shadow-2xl overflow-hidden">
+            <iframe
+                id="dashboardFrame"
+                src="dashboard.html"
+                title="Financial Dashboard & Ledger"
+                sandbox="allow-scripts allow-same-origin allow-forms"
+                loading="eager"></iframe>
         </div>
-
-        <div id="landingFourRows" class="hidden bg-[#070b14] border border-sky-500/30 rounded-xl p-2.5 font-mono text-[11px] space-y-1">
-          <div class="flex justify-between"><span class="text-slate-400">Receiver:</span><span id="landingRowRecv" class="text-emerald-400">-</span></div>
-          <div class="flex justify-between"><span class="text-slate-400">Amount:</span><span id="landingRowAmt" class="text-amber-400">-</span></div>
-          <div class="flex justify-between"><span class="text-slate-400">TxnID:</span><span id="landingRowTrx" class="text-sky-400">-</span></div>
-          <div class="flex justify-between"><span class="text-slate-400">Date/Time:</span><span id="landingRowDt" class="text-slate-200">-</span></div>
-        </div>
-
-        <div id="landingCrosscheckPanel" class="hidden bg-[#070b14] border border-slate-700 rounded-xl p-2.5 font-mono text-[11px] space-y-1">
-          <div id="landingCrosscheckStatus" class="text-amber-300 font-bold">Status: Ready</div>
-          <div id="landingSwitchResult" class="text-emerald-300"></div>
-        </div>
-
-        <div class="flex gap-2">
-          <button type="button" onclick="backToBuyStep1()" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-200 font-bold cursor-pointer">Back</button>
-          <button type="button" id="landingSubmitSmsBtn" onclick="submitSmsNow()"
-            class="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer">
-            Submit &amp; Verify SMS
-          </button>
-        </div>
-      </div>
     </div>
-  </div>
 
-  <!-- ==================== FORGOT PASSWORD MODAL ==================== -->
-  <div id="forgotPasswordModal" class="modal-backdrop" onclick="if (event.target === this) closeForgotPasswordModal()">
-    <div class="w-full max-w-md bg-[#0c1322] border border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
-        <h3 class="text-base font-extrabold text-white">Forgot Password Verification</h3>
-        <button type="button" onclick="closeForgotPasswordModal()" class="text-slate-400 hover:text-white text-lg cursor-pointer">✕</button>
-      </div>
-      <form onsubmit="handleForgotPasswordSubmit(event)" class="space-y-3 text-xs">
-        <input id="fpUserName" type="text" required placeholder="User Name"
-          class="w-full bg-[#070b14] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none" />
-        <input id="fpEmail" type="email" required placeholder="Registered Email"
-          class="w-full bg-[#070b14] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none" />
-        <input id="fpMobile" type="tel" required placeholder="Registered Mobile"
-          class="w-full bg-[#070b14] border border-slate-700 rounded-xl px-3 py-2 text-white font-mono outline-none" />
-        <div id="fpStatusText" class="text-amber-300 font-mono min-h-[18px]"></div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer">
-          Verify &amp; Request Reset
-        </button>
-      </form>
+    <!-- ================= GLOBAL / SHARED MODALS ================= -->
+    <!-- Buy License Landing Modal (Dynamic from DB pricing_rules + Online Payment Gateway) -->
+    <div id="buyLicenseLandingModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-[#131822] border border-slate-700 w-full max-w-sm rounded-3xl p-5 shadow-2xl relative space-y-3 text-xs">
+            <button type="button" onclick="closeBuyLicenseLandingModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
+            <h3 class="text-base font-bold text-white">Buy New ID / License</h3>
+
+            <form onsubmit="handleLandingBuySubmit(event)" class="space-y-2.5">
+                <div>
+                    <label class="block text-slate-400 mb-1">Buyer Name</label>
+                    <input type="text" id="landingBuyerName" maxlength="100" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Mobile Number</label>
+                    <input type="tel" id="landingBuyerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Email Address</label>
+                    <input type="email" id="landingBuyerEmail" maxlength="120" required class="w-full bg-[#080a0f] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                </div>
+
+                <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-1.5">
+                    <div class="flex justify-between text-slate-300">
+                        <span>Base Price:</span>
+                        <span id="singleBasePriceText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between text-emerald-400">
+                        <span>Discount:</span>
+                        <span id="singleDiscountText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between border-t border-slate-800 pt-1.5 font-semibold text-white">
+                        <span>Subtotal:</span>
+                        <span id="singleSubtotalText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between text-sky-300">
+                        <span>VAT:</span>
+                        <span id="singleVatText" class="font-mono"></span>
+                    </div>
+                    <div class="flex justify-between border-t border-slate-800 pt-1.5 text-sm font-extrabold text-emerald-400">
+                        <span>Net Payable:</span>
+                        <span id="singlePayableText" class="font-mono"></span>
+                    </div>
+                </div>
+
+                <button type="submit" id="singleOnlinePayBtn" class="w-full buy-btn-gradient text-slate-950 font-black py-3 rounded-xl mt-2 cursor-pointer flex items-center justify-center space-x-1.5">
+                    <i class="fa-solid fa-credit-card"></i>
+                    <span id="singleOnlinePayBtnText">Online Payment Gateway</span>
+                </button>
+            </form>
+        </div>
     </div>
-  </div>
 
-  <script>
-    (function initSigmaphdPortal() {
-      const BRIDGE_CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
-      const COMPANY_ID = '101';
-      const DEFAULT_LICENSE_PRICE = 500;
-      const CHANNEL_CACHE = {};
+    <!-- My Chat Modal -->
+    <div id="myChatModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+        <div class="bg-[#131822] border border-slate-700 w-full max-w-md rounded-3xl p-4 sm:p-5 shadow-2xl relative flex flex-col h-[500px] max-h-[88vh]">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
+                <div class="flex items-center space-x-2">
+                    <button type="button" id="chatBackBtn" onclick="exitIndividualChat()" class="hidden bg-slate-800 hover:bg-slate-700 text-amber-400 px-2.5 py-1 rounded-lg text-xs font-bold flex items-center space-x-1 transition-all">
+                        <i class="fa-solid fa-arrow-left"></i>
+                        <span>Exit</span>
+                    </button>
+                    <h3 id="chatModalTitle" class="text-sm sm:text-base font-bold text-white flex items-center space-x-2">
+                        <i class="fa-solid fa-comments text-emerald-400"></i>
+                        <span>My Chat (Universal &amp; Users)</span>
+                    </h3>
+                </div>
+                <button type="button" onclick="closeModal('myChatModal')" class="text-slate-400 hover:text-white p-1 cursor-pointer">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
 
-      const SESSION_KEYS = ['SIGMA_SESSION_TOKEN', 'sigmaphd_session_token', 'sigma_session_token'];
-      let activeSession = {
-        token: '',
-        composite_user_id: '',
-        user_name: '',
-        coupon_code: '',
-        wallet_balance: 0
-      };
-      let landingChannel = 'nagad';
-      let landingParsedSms = null;
+            <div id="universalChatView" class="flex-1 flex flex-col overflow-hidden space-y-3">
+                <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-2.5 space-y-2">
+                    <div class="relative">
+                        <input type="text" id="chatUserSearchInput" maxlength="64" oninput="handleChatUserSearch()"
+                            class="w-full bg-[#131822] border border-slate-700 focus:border-indigo-500 rounded-xl py-2 px-3 text-slate-200 text-xs outline-none">
+                    </div>
+                    <div id="chatSearchResultsContainer" class="hidden flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pt-0.5"></div>
+                </div>
 
-      window.createClientIdempotencyKey = function (prefix = 'sig') {
-        const rand = Math.random().toString(36).slice(2, 10);
-        return `${prefix}_${Date.now()}_${rand}`;
-      };
+                <div class="flex-1 bg-[#080a0f] border border-slate-800 rounded-2xl p-3 overflow-y-auto space-y-2.5 text-xs" id="universalChatBox"></div>
 
-      function showLandingToast(msg, tone = 'info') {
-        const host = document.getElementById('landingToastHost');
-        if (!host) return;
-        const el = document.createElement('div');
-        const cls = tone === 'error'
-          ? 'bg-rose-950/95 border-rose-500/60 text-rose-200'
-          : tone === 'success'
-            ? 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200'
-            : 'bg-slate-900/95 border-slate-600 text-slate-100';
-        el.className = `pointer-events-auto border rounded-xl px-3.5 py-2.5 text-xs font-semibold shadow-xl ${cls}`;
-        el.textContent = String(msg || '');
-        host.appendChild(el);
-        setTimeout(() => el.remove(), 3600);
-      }
+                <form onsubmit="sendUniversalMessage(event)" novalidate class="flex items-center space-x-2">
+                    <input type="text" id="universalMsgInput" maxlength="500"
+                        class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 text-xs focus:outline-none focus:border-emerald-500">
+                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-2.5 px-4 rounded-xl text-xs flex items-center space-x-1 shadow cursor-pointer">
+                        <span>Send</span>
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </button>
+                </form>
+            </div>
 
-      function readStoredSession() {
-        let token = '';
-        for (const k of SESSION_KEYS) {
-          token = sessionStorage.getItem(k) || localStorage.getItem(k) || '';
-          if (token) break;
-        }
-        try {
-          const raw = sessionStorage.getItem('sigmaphd_user_scope') || localStorage.getItem('sigmaphd_user_scope');
-          const scope = raw ? JSON.parse(raw) : {};
-          activeSession = {
-            token: token.trim(),
-            composite_user_id: String(scope.composite_user_id || '').trim(),
-            user_name: String(scope.user_name || '').trim(),
-            coupon_code: String(scope.coupon_code || '').trim(),
-            wallet_balance: Number(scope.wallet_balance || 0)
-          };
-        } catch (_) {
-          activeSession.token = token.trim();
-        }
-        window.getSigmaSessionToken = () => activeSession.token;
-        window.GLOBAL_COMPANY_ID = COMPANY_ID;
-        window.ACTIVE_COMPOSITE_USER_ID = activeSession.composite_user_id;
-      }
+            <div id="individualChatView" class="hidden flex-1 flex flex-col overflow-hidden space-y-3">
+                <div class="bg-indigo-950/30 border border-indigo-500/30 rounded-xl px-3 py-2 flex items-center justify-between text-xs">
+                    <span class="text-indigo-300 font-semibold flex items-center space-x-1.5">
+                        <span class="w-2 h-2 bg-emerald-400 rounded-full animate-pulse"></span>
+                        <span>Private Chat with <strong id="activeChatPartnerName" class="text-white"></strong></span>
+                    </span>
+                    <button type="button" onclick="exitIndividualChat()" class="bg-rose-600/20 hover:bg-rose-600/40 text-rose-400 border border-rose-500/30 px-2.5 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer">
+                        Exit Chat
+                    </button>
+                </div>
 
-      function persistSession(data = {}) {
-        const token = String(data.session_token || data.token || activeSession.token || '').trim();
-        const scope = {
-          composite_user_id: String(data.composite_user_id || activeSession.composite_user_id || '').trim(),
-          user_name: String(data.user_name || activeSession.user_name || '').trim(),
-          coupon_code: String(data.coupon_code || activeSession.coupon_code || '').trim(),
-          wallet_balance: Number(data.wallet_balance ?? activeSession.wallet_balance ?? 0)
-        };
-        activeSession = { token, ...scope };
-        SESSION_KEYS.forEach((k) => {
-          if (token) {
-            sessionStorage.setItem(k, token);
-            localStorage.setItem(k, token);
-          }
-        });
-        try {
-          const serialized = JSON.stringify(scope);
-          sessionStorage.setItem('sigmaphd_user_scope', serialized);
-          localStorage.setItem('sigmaphd_user_scope', serialized);
-        } catch (_) {}
-        window.ACTIVE_COMPOSITE_USER_ID = scope.composite_user_id;
-        renderPortalHeader();
-        broadcastUserScopeToFrames();
-      }
+                <div class="flex-1 bg-[#080a0f] border border-slate-800 rounded-2xl p-3 overflow-y-auto space-y-2.5 text-xs" id="individualChatBox"></div>
 
-      function clearSession() {
-        activeSession = { token: '', composite_user_id: '', user_name: '', coupon_code: '', wallet_balance: 0 };
-        [...SESSION_KEYS, 'sigma_renewal_token', 'composite_user_id'].forEach((k) => {
-          sessionStorage.removeItem(k);
-          localStorage.removeItem(k);
-        });
-        sessionStorage.removeItem('sigmaphd_user_scope');
-        localStorage.removeItem('sigmaphd_user_scope');
-        window.ACTIVE_COMPOSITE_USER_ID = '';
-      }
+                <form onsubmit="sendIndividualMessage(event)" novalidate class="flex items-center space-x-2">
+                    <input type="text" id="individualMsgInput" maxlength="500"
+                        class="flex-1 bg-[#080a0f] border border-slate-700 rounded-xl py-2.5 px-3 text-slate-200 text-xs focus:outline-none focus:border-indigo-500">
+                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center space-x-1 shadow cursor-pointer">
+                        <span>Send</span>
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
 
-      function renderPortalHeader() {
-        const hasAuth = Boolean(activeSession.token || activeSession.composite_user_id);
-        document.getElementById('portalAuthSection')?.classList.toggle('hidden', hasAuth);
-        document.getElementById('portalWorkspaceSection')?.classList.toggle('hidden', !hasAuth);
+    <!-- Cash Memo Builder Modal -->
+    <div id="cashMemoModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+        <div class="bg-[#131822] border border-slate-700 w-full max-w-lg rounded-3xl p-4 sm:p-5 shadow-2xl relative space-y-3 my-auto max-h-[92vh] overflow-y-auto">
+            <button type="button" onclick="closeModal('cashMemoModal')" class="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
+            <h3 class="text-base font-bold text-white flex items-center space-x-2">
+                <i class="fa-solid fa-receipt text-indigo-400"></i>
+                <span>Custom Cash Memo Builder (Cart System)</span>
+            </h3>
 
-        const badge = document.getElementById('portalUserBadge');
-        const compEl = document.getElementById('portalCompositeIdText');
-        const coupEl = document.getElementById('portalCouponText');
-        if (badge) badge.textContent = activeSession.user_name || 'Authenticated';
-        if (compEl) compEl.textContent = activeSession.composite_user_id || '-';
-        if (coupEl) coupEl.textContent = activeSession.coupon_code || '-';
-      }
+            <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
+                <div class="flex justify-between items-center">
+                    <p class="text-amber-400 font-bold text-[11px] uppercase tracking-wider">Business Setup (One-Time Header &amp; Footer)</p>
+                    <button type="button" id="lockBusinessSetupBtn" onclick="lockBusinessSetup()" class="bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold px-2 py-0.5 rounded text-[10px]">Lock Setup</button>
+                </div>
+                <div class="space-y-1.5">
+                    <input type="text" id="memoHeaderConfig" maxlength="160" class="w-full bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="text" id="memoFooterConfig" maxlength="160" class="w-full bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-300">
+                </div>
+            </div>
 
-      function broadcastUserScopeToFrames() {
-        const msg = {
-          channel: BRIDGE_CHANNEL,
-          type: 'SET_USER_SCOPE',
-          compositeUserId: activeSession.composite_user_id,
-          wallet_balance: activeSession.wallet_balance,
-          payload: {
-            composite_user_id: activeSession.composite_user_id,
-            user_name: activeSession.user_name,
-            coupon_code: activeSession.coupon_code,
-            wallet_balance: activeSession.wallet_balance
-          }
-        };
-        ['accountsFrame', 'dashboardFrame'].forEach((id) => {
-          const frame = document.getElementById(id);
-          if (frame && frame.contentWindow) {
-            frame.contentWindow.postMessage(msg, window.location.origin);
-          }
-        });
-      }
+            <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
+                <p class="text-emerald-400 font-bold text-[11px] uppercase tracking-wider">Customer Details (Open)</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input type="text" id="memoCustomerName" maxlength="100" class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                    <input type="tel" id="memoCustomerMobile" maxlength="20" pattern="[0-9+\-\s]{7,20}" class="bg-[#131822] border border-slate-700 rounded-xl py-2 px-3 text-slate-200">
+                </div>
+            </div>
 
-      window.handleMainSignIn = async function (event) {
-        event.preventDefault();
-        const userName = (document.getElementById('loginUserName')?.value || '').trim();
-        const password = document.getElementById('loginPassword')?.value || '';
-        const errBox = document.getElementById('loginErrorBox');
-        const btn = document.getElementById('mainSignInBtn');
-        if (!userName || !password) return;
+            <div class="bg-[#080a0f] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
+                <p class="text-indigo-400 font-bold text-[11px] uppercase tracking-wider">Add Product (Open)</p>
+                <div class="grid grid-cols-12 gap-1.5">
+                    <input type="text" id="memoProdDesc" maxlength="140" class="col-span-6 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2.5 text-slate-200">
+                    <input type="number" id="memoProdQty" min="1" max="100000" class="col-span-2 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2 text-center text-slate-200">
+                    <input type="number" id="memoProdRate" min="0" max="100000000" step="0.01" class="col-span-4 bg-[#131822] border border-slate-700 rounded-xl py-2 px-2.5 text-emerald-400">
+                </div>
+                <button type="button" onclick="addProductToMemoCart()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 rounded-xl text-xs">Add Item to Cart</button>
 
-        if (errBox) errBox.classList.add('hidden');
-        if (btn) btn.disabled = true;
+                <div class="overflow-x-auto border border-slate-800 rounded-xl mt-2">
+                    <table class="w-full text-left text-[11px]">
+                        <thead class="bg-[#131822] text-slate-400 border-b border-slate-800">
+                            <tr>
+                                <th class="py-1.5 px-2">Item</th>
+                                <th class="py-1.5 px-1 text-center">Qty</th>
+                                <th class="py-1.5 px-1 text-right">Rate</th>
+                                <th class="py-1.5 px-2 text-right">Total</th>
+                                <th class="py-1.5 px-1 text-center">×</th>
+                            </tr>
+                        </thead>
+                        <tbody id="memoCartTableBody" class="divide-y divide-slate-800/60"></tbody>
+                    </table>
+                </div>
+                <div class="flex justify-between items-center pt-1 font-extrabold text-sm">
+                    <span class="text-slate-300">Grand Total:</span>
+                    <span id="memoCartGrandTotal" class="text-emerald-400 font-mono"></span>
+                </div>
+            </div>
 
-        try {
-          const res = await fetch('/api/root-proxy', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Idempotency-Key': window.createClientIdempotencyKey('auth_login')
-            },
-            body: JSON.stringify({
-              action: 'authenticate_user',
-              company_id: COMPANY_ID,
-              payload: {
-                user_name: userName,
-                username: userName,
-                password
-              }
-            })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || data.success === false) {
-            throw new Error(data.message || data.error || 'Authentication failed');
-          }
-          persistSession({
-            token: data.session_token || data.token || '',
-            composite_user_id: data.composite_user_id || data.user?.composite_user_id || '',
-            user_name: data.user_name || data.user?.user_name || userName,
-            coupon_code: data.coupon_code || data.user?.coupon_code || '',
-            wallet_balance: data.wallet_balance ?? data.user?.wallet_balance ?? 0
-          });
-          showLandingToast('লগইন সফল হয়েছে।', 'success');
-        } catch (err) {
-          if (errBox) {
-            errBox.textContent = err.message || 'Sign-in failed';
-            errBox.classList.remove('hidden');
-          }
-          showLandingToast(err.message || 'Sign-in failed', 'error');
-        } finally {
-          if (btn) btn.disabled = false;
-        }
-      };
+            <button type="button" onclick="openA4PdfPreview()" class="w-full bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-extrabold py-3 rounded-xl text-xs shadow-lg flex items-center justify-center space-x-1.5">
+                <i class="fa-solid fa-file-pdf"></i><span>PDF Preview (A4 Size)</span>
+            </button>
+        </div>
+    </div>
 
-      window.handlePortalLogout = function () {
-        clearSession();
-        renderPortalHeader();
-        showLandingToast('লগআউট সম্পন্ন হয়েছে।', 'info');
-      };
+    <!-- A4 PDF Preview Modal -->
+    <div id="a4PdfPreviewModal" class="hidden fixed inset-0 z-[110] bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-2 sm:p-4 overflow-y-auto">
+        <div class="bg-white text-black w-full max-w-2xl rounded-2xl p-6 shadow-2xl relative space-y-4 my-auto">
+            <button type="button" onclick="document.getElementById('a4PdfPreviewModal').classList.add('hidden')" class="absolute top-4 right-4 text-slate-700 hover:text-black text-xl"><i class="fa-solid fa-xmark"></i></button>
+            <div id="a4PdfContentBox" class="border border-slate-300 p-6 rounded-xl bg-white shadow-inner space-y-4 text-sm font-sans"></div>
+            <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
+                <button type="button" onclick="saveMemoToDevice()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 px-5 rounded-xl text-xs flex items-center space-x-1.5 shadow">
+                    <i class="fa-solid fa-download"></i><span>Save in Device</span>
+                </button>
+                <button type="button" onclick="printMemoPdf()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-5 rounded-xl text-xs flex items-center space-x-1.5 shadow">
+                    <i class="fa-solid fa-print"></i><span>Print</span>
+                </button>
+            </div>
+        </div>
+    </div>
 
-      window.switchPortalTab = function (tab) {
-        const frame = document.getElementById('dashboardFrame');
-        if (frame && frame.contentWindow) {
-          frame.contentWindow.postMessage({
-            channel: BRIDGE_CHANNEL,
-            type: 'SWITCH_TAB',
-            payload: { tab: tab === 'memo' ? 'memo' : 'dashboard' }
-          }, window.location.origin);
-        }
-      };
+    <!-- Hidden A4 Print Area -->
+    <div id="a4MemoPrintArea" class="hidden"></div>
 
-      async function fetchChannelAccountFromBackend(channel) {
-        if (CHANNEL_CACHE[channel]) return CHANNEL_CACHE[channel];
-        const headers = {
-          'Content-Type': 'application/json',
-          'X-Idempotency-Key': window.createClientIdempotencyKey(`mfs_${channel}`)
-        };
-        if (activeSession.token) headers.Authorization = `Bearer ${activeSession.token}`;
+    <!-- Parent Bridge Controller (Parent <-> accounts.html & dashboard.html) -->
+    <script>
+        (function initParentIframeBridge() {
+            const CHANNEL = 'SIGMAPHD_DASHBOARD_BRIDGE';
+            const accountsFrame = document.getElementById('accountsFrame');
+            const dashboardFrame = document.getElementById('dashboardFrame');
+            let activeScopeKey = '';
 
-        try {
-          const res = await fetch('/api/root-proxy', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              action: 'get_payment_accounts',
-              company_id: COMPANY_ID,
-              payload: { channel }
-            })
-          });
-          const data = await res.json().catch(() => ({}));
-          const acc = Array.isArray(data.accounts) ? (data.accounts.find((x) => x && x.is_active !== false) || data.accounts[0]) : null;
-          if (acc?.account_number) {
-            CHANNEL_CACHE[channel] = acc;
-            return acc;
-          }
-        } catch (_) {}
-        return { channel_type: channel, account_number: '01818589423', account_type: 'personal' };
-      }
+            function sanitizeIdentifier(raw) {
+                if (typeof raw !== 'string') return '';
+                return raw.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64);
+            }
 
-      window.selectLandingChannel = async function (channel) {
-        landingChannel = channel;
-        const acc = await fetchChannelAccountFromBackend(channel);
-        const metaEl = document.getElementById('landingReceiverMeta');
-        const numEl = document.getElementById('landingReceiverAccount');
-        if (metaEl) metaEl.textContent = `${String(channel).toUpperCase()} • ${String(acc.account_type || 'personal').toUpperCase()}`;
-        if (numEl) numEl.textContent = acc.account_number;
-      };
+            function getActiveScopeKey() {
+                const userEl = document.getElementById('currentLoggedInUser');
+                const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
+                if (cleanUser) {
+                    activeScopeKey = `101_${cleanUser}`;
+                    return activeScopeKey;
+                }
+                return activeScopeKey || '';
+            }
 
-      window.openBuyNewIdModal = function () {
-        document.getElementById('buyStep1Form')?.classList.remove('hidden');
-        document.getElementById('buyStep2Panel')?.classList.add('hidden');
-        document.getElementById('buyNewIdModal')?.classList.add('is-open');
-        document.body.classList.add('parent-modal-locked');
-      };
+            function buildScopePayload(extra = {}) {
+                const userEl = document.getElementById('currentLoggedInUser');
+                const cleanUser = sanitizeIdentifier(userEl && userEl.textContent ? userEl.textContent.trim() : '');
+                const compId = sanitizeIdentifier(extra.composite_user_id || window.ACTIVE_COMPOSITE_USER_ID || '');
+                return {
+                    scopeKey: getActiveScopeKey(),
+                    composite_user_id: compId,
+                    user_name: cleanUser,
+                    ...extra
+                };
+            }
 
-      window.closeBuyNewIdModal = function () {
-        document.getElementById('buyNewIdModal')?.classList.remove('is-open');
-        document.body.classList.remove('parent-modal-locked');
-      };
+            function postToFrame(frameEl, type, payload = {}) {
+                if (!frameEl || !frameEl.contentWindow) return;
+                const fullPayload = buildScopePayload(payload);
+                frameEl.contentWindow.postMessage({
+                    channel: CHANNEL,
+                    type,
+                    scopeKey: fullPayload.scopeKey,
+                    compositeUserId: fullPayload.composite_user_id,
+                    payload: fullPayload
+                }, window.location.origin);
+            }
 
-      window.proceedBuyStep2 = async function (event) {
-        event.preventDefault();
-        document.getElementById('buyStep1Form')?.classList.add('hidden');
-        document.getElementById('buyStep2Panel')?.classList.remove('hidden');
-        await window.selectLandingChannel(landingChannel);
-      };
+            window.syncDashboardIframeUser = function syncDashboardIframeUser(scopeKey, extraPayload = {}) {
+                const cleanKey = sanitizeIdentifier(scopeKey);
+                if (cleanKey) {
+                    activeScopeKey = cleanKey;
+                }
+                if (extraPayload && extraPayload.composite_user_id) {
+                    window.ACTIVE_COMPOSITE_USER_ID = sanitizeIdentifier(extraPayload.composite_user_id);
+                }
+                if (dashboardFrame) {
+                    const currentSrc = dashboardFrame.getAttribute('src') || '';
+                    if (!currentSrc.startsWith('dashboard.html')) {
+                        dashboardFrame.setAttribute('src', 'dashboard.html');
+                    }
+                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', extraPayload);
+                }
+                if (accountsFrame) {
+                    const currentAccSrc = accountsFrame.getAttribute('src') || '';
+                    if (!currentAccSrc.startsWith('accounts.html')) {
+                        accountsFrame.setAttribute('src', 'accounts.html');
+                    }
+                    postToFrame(accountsFrame, 'SET_USER_SCOPE', extraPayload);
+                }
+            };
 
-      window.backToBuyStep1 = function () {
-        document.getElementById('buyStep2Panel')?.classList.add('hidden');
-        document.getElementById('buyStep1Form')?.classList.remove('hidden');
-      };
+            window.setDashboardFrameTab = function setDashboardFrameTab(tabName) {
+                const allowedTabs = ['dashboard', 'ledger', 'reports', 'loans'];
+                const safeTab = allowedTabs.includes(tabName) ? tabName : 'dashboard';
+                postToFrame(dashboardFrame, 'SWITCH_TAB', { tab: safeTab });
+            };
 
-      window.parseLandingSmsPreview = function () {
-        const raw = (document.getElementById('landingSmsInput')?.value || '').replace(/\s+/g, ' ').trim();
-        if (!raw) return;
-        const recvMatch = raw.match(/\b(?:to|uddokta)\s*(?:A\/C\s*[:\-]?\s*)?[:\-]?\s*['"]?(\+?880\d{10}|01\d{9}|\*+\d{2,6})['"]?/i);
-        const amtMatch = raw.match(/\b(?:Tk\.?|BDT)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-        const trxMatch = raw.match(/\b(?:TxnID|TxnId|TrxID|TrxId)\s*[:#-]?\s*([A-Z0-9]{5,25})\b/i);
-        const dtMatch = raw.match(/(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?:\s+[01]?\d:[0-5]\d)?)/i);
+            [accountsFrame, dashboardFrame].forEach((frameEl) => {
+                if (!frameEl) return;
+                frameEl.addEventListener('load', () => {
+                    postToFrame(frameEl, 'SET_USER_SCOPE');
+                    postToFrame(frameEl, 'REQUEST_HEIGHT');
+                });
+            });
 
-        const amount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : null;
-        const txnId = trxMatch ? trxMatch[1].toUpperCase() : '';
-        const receiver = recvMatch ? recvMatch[1] : (document.getElementById('landingReceiverAccount')?.textContent || '');
-        const dt = dtMatch ? dtMatch[1] : '';
+            window.addEventListener('message', (event) => {
+                if (!event.origin || event.origin !== window.location.origin) {
+                    return;
+                }
+                const isFromAccounts = Boolean(accountsFrame && event.source === accountsFrame.contentWindow);
+                const isFromDashboard = Boolean(dashboardFrame && event.source === dashboardFrame.contentWindow);
+                if (!isFromAccounts && !isFromDashboard) {
+                    return;
+                }
 
-        landingParsedSms = { receiver_account: receiver, amount, txn_id: txnId, payment_datetime: dt, raw_message: raw };
-        document.getElementById('landingFourRows')?.classList.remove('hidden');
-        document.getElementById('landingRowRecv').textContent = receiver || '-';
-        document.getElementById('landingRowAmt').textContent = amount !== null ? `৳ ${amount.toFixed(2)}` : '-';
-        document.getElementById('landingRowTrx').textContent = txnId || '-';
-        document.getElementById('landingRowDt').textContent = dt || '-';
-      };
+                const data = event.data;
+                if (!data || data.channel !== CHANNEL) return;
 
-      async function postLandingVerificationToBackend(payload) {
-        const headers = {
-          'Content-Type': 'application/json',
-          'X-Idempotency-Key': window.createClientIdempotencyKey('landing_sms')
-        };
-        if (activeSession.token) headers.Authorization = `Bearer ${activeSession.token}`;
+                if (data.type === 'FRAME_HEIGHT' && typeof data.height === 'number' && Number.isFinite(data.height)) {
+                    const targetFrame = isFromAccounts ? accountsFrame : dashboardFrame;
+                    const minH = isFromAccounts ? 74 : 520;
+                    const safeHeight = Math.min(4000, Math.max(minH, Math.ceil(data.height) + 16));
+                    if (targetFrame) targetFrame.style.height = `${safeHeight}px`;
+                } else if (data.type === 'TOAST' && typeof window.showToast === 'function') {
+                    const safeMsg = typeof data.message === 'string' ? data.message.slice(0, 200) : 'Updated';
+                    const allowedVariants = ['success', 'error', 'warning', 'info', 'warn'];
+                    const safeVariant = allowedVariants.includes(data.variant) ? data.variant : 'success';
+                    window.showToast(safeMsg, safeVariant);
+                } else if (data.type === 'OPEN_MODAL') {
+                    if (data.modal === 'chat' && typeof window.openMyChatModal === 'function') window.openMyChatModal();
+                    if (data.modal === 'memo' && typeof window.openCashMemoModal === 'function') window.openCashMemoModal();
+                } else if (data.type === 'REQUEST_USER_SCOPE') {
+                    const targetFrame = isFromAccounts ? accountsFrame : dashboardFrame;
+                    postToFrame(targetFrame, 'SET_USER_SCOPE', {
+                        composite_user_id: sanitizeIdentifier(data.compositeUserId || data.payload?.composite_user_id || '')
+                    });
+                } else if (data.type === 'LOGOUT' && typeof window.handleLogOut === 'function') {
+                    window.handleLogOut();
+                } else if (data.type === 'ACCOUNTS_STATE_UPDATED' && isFromAccounts) {
+                    postToFrame(dashboardFrame, 'REQUEST_HEIGHT');
+                }
+            });
 
-        const res = await fetch('/api/root-proxy', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            action: 'submit_payment_sms',
-            company_id: COMPANY_ID,
-            payload
-          })
-        });
-        return res.json().catch(() => ({}));
-      }
+            const userEl = document.getElementById('currentLoggedInUser');
+            if (userEl && typeof MutationObserver !== 'undefined') {
+                new MutationObserver(() => {
+                    const cleanUser = sanitizeIdentifier(userEl.textContent ? userEl.textContent.trim() : '');
+                    activeScopeKey = cleanUser ? `101_${cleanUser}` : '';
+                    postToFrame(dashboardFrame, 'SET_USER_SCOPE', { user_name: cleanUser });
+                    postToFrame(accountsFrame, 'SET_USER_SCOPE', { user_name: cleanUser });
+                }).observe(userEl, { childList: true, characterData: true, subtree: true });
+            }
+        })();
+    </script>
 
-      window.submitSmsNow = async function () {
-        window.parseLandingSmsPreview();
-        const buyerName = (document.getElementById('buyBuyerName')?.value || '').trim();
-        const buyerMobile = (document.getElementById('buyBuyerMobile')?.value || '').trim();
-        const buyerEmail = (document.getElementById('buyBuyerEmail')?.value || '').trim();
-        const senderMobile = (document.getElementById('landingSenderMobile')?.value || '').trim();
-        const couponCode = (document.getElementById('landingCouponCode')?.value || '').trim();
-
-        if (!buyerName || !buyerMobile || !buyerEmail || !senderMobile || !landingParsedSms?.txn_id) {
-          showLandingToast('সব তথ্য ও সঠিক SMS দিন।', 'error');
-          return;
-        }
-
-        const panel = document.getElementById('landingCrosscheckPanel');
-        const statusEl = document.getElementById('landingCrosscheckStatus');
-        const swEl = document.getElementById('landingSwitchResult');
-        panel?.classList.remove('hidden');
-        if (statusEl) statusEl.textContent = 'Status: Verifying...';
-
-        const result = await postLandingVerificationToBackend({
-          role: 'sender',
-          direction: 'outgoing',
-          context_type: 'NEW_LICENSE_PURCHASE',
-          buyer_name: buyerName,
-          buyer_mobile: buyerMobile,
-          buyer_email: buyerEmail,
-          coupon_code: couponCode,
-          mfs_channel: landingChannel,
-          sender_account: senderMobile,
-          sender_mobile: senderMobile,
-          receiver_account: landingParsedSms.receiver_account,
-          txn_id: landingParsedSms.txn_id,
-          trx_id: landingParsedSms.txn_id,
-          amount: landingParsedSms.amount || DEFAULT_LICENSE_PRICE,
-          expected_amount: DEFAULT_LICENSE_PRICE,
-          payment_datetime: landingParsedSms.payment_datetime,
-          outgoing_sms: landingParsedSms.raw_message
-        });
-
-        const status = String(result?.cross_check?.status || result?.status || 'PENDING_RECEIVER_SMS').toUpperCase();
-        if (statusEl) statusEl.textContent = `Status: ${status}`;
-        const sw = result?.switch_result;
-        if (sw?.executed && swEl) {
-          swEl.textContent = `${sw.order_type} সম্পন্ন${sw.commission?.mode ? ` (${sw.commission.mode})` : ''}`;
-        } else if (swEl) {
-          swEl.textContent = result?.message || '';
-        }
-        showLandingToast(`SMS Status: ${status}`, status === 'CROSS_MATCHED' ? 'success' : 'info');
-      };
-
-      window.openForgotPasswordModal = function () {
-        document.getElementById('forgotPasswordModal')?.classList.add('is-open');
-        document.body.classList.add('parent-modal-locked');
-      };
-
-      window.closeForgotPasswordModal = function () {
-        document.getElementById('forgotPasswordModal')?.classList.remove('is-open');
-        document.body.classList.remove('parent-modal-locked');
-      };
-
-      window.handleForgotPasswordSubmit = async function (event) {
-        event.preventDefault();
-        const statusEl = document.getElementById('fpStatusText');
-        const payload = {
-          user_name: (document.getElementById('fpUserName')?.value || '').trim(),
-          buyer_email: (document.getElementById('fpEmail')?.value || '').trim(),
-          buyer_mobile: (document.getElementById('fpMobile')?.value || '').trim()
-        };
-        if (statusEl) statusEl.textContent = 'Checking account details...';
-        try {
-          const res = await fetch('/api/root-proxy', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Idempotency-Key': window.createClientIdempotencyKey('forgot_pw')
-            },
-            body: JSON.stringify({ action: 'request_password_reset', company_id: COMPANY_ID, payload })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (statusEl) statusEl.textContent = data.message || (res.ok ? 'Reset request submitted.' : 'Verification failed.');
-        } catch (_) {
-          if (statusEl) statusEl.textContent = 'Network error. Please retry.';
-        }
-      };
-
-      window.addEventListener('message', (event) => {
-        if (!event.origin || event.origin !== window.location.origin) return;
-        const data = event.data;
-        if (!data || data.channel !== BRIDGE_CHANNEL) return;
-
-        if (data.type === 'REQUEST_USER_SCOPE') {
-          broadcastUserScopeToFrames();
-        } else if (data.type === 'FRAME_HEIGHT' && Number(data.height) > 0) {
-          const nextH = Math.min(Math.max(Number(data.height), 180), 1400);
-          if (event.source === document.getElementById('accountsFrame')?.contentWindow) {
-            document.getElementById('accountsFrame').style.height = `${nextH}px`;
-          } else if (event.source === document.getElementById('dashboardFrame')?.contentWindow) {
-            document.getElementById('dashboardFrame').style.height = `${nextH}px`;
-          }
-        } else if (data.type === 'MODAL_VISIBILITY') {
-          document.body.classList.toggle('parent-modal-locked', Boolean(data.hidden));
-        } else if (data.type === 'LOGOUT') {
-          window.handlePortalLogout();
-        }
-      });
-
-      readStoredSession();
-      renderPortalHeader();
-      document.getElementById('accountsFrame')?.addEventListener('load', broadcastUserScopeToFrames);
-      document.getElementById('dashboardFrame')?.addEventListener('load', broadcastUserScopeToFrames);
-    })();
-  </script>
+    <script src="script.js"></script>
 </body>
 </html>
