@@ -1,623 +1,649 @@
-const crypto = require('crypto');
+import crypto from 'crypto';
+import { createClient } from '@supabase/supabase-js';
+import { verifyAndConsumeGatewayPayment } from './payment-gateway.js';
+import {
+    sendNewLicenseEmail,
+    sendNewLotEmail,
+    sendPasswordChangedEmail,
+    sendSoldIdEmail,
+    sendSystemEmail
+} from './email-sender.js';
 
-const SUPABASE_URL = process.env.SUPABASE_URL || '';
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const SESSION_SECRET = process.env.SIGMA_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const supabaseUrl = process.env.SIGMAPHD_URL || process.env.SUPABASE_URL;
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SIGMAPHD_SERVICE_ROLE_KEY;
+const SESSION_SECRET = String(process.env.SESSION_SECRET || process.env.SIGMA_SESSION_SECRET || '').trim();
 
-const PUBLIC_ACTIONS = new Set([
-  'authenticate_user',
-  'admin_authenticate',
-  'get_payment_accounts',
-  'submit_payment_sms',
-  'request_password_reset'
-]);
-
-const ADMIN_ACTIONS = new Set([]);
-
-function jsonResponse(res, status, data) {
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-  res.end(JSON.stringify(data));
+if (!supabaseUrl || !supabaseServiceKey) {
+    console.error('[PROXY CONFIG CRITICAL]: Missing database URL or service role key.');
+}
+if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
+    console.error('[PROXY SECURITY CRITICAL]: SESSION_SECRET is missing or shorter than 32 characters.');
 }
 
-function getHeader(req, name) {
-  const target = name.toLowerCase();
-  const headers = req.headers || {};
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === target) return Array.isArray(v) ? v[0] : String(v || '');
-  }
-  return '';
+const supabaseServer = createClient(supabaseUrl || '', supabaseServiceKey || '', {
+    auth: { persistSession: false, autoRefreshToken: false }
+});
+
+const RATE_PER_MONTH = 100;
+const DEFAULT_SINGLE_ID_PRICE = 100;
+const MAX_CHAT_LENGTH = 1000;
+const ALLOWED_CHAT_CHANNELS = new Set(['Public_Forum', 'Support_Forum']);
+const ALLOW_MEMORY_RATE_LIMIT_FALLBACK = String(process.env.ALLOW_MEMORY_RATE_LIMIT_FALLBACK || 'false').toLowerCase() === 'true';
+const rateLimitStore = new Map();
+
+function checkMemoryRateLimit(key, maxRequests = 15, windowMs = 60 * 1000) {
+    const now = Date.now();
+    const entry = rateLimitStore.get(key);
+    if (!entry || now > entry.resetAt) {
+        rateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
+        return { allowed: true, retryAfterSec: 0 };
+    }
+    if (entry.count >= maxRequests) {
+        return { allowed: false, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000) };
+    }
+    entry.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
 }
 
-function extractBearerToken(req, body) {
-  const authHeader = getHeader(req, 'authorization');
-  if (authHeader && /^Bearer\s+/i.test(authHeader)) {
-    return authHeader.replace(/^Bearer\s+/i, '').trim();
-  }
-  const custom = getHeader(req, 'x-sigma-session');
-  if (custom) return custom.trim();
-  if (body && typeof body.session_token === 'string') return body.session_token.trim();
-  return '';
+async function checkRateLimit(key, maxRequests = 15, windowMs = 60 * 1000) {
+    const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+    try {
+        const { data, error } = await supabaseServer.rpc('check_rate_limit_atomic', {
+            p_key: String(key),
+            p_max_requests: maxRequests,
+            p_window_seconds: windowSec
+        });
+        if (!error && data) {
+            const row = Array.isArray(data) ? data[0] : data;
+            if (row && typeof row.allowed === 'boolean') {
+                return { allowed: row.allowed, retryAfterSec: Number(row.retry_after_sec || 0) };
+            }
+        }
+    } catch (err) {
+        console.warn('[RATE LIMIT WARNING]:', err?.message || err);
+    }
+    if (ALLOW_MEMORY_RATE_LIMIT_FALLBACK || process.env.NODE_ENV !== 'production') {
+        return checkMemoryRateLimit(key, maxRequests, windowMs);
+    }
+    return { allowed: false, retryAfterSec: 15 };
 }
 
-function signSessionToken(payloadObj) {
-  if (!SESSION_SECRET) return '';
-  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
-  return `${payloadB64}.${sig}`;
-}
-
-function verifySessionToken(token) {
-  if (!token || !SESSION_SECRET) return null;
-  const parts = String(token).split('.');
-  if (parts.length !== 2) return null;
-  const [payloadB64, sig] = parts;
-  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-    if (!parsed.exp || Date.now() > Number(parsed.exp)) return null;
-    return parsed;
-  } catch (_) {
-    return null;
-  }
+function getClientIp(req) {
+    const forwarded = req.headers?.['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
+    return req.socket?.remoteAddress || 'unknown';
 }
 
 function normalizeTxnId(raw) {
-  return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim().slice(0, 40);
+    return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim().slice(0, 40);
 }
 
 function sanitizeCompanyId(raw) {
-  const clean = String(raw || '101').replace(/[^0-9]/g, '').slice(0, 10);
-  return clean || '101';
+    const clean = String(raw || '101').replace(/[^0-9]/g, '').slice(0, 10);
+    return clean || '101';
 }
 
 function sanitizeCompositeUserId(raw) {
-  return String(raw || '').replace(/[^a-zA-Z0-9_.:@-]/g, '').trim().slice(0, 80);
+    return String(raw || '').replace(/[^a-zA-Z0-9_.:@-]/g, '').trim().slice(0, 80);
 }
 
-async function sbRequest(path, { method = 'GET', query = '', body = null, prefer = '' } = {}) {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error('Supabase server credentials are not configured.');
-  }
-  const url = `${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/${path}${query ? `?${query}` : ''}`;
-  const headers = {
-    apikey: SUPABASE_SERVICE_ROLE_KEY,
-    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-    'Content-Type': 'application/json'
-  };
-  if (prefer) headers.Prefer = prefer;
+function hashPassword(plainPassword) {
+    const plain = String(plainPassword ?? '');
+    if (!plain) throw new Error('Password cannot be empty.');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derivedHex = crypto.scryptSync(plain, salt, 64).toString('hex');
+    return `scrypt:${salt}:${derivedHex}`;
+}
 
-  const resp = await fetch(url, {
-    method,
-    headers,
-    body: body !== null ? JSON.stringify(body) : undefined
-  });
-  const text = await resp.text();
-  let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
-  if (!resp.ok) {
-    const msg = (data && (data.message || data.error)) || `Supabase error (${resp.status})`;
-    const err = new Error(msg);
-    err.status = resp.status;
-    throw err;
-  }
-  return data;
+function verifyPassword(plainPassword, storedPassword) {
+    const plain = String(plainPassword ?? '');
+    const stored = String(storedPassword ?? '').trim();
+    if (!plain || !stored || !stored.startsWith('scrypt:')) return false;
+    const parts = stored.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, originalHex] = parts;
+    if (!salt || !originalHex) return false;
+    const derivedBuf = crypto.scryptSync(plain, salt, 64);
+    const originalBuf = Buffer.from(originalHex, 'hex');
+    if (derivedBuf.length !== originalBuf.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, originalBuf);
+}
+
+function isValidEmailFormat(email) {
+    return /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(String(email ?? '').trim());
+}
+
+function isValidPhoneFormat(phone) {
+    return /^[0-9+\-\s]{7,20}$/.test(String(phone ?? '').trim());
+}
+
+function toSafeNumber(val, fallback = 0) {
+    const num = Number(val);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function toPositiveInt(val) {
+    const n = Number(val);
+    return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function roundMoney(val) {
+    return Number(toSafeNumber(val, 0).toFixed(2));
+}
+
+function computeFixedCouponCode(userId, fallbackMobile = '') {
+    const digits = String(fallbackMobile ?? '').replace(/\D/g, '').slice(-4);
+    if (digits.length === 4) return `SIGMA_${digits}`;
+    const cleanUid = String(userId ?? '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+    return cleanUid ? (cleanUid.startsWith('SIGMA_') ? cleanUid : `SIGMA_${cleanUid}`) : 'SIGMA_0000';
+}
+
+function generateStrongPassword8(length = 8) {
+    const targetLength = Math.min(36, Math.max(8, Number(length) || 8));
+    const groups = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '@#$%&*!?'];
+    const all = groups.join('');
+    const used = new Set();
+    const chars = [];
+    const pick = (pool) => {
+        const avail = [...pool].filter((c) => !used.has(c));
+        if (!avail.length) return null;
+        const ch = avail[crypto.randomInt(0, avail.length)];
+        used.add(ch);
+        return ch;
+    };
+    for (const g of groups) {
+        const c = pick(g);
+        if (c) chars.push(c);
+    }
+    while (chars.length < targetLength) {
+        const c = pick(all);
+        if (!c) break;
+        chars.push(c);
+    }
+    for (let i = chars.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(0, i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.slice(0, targetLength).join('');
+}
+
+function signSessionToken(payloadObj) {
+    const data = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+    const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+    return `${data}.${sig}`;
+}
+
+function verifySessionToken(token) {
+    if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+    const [data, sig] = token.split('.');
+    if (!data || !sig) return null;
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+    try {
+        const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+        if (!parsed.exp || Date.now() > Number(parsed.exp)) return null;
+        return parsed;
+    } catch {
+        return null;
+    }
+}
+
+async function safeSendEmail(fn, params, label) {
+    try {
+        const targetEmail = String(params?.toEmail || '').trim();
+        if (!targetEmail || !isValidEmailFormat(targetEmail)) return false;
+        const res = await fn(params);
+        if (res && typeof res === 'object' && 'sent' in res) {
+            if (!res.sent) console.warn(`[EMAIL NOT SENT - ${label}]:`, res.reason || 'UNKNOWN_REASON');
+            return Boolean(res.sent);
+        }
+        return true;
+    } catch (err) {
+        console.error(`[EMAIL ERROR - ${label}]:`, err);
+        return false;
+    }
 }
 
 async function checkAndStoreIdempotency(key, action, companyId) {
-  if (!key) return { duplicate: false };
-  const cleanKey = String(key).slice(0, 120);
-  try {
-    const existing = await sbRequest('idempotency_keys', {
-      query: `idempotency_key=eq.${encodeURIComponent(cleanKey)}&select=idempotency_key,created_at`
-    });
-    if (Array.isArray(existing) && existing.length > 0) {
-      return { duplicate: true };
-    }
-    await sbRequest('idempotency_keys', {
-      method: 'POST',
-      prefer: 'return=minimal',
-      body: {
+    if (!key) return { duplicate: false };
+    const cleanKey = String(key).slice(0, 120);
+    const { data: existing } = await supabaseServer
+        .from('idempotency_keys')
+        .select('idempotency_key')
+        .eq('idempotency_key', cleanKey)
+        .maybeSingle();
+    if (existing) return { duplicate: true };
+
+    const { error } = await supabaseServer.from('idempotency_keys').insert([{
         idempotency_key: cleanKey,
         action,
         company_id: Number(companyId) || 101,
         status: 'completed'
-      }
-    });
-  } catch (_) {
-    // Non-blocking fallback if table constraint differs
-  }
-  return { duplicate: false };
+    }]);
+    if (error && String(error.code) === '23505') {
+        return { duplicate: true };
+    }
+    if (error) throw error;
+    return { duplicate: false };
 }
 
-function hashPassword(password) {
-  return crypto.createHash('sha256').update(String(password || '')).digest('hex');
+function getValidityExpiryMs(accountRow = {}) {
+    if (accountRow.validity_expires_at) {
+        const ts = new Date(accountRow.validity_expires_at).getTime();
+        if (!Number.isNaN(ts)) return ts;
+    }
+    if (accountRow.activated_at) {
+        const baseTs = new Date(accountRow.activated_at).getTime();
+        const days = toSafeNumber(accountRow.validity_days, 0);
+        if (!Number.isNaN(baseTs) && days > 0) return baseTs + days * 86400000;
+    }
+    return 0;
 }
 
-function timingSafeEqualStr(a, b) {
-  const bufA = Buffer.from(String(a), 'utf8');
-  const bufB = Buffer.from(String(b), 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+function getValidityStateMeta(accountRow = {}) {
+    const expiryMs = getValidityExpiryMs(accountRow);
+    const isExpired = !expiryMs || Date.now() >= expiryMs;
+    const pendingDays = Math.max(0, toSafeNumber(accountRow.pending_validity_days, 0));
+    const awaitingApproval = String(accountRow.validity_approval_status || '').trim() === 'Admin Approval' || pendingDays > 0;
+    return {
+        expiryMs,
+        validityExpiresAt: expiryMs > 0 ? new Date(expiryMs).toISOString() : null,
+        isExpired,
+        pendingDays,
+        approvalStatus: awaitingApproval ? 'Admin Approval' : (accountRow.validity_approval_status || 'NONE'),
+        awaitingApproval,
+        openExtendValidityModal: Boolean(isExpired && !awaitingApproval),
+        openValidityModal: Boolean(isExpired),
+        modalType: isExpired ? (awaitingApproval ? 'approval_wait' : 'extend_validity') : 'none',
+        modalAction: isExpired ? 'OPEN_EXTEND_VALIDITY_MODAL' : 'NONE'
+    };
 }
 
-function verifyPasswordMatch(plain, stored) {
-  if (!plain || !stored) return false;
-  const p = String(plain);
-  const s = String(stored).trim();
+async function getAuthorizedAccount(req, allowExpired = false) {
+    const authHeader = req.headers?.authorization || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!bearerToken) return { error: 'Unauthorized: Bearer token required.' };
+    const session = verifySessionToken(bearerToken);
+    if (!session) return { error: 'Unauthorized: Invalid or expired session.' };
 
-  if (s.startsWith('scrypt:')) {
-    const parts = s.split(':');
-    if (parts.length === 3) {
-      const [, salt, hashHex] = parts;
-      if (!salt || !hashHex) return false;
-      const expected = Buffer.from(hashHex, 'hex');
-      const derived = crypto.scryptSync(p, salt, expected.length || 64);
-      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
-    }
-    if (parts.length === 6) {
-      const [, nStr, rStr, pStr, salt, hashHex] = parts;
-      const N = Number(nStr);
-      const r = Number(rStr);
-      const pCost = Number(pStr);
-      if (!N || !r || !pCost || !salt || !hashHex) return false;
-      const expected = Buffer.from(hashHex, 'hex');
-      const derived = crypto.scryptSync(p, salt, expected.length || 64, { N, r, p: pCost });
-      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
-    }
-    return false;
-  }
-
-  if (timingSafeEqualStr(p, s)) return true;
-  const hex = hashPassword(p);
-  return timingSafeEqualStr(hex.toLowerCase(), s.toLowerCase());
-}
-
-function isSasPortalRequest(req, body, payload) {
-  const target = String(
-    payload?.page || payload?.portal || payload?.target ||
-    body?.page || body?.portal || body?.target ||
-    getHeader(req, 'x-portal-page') || ''
-  ).trim().toLowerCase();
-  const referer = String(getHeader(req, 'referer') || getHeader(req, 'referrer') || '').toLowerCase();
-  const reqUrl = String(req.url || '').toLowerCase();
-  return (
-    target === 'sas' ||
-    target === 'sas.html' ||
-    target === 'saas' ||
-    target === 'saas.html' ||
-    target === 'sa' ||
-    referer.includes('sas.html') ||
-    referer.includes('saas.html') ||
-    referer.endsWith('/sa') ||
-    reqUrl.includes('saas')
-  );
-}
-
-module.exports = async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return jsonResponse(res, 405, { success: false, message: 'Method Not Allowed' });
-  }
-
-  let body = req.body;
-  if (typeof body === 'string') {
-    try { body = JSON.parse(body); } catch (_) {
-      return jsonResponse(res, 400, { success: false, message: 'Invalid JSON body' });
-    }
-  }
-  if (!body || typeof body !== 'object') {
-    return jsonResponse(res, 400, { success: false, message: 'Missing request payload' });
-  }
-
-  const action = String(body.action || '').trim();
-  const companyId = sanitizeCompanyId(body.company_id || body.payload?.company_id || '101');
-  const payload = (body.payload && typeof body.payload === 'object') ? body.payload : {};
-  const idempotencyKey = getHeader(req, 'x-idempotency-key') || String(body.idempotency_key || '');
-
-  if (!action) {
-    return jsonResponse(res, 400, { success: false, message: 'Action is required' });
-  }
-
-  const token = extractBearerToken(req, body);
-  const session = verifySessionToken(token);
-
-  if (!PUBLIC_ACTIONS.has(action) && !session) {
-    return jsonResponse(res, 401, { success: false, message: 'Unauthorized: valid session token required' });
-  }
-
-  const roleLower = String(session?.role || '').toLowerCase();
-  const isAdmin = ['superadmin', 'super_admin', 'admin', 'company_admin', 'root', 'owner'].includes(roleLower);
-  if (ADMIN_ACTIONS.has(action) && !isAdmin) {
-    return jsonResponse(res, 403, { success: false, message: 'Forbidden: admin privileges required' });
-  }
-
-  try {
-    if (action === 'authenticate_user' || action === 'admin_authenticate') {
-      const userName = String(payload.user_name || payload.username || '').trim();
-      const password = String(payload.password || '');
-      if (!userName || !password) {
-        return jsonResponse(res, 400, { success: false, message: 'Username and password are required' });
-      }
-
-      const isSas = action === 'admin_authenticate' || isSasPortalRequest(req, body, payload);
-      if (isSas) {
-        let vaultRows = [];
-        try {
-          vaultRows = await sbRequest('super_admin_vault', {
-            query: `admin_id=eq.${encodeURIComponent(userName)}&select=*&limit=5`
-          });
-          if (!Array.isArray(vaultRows) || vaultRows.length === 0) {
-            vaultRows = await sbRequest('super_admin_vault', {
-              query: `admin_key=eq.${encodeURIComponent(userName)}&select=*&limit=5`
-            });
-          }
-        } catch (_) {
-          vaultRows = [];
-        }
-
-        const vaultMatch = Array.isArray(vaultRows)
-          ? vaultRows.find((r) => verifyPasswordMatch(password, r.password))
-          : null;
-
-        if (vaultMatch) {
-          const adminId = String(vaultMatch.admin_id || userName);
-          const exp = Date.now() + 24 * 60 * 60 * 1000;
-          const sessionToken = signSessionToken({
-            sub: adminId,
-            user_name: adminId,
-            company_id: String(vaultMatch.company_id || companyId),
-            role: 'super_admin',
-            exp
-          });
-
-          return jsonResponse(res, 200, {
-            success: true,
-            session_token: sessionToken,
-            role: 'super_admin',
-            composite_user_id: adminId,
-            user_name: adminId,
-            coupon_code: String(vaultMatch.admin_mobile || '').replace(/\D/g, '').slice(-4),
-            wallet_balance: 0,
-            user: {
-              composite_user_id: adminId,
-              user_name: adminId,
-              buyer_email: '',
-              coupon_code: String(vaultMatch.admin_mobile || '').replace(/\D/g, '').slice(-4),
-              wallet_balance: 0,
-              role: 'super_admin'
-            }
-          });
-        }
-
-        if (action === 'admin_authenticate') {
-          return jsonResponse(res, 401, { success: false, message: 'Invalid admin credentials' });
-        }
-      }
-
-      // সাধারণ ইউজার লগইন: accounts_master (শুধু password কলাম)
-      const accounts = await sbRequest('accounts_master', {
-        query: `or=(user_name.eq.${encodeURIComponent(userName)},composite_user_id.eq.${encodeURIComponent(userName)})&select=id,company_id,composite_user_id,user_name,buyer_email,buyer_mobile,coupon_code,wallet_balance,role,status,password`
-      });
-
-      const user = Array.isArray(accounts) ? accounts[0] : null;
-      const storedPass = user?.password || '';
-      if (!user || !verifyPasswordMatch(password, storedPass)) {
-        return jsonResponse(res, 401, { success: false, message: 'Invalid credentials' });
-      }
-
-      const userRole = String(user.role || 'user');
-      const exp = Date.now() + 24 * 60 * 60 * 1000;
-      const sessionToken = signSessionToken({
-        sub: user.composite_user_id,
-        user_name: user.user_name,
-        company_id: String(user.company_id || companyId),
-        role: userRole,
-        exp
-      });
-
-      return jsonResponse(res, 200, {
-        success: true,
-        session_token: sessionToken,
-        role: userRole,
-        composite_user_id: user.composite_user_id,
-        user_name: user.user_name,
-        coupon_code: user.coupon_code || String(user.buyer_mobile || '').replace(/\D/g, '').slice(-4),
-        wallet_balance: Number(user.wallet_balance || 0),
-        user: {
-          composite_user_id: user.composite_user_id,
-          user_name: user.user_name,
-          buyer_email: user.buyer_email,
-          coupon_code: user.coupon_code,
-          wallet_balance: Number(user.wallet_balance || 0),
-          role: userRole
-        }
-      });
-    }
-
-    if (action === 'get_payment_accounts') {
-      const ch = String(payload.channel || '').trim().toLowerCase();
-      const q = ch
-        ? `is_active=eq.true&channel_type=eq.${encodeURIComponent(ch)}&order=priority.asc`
-        : 'is_active=eq.true&order=priority.asc';
-      const rows = await sbRequest('payment_accounts', { query: q });
-      return jsonResponse(res, 200, { success: true, accounts: Array.isArray(rows) ? rows : [] });
-    }
-
-    if (action === 'submit_payment_sms') {
-      const idem = await checkAndStoreIdempotency(idempotencyKey, action, companyId);
-      if (idem.duplicate) {
-        return jsonResponse(res, 200, { success: true, duplicate: true, status: 'DUPLICATE_IGNORED' });
-      }
-
-      const txnId = normalizeTxnId(payload.txn_id || payload.trx_id);
-      if (!txnId) {
-        return jsonResponse(res, 400, { success: false, message: 'Valid txn_id is required' });
-      }
-
-      const direction = String(payload.direction || 'outgoing').toLowerCase();
-      const channel = String(payload.mfs_channel || 'nagad').toLowerCase();
-      const amount = Number(payload.amount || 0);
-      const compositeUserId = sanitizeCompositeUserId(payload.composite_user_id || session?.sub || '');
-
-      const inboxRows = await sbRequest('mobile_banking_sms_inbox', {
-        query: `company_id=eq.${encodeURIComponent(companyId)}&txn_id=eq.${encodeURIComponent(txnId)}&select=*`
-      });
-      const existingInbox = Array.isArray(inboxRows) ? inboxRows[0] : null;
-
-      if (direction === 'incoming') {
-        const matched = existingInbox && Math.abs(Number(existingInbox.amount || 0) - amount) < 0.01;
-        const rowBody = {
-          company_id: companyId,
-          composite_user_id: compositeUserId || existingInbox?.composite_user_id || null,
-          mfs_channel: channel,
-          sender_account: String(payload.sender_account || '').slice(0, 32),
-          receiver_account: String(payload.receiver_account || '').slice(0, 32),
-          txn_id: txnId,
-          amount,
-          incoming_sms: String(payload.incoming_sms || '').slice(0, 600),
-          payment_datetime: String(payload.payment_datetime || new Date().toISOString()).slice(0, 60),
-          cross_check_status: matched ? 'CROSS_MATCHED' : 'INCOMING_ONLY',
-          status: matched ? 'matched_pending_approval' : 'wait_for_admin_approval',
-          updated_at: new Date().toISOString()
+    if (session.role === 'SuperAdmin') {
+        return {
+            account: {
+                composite_user_id: session.composite_user_id || 'super_admin',
+                user_id: session.user_id || 'super_admin',
+                company_id: session.company_id || '101',
+                role: 'SuperAdmin',
+                status: 'Active'
+            },
+            isExpired: false,
+            awaitingApproval: false
         };
+    }
 
-        if (existingInbox) {
-          await sbRequest('mobile_banking_sms_inbox', {
-            method: 'PATCH',
-            query: `id=eq.${existingInbox.id}`,
-            body: rowBody
-          });
-        } else {
-          await sbRequest('mobile_banking_sms_inbox', {
-            method: 'POST',
-            prefer: 'return=representation',
-            body: rowBody
-          });
+    const { data: account, error } = await supabaseServer
+        .from('accounts_master')
+        .select('*')
+        .eq('composite_user_id', session.composite_user_id)
+        .single();
+    if (error || !account) return { error: 'Account not found.' };
+    if (account.status === 'Pending') return { error: 'Account is pending approval.' };
+
+    if (account.session_revoked_at) {
+        const revokedMs = new Date(account.session_revoked_at).getTime();
+        const issuedMs = Number(session?.iat || 0);
+        if (!Number.isNaN(revokedMs) && (!issuedMs || issuedMs < revokedMs)) {
+            return { error: 'Session revoked. Please sign in again.' };
+        }
+    }
+    if (session?.token_version && Number(account.token_version || 1) !== Number(session.token_version)) {
+        return { error: 'Session expired due to version update. Please sign in again.' };
+    }
+
+    const meta = getValidityStateMeta(account);
+    if (meta.isExpired && !allowExpired) {
+        return {
+            error: meta.awaitingApproval ? 'Wait for Admin Approval.' : 'Validity expired.',
+            expired: true,
+            ...meta,
+            account
+        };
+    }
+    return { account, meta, isExpired: meta.isExpired, awaitingApproval: meta.awaitingApproval };
+}
+
+export default async function handler(req, res) {
+    if (req.method !== 'POST') {
+        res.setHeader('Allow', ['POST']);
+        return res.status(405).json({ success: false, message: `Method ${req.method} Not Allowed` });
+    }
+    if (!supabaseUrl || !supabaseServiceKey || !SESSION_SECRET || SESSION_SECRET.length < 32) {
+        return res.status(500).json({ success: false, message: 'Server security configuration error.' });
+    }
+
+    try {
+        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        const action = String(body.action || '').trim();
+        const companyId = sanitizeCompanyId(body.company_id || body.payload?.company_id || '101');
+        const srcPayload = (body.payload && Object.keys(body.payload).length > 0) ? body.payload : body;
+        const idempotencyKey = String(req.headers?.['x-idempotency-key'] || body.idempotency_key || '').trim();
+
+        const publicActions = new Set([
+            'auth_login',
+            'authenticate_user',
+            'register_new_license',
+            'preview_single_license',
+            'recover_password',
+            'get_payment_accounts',
+            'submit_payment_sms'
+        ]);
+        const validityAllowedActions = new Set([
+            'open_extend_validity_modal',
+            'get_extend_validity_cart',
+            'preview_validity_cart',
+            'buy_validity'
+        ]);
+
+        if (publicActions.has(action)) {
+            const rl = await checkRateLimit(`${action}:${getClientIp(req)}`, 20, 60_000);
+            if (!rl.allowed) {
+                return res.status(429).json({ success: false, message: `Rate limit exceeded. Retry in ${rl.retryAfterSec}s.` });
+            }
         }
 
-        return jsonResponse(res, 200, {
-          success: true,
-          status: rowBody.status,
-          cross_check: { status: rowBody.cross_check_status }
-        });
-      }
-
-      // Outgoing SMS submission
-      const matched = existingInbox && Math.abs(Number(existingInbox.amount || 0) - amount) < 0.01;
-      const crossStatus = matched ? 'CROSS_MATCHED' : 'PENDING_RECEIVER_SMS';
-      const status = matched ? 'matched_pending_approval' : 'wait_for_admin_approval';
-
-      const subRow = await sbRequest('payment_submissions', {
-        method: 'POST',
-        prefer: 'return=representation',
-        body: {
-          company_id: Number(companyId) || 101,
-          composite_user_id: compositeUserId || null,
-          buyer_name: String(payload.buyer_name || '').slice(0, 120),
-          buyer_email: String(payload.buyer_email || '').slice(0, 120),
-          buyer_mobile: String(payload.buyer_mobile || '').slice(0, 30),
-          mfs_channel: channel,
-          amount,
-          txn_id: txnId,
-          status
+        let authCtx = null;
+        if (!publicActions.has(action)) {
+            authCtx = await getAuthorizedAccount(req, validityAllowedActions.has(action));
+            if (authCtx.error) {
+                return res.status(401).json({ success: false, message: authCtx.error, expired: Boolean(authCtx.expired) });
+            }
         }
-      });
 
-      const createdSubId = Array.isArray(subRow) && subRow[0]?.id ? subRow[0].id : null;
+        const actor = authCtx?.account;
+        const compUserId = actor?.composite_user_id;
 
-      if (existingInbox) {
-        await sbRequest('mobile_banking_sms_inbox', {
-          method: 'PATCH',
-          query: `id=eq.${existingInbox.id}`,
-          body: {
-            composite_user_id: compositeUserId || existingInbox.composite_user_id,
-            outgoing_sms: String(payload.outgoing_sms || '').slice(0, 600),
-            matched_outgoing_id: createdSubId,
-            cross_check_status: crossStatus,
-            status,
-            updated_at: new Date().toISOString()
-          }
-        });
-      } else {
-        await sbRequest('mobile_banking_sms_inbox', {
-          method: 'POST',
-          prefer: 'return=minimal',
-          body: {
-            company_id: companyId,
-            composite_user_id: compositeUserId || null,
-            mfs_channel: channel,
-            sender_account: String(payload.sender_account || '').slice(0, 32),
-            receiver_account: String(payload.receiver_account || '').slice(0, 32),
-            txn_id: txnId,
-            amount,
-            outgoing_sms: String(payload.outgoing_sms || '').slice(0, 600),
-            matched_outgoing_id: createdSubId,
-            payment_datetime: String(payload.payment_datetime || new Date().toISOString()).slice(0, 60),
-            cross_check_status: crossStatus,
-            status
-          }
-        });
-      }
+        switch (action) {
+            case 'get_payment_accounts': {
+                const ch = String(srcPayload.channel || '').trim().toLowerCase();
+                let q = supabaseServer.from('payment_accounts').select('*').eq('is_active', true).order('priority', { ascending: true });
+                if (ch) q = q.eq('channel_type', ch);
+                const { data, error } = await q;
+                if (error) throw error;
+                return res.status(200).json({ success: true, accounts: data || [] });
+            }
 
-      return jsonResponse(res, 200, {
-        success: true,
-        status,
-        cross_check: {
-          status: crossStatus,
-          matched_outgoing_id: createdSubId
+            case 'submit_payment_sms': {
+                const idem = await checkAndStoreIdempotency(idempotencyKey, action, companyId);
+                if (idem.duplicate) {
+                    return res.status(200).json({ success: true, duplicate: true, status: 'DUPLICATE_IGNORED' });
+                }
+
+                const txnId = normalizeTxnId(srcPayload.txn_id || srcPayload.trx_id);
+                const amount = roundMoney(srcPayload.amount || 0);
+                if (!txnId || !(amount > 0)) {
+                    return res.status(400).json({ success: false, message: 'Valid txn_id and positive amount are required.' });
+                }
+
+                const direction = String(srcPayload.direction || 'outgoing').toLowerCase();
+                const channel = String(srcPayload.mfs_channel || 'nagad').toLowerCase();
+                const targetCompId = sanitizeCompositeUserId(srcPayload.composite_user_id || compUserId || '');
+
+                const { data: existingInbox } = await supabaseServer
+                    .from('mobile_banking_sms_inbox')
+                    .select('*')
+                    .eq('company_id', companyId)
+                    .eq('txn_id', txnId)
+                    .maybeSingle();
+
+                const matched = Boolean(existingInbox && Math.abs(Number(existingInbox.amount || 0) - amount) < 0.01);
+
+                if (direction === 'incoming') {
+                    const crossStatus = matched ? 'CROSS_MATCHED' : 'INCOMING_ONLY';
+                    const status = matched ? 'matched_pending_approval' : 'wait_for_admin_approval';
+                    const rowBody = {
+                        company_id: companyId,
+                        composite_user_id: targetCompId || existingInbox?.composite_user_id || null,
+                        mfs_channel: channel,
+                        sender_account: String(srcPayload.sender_account || '').slice(0, 32),
+                        receiver_account: String(srcPayload.receiver_account || '').slice(0, 32),
+                        txn_id: txnId,
+                        amount,
+                        incoming_sms: String(srcPayload.incoming_sms || '').slice(0, 600),
+                        payment_datetime: String(srcPayload.payment_datetime || new Date().toISOString()).slice(0, 60),
+                        cross_check_status: crossStatus,
+                        status,
+                        updated_at: new Date().toISOString()
+                    };
+                    if (existingInbox) {
+                        await supabaseServer.from('mobile_banking_sms_inbox').update(rowBody).eq('id', existingInbox.id);
+                    } else {
+                        await supabaseServer.from('mobile_banking_sms_inbox').insert([rowBody]);
+                    }
+                    return res.status(200).json({ success: true, status, cross_check: { status: crossStatus } });
+                }
+
+                const crossStatus = matched ? 'CROSS_MATCHED' : 'PENDING_RECEIVER_SMS';
+                const status = matched ? 'matched_pending_approval' : 'wait_for_admin_approval';
+
+                const { data: subRow, error: subErr } = await supabaseServer
+                    .from('payment_submissions')
+                    .insert([{
+                        company_id: Number(companyId) || 101,
+                        composite_user_id: targetCompId || null,
+                        buyer_name: String(srcPayload.buyer_name || '').slice(0, 120),
+                        buyer_email: String(srcPayload.buyer_email || '').slice(0, 120),
+                        buyer_mobile: String(srcPayload.buyer_mobile || '').slice(0, 30),
+                        mfs_channel: channel,
+                        amount,
+                        txn_id: txnId,
+                        status
+                    }])
+                    .select('id')
+                    .single();
+                if (subErr) throw subErr;
+
+                const inboxPatch = {
+                    composite_user_id: targetCompId || existingInbox?.composite_user_id || null,
+                    outgoing_sms: String(srcPayload.outgoing_sms || '').slice(0, 600),
+                    matched_outgoing_id: subRow?.id || null,
+                    cross_check_status: crossStatus,
+                    status,
+                    updated_at: new Date().toISOString()
+                };
+
+                if (existingInbox) {
+                    await supabaseServer.from('mobile_banking_sms_inbox').update(inboxPatch).eq('id', existingInbox.id);
+                } else {
+                    await supabaseServer.from('mobile_banking_sms_inbox').insert([{
+                        company_id: companyId,
+                        mfs_channel: channel,
+                        sender_account: String(srcPayload.sender_account || '').slice(0, 32),
+                        receiver_account: String(srcPayload.receiver_account || '').slice(0, 32),
+                        txn_id: txnId,
+                        amount,
+                        payment_datetime: String(srcPayload.payment_datetime || new Date().toISOString()).slice(0, 60),
+                        ...inboxPatch
+                    }]);
+                }
+
+                return res.status(200).json({
+                    success: true,
+                    status,
+                    cross_check: { status: crossStatus, matched_outgoing_id: subRow?.id || null }
+                });
+            }
+
+            case 'auth_login': {
+                const username = String(srcPayload.username || srcPayload.user_name || '').trim();
+                const password = String(srcPayload.password || '').trim();
+                const { data: vaultRow } = await supabaseServer
+                    .from('super_admin_vault')
+                    .select('*')
+                    .eq('admin_id', username)
+                    .maybeSingle();
+                if (!vaultRow || !verifyPassword(password, String(vaultRow.password).trim())) {
+                    return res.status(401).json({ success: false, message: 'ভুল এডমিন আইডি বা পাসওয়ার্ড!' });
+                }
+                const sessionToken = signSessionToken({
+                    composite_user_id: username,
+                    user_id: username,
+                    company_id: companyId,
+                    role: 'SuperAdmin',
+                    iat: Date.now(),
+                    exp: Date.now() + 86400000
+                });
+                return res.status(200).json({ success: true, session_token: sessionToken, role: 'SuperAdmin' });
+            }
+
+            case 'authenticate_user': {
+                const userName = String(srcPayload.user_name || srcPayload.username || '').trim();
+                const password = String(srcPayload.password || '').trim();
+                const { data, error } = await supabaseServer
+                    .from('accounts_master')
+                    .select('*')
+                    .eq('company_id', companyId)
+                    .eq('user_name', userName)
+                    .maybeSingle();
+                if (error || !data || !verifyPassword(password, data.password)) {
+                    return res.status(401).json({ success: false, message: 'ভুল ইউজারনেম অথবা পাসওয়ার্ড!' });
+                }
+                if (data.status === 'Pending') {
+                    return res.status(403).json({ success: false, message: 'আপনার অ্যাকাউন্টটি এখনো পেন্ডিং রয়েছে।' });
+                }
+                const meta = getValidityStateMeta(data);
+                const sessionToken = signSessionToken({
+                    composite_user_id: data.composite_user_id,
+                    company_id: data.company_id,
+                    role: data.role || 'User',
+                    token_version: Number(data.token_version || 1),
+                    iat: Date.now(),
+                    exp: Date.now() + 86400000
+                });
+                const { password: _omit, ...safeUser } = data;
+                return res.status(200).json({
+                    success: true,
+                    session_token: sessionToken,
+                    user: { ...safeUser, coupon_code: data.coupon_code || computeFixedCouponCode(data.user_id, data.buyer_mobile) },
+                    ...meta
+                });
+            }
+
+            case 'register_new_license': {
+                const name = String(srcPayload.name || '').trim();
+                const mobile = String(srcPayload.mobile || '').trim();
+                const email = String(srcPayload.email || '').trim();
+                if (!name || !isValidPhoneFormat(mobile) || (email && !isValidEmailFormat(email))) {
+                    return res.status(400).json({ success: false, message: 'নাম, মোবাইল এবং ইমেইল সঠিকভাবে দিন।' });
+                }
+                const gatewayInfo = await verifyAndConsumeGatewayPayment({
+                    supabaseServer,
+                    gatewayRef: srcPayload.gateway_ref,
+                    expectedAmount: DEFAULT_SINGLE_ID_PRICE,
+                    companyId,
+                    compositeUserId: null,
+                    contextType: 'NEW_LICENSE'
+                });
+                if (!gatewayInfo.verified) {
+                    return res.status(400).json({ success: false, message: gatewayInfo.message || 'পেমেন্ট ভেরিফিকেশন ব্যর্থ হয়েছে।' });
+                }
+                const generatedUserId = `user_${Date.now().toString().slice(-4)}_${crypto.randomInt(100, 999)}`;
+                const generatedUserName = `user_${crypto.randomInt(100000, 999999)}`;
+                const plainPassword = generateStrongPassword8(8);
+                const couponCode = computeFixedCouponCode(generatedUserId, mobile);
+                const { data: created, error } = await supabaseServer
+                    .from('accounts_master')
+                    .insert([{
+                        company_id: companyId,
+                        user_id: generatedUserId,
+                        user_name: generatedUserName,
+                        password: hashPassword(plainPassword),
+                        coupon_code: couponCode,
+                        role: 'User',
+                        status: 'Pending',
+                        request_type: 'Single',
+                        buyer_name: name,
+                        buyer_mobile: mobile,
+                        buyer_email: email,
+                        wallet_balance: 0,
+                        validity_days: 30,
+                        token_version: 1
+                    }])
+                    .select('id, user_id, user_name, buyer_email, coupon_code, status')
+                    .single();
+                if (error) throw error;
+
+                await safeSendEmail(sendNewLicenseEmail, {
+                    toEmail: email,
+                    buyerName: name,
+                    userName: generatedUserName,
+                    password: plainPassword
+                }, 'register_new_license');
+
+                return res.status(200).json({ success: true, data: created, gateway: gatewayInfo });
+            }
+
+            case 'user_password_change': {
+                const oldPass = String(srcPayload.old_password || '');
+                const newPass = String(srcPayload.new_password || '');
+                const newUserName = String(srcPayload.new_username || actor.user_name).trim();
+                if (!oldPass || !newPass || newPass.length < 6) {
+                    return res.status(400).json({ success: false, message: 'সঠিক পুরাতন ও কমপক্ষে ৬ অক্ষরের নতুন পাসওয়ার্ড দিন।' });
+                }
+                if (!verifyPassword(oldPass, actor.password)) {
+                    return res.status(401).json({ success: false, message: 'পুরাতন পাসওয়ার্ডটি ভুল দিয়েছেন!' });
+                }
+                const nextVersion = Number(actor.token_version || 1) + 1;
+                const { error } = await supabaseServer
+                    .from('accounts_master')
+                    .update({ user_name: newUserName, password: hashPassword(newPass), token_version: nextVersion })
+                    .eq('composite_user_id', compUserId);
+                if (error) throw error;
+
+                await safeSendEmail(sendPasswordChangedEmail, {
+                    toEmail: actor.buyer_email,
+                    newUserName,
+                    newPassword: newPass
+                }, 'user_password_change');
+
+                return res.status(200).json({ success: true, message: 'ইউজারনেম ও পাসওয়ার্ড আপডেট হয়েছে!' });
+            }
+
+            case 'fetch_chats': {
+                const channel = ALLOWED_CHAT_CHANNELS.has(srcPayload.channel) ? srcPayload.channel : 'Public_Forum';
+                const { data, error } = await supabaseServer
+                    .from('forum_chat')
+                    .select('*')
+                    .eq('company_id', actor.company_id || companyId)
+                    .eq('chat_channel', channel)
+                    .order('created_at', { ascending: true });
+                if (error) throw error;
+                return res.status(200).json({ success: true, messages: data || [] });
+            }
+
+            case 'send_chat': {
+                const channel = ALLOWED_CHAT_CHANNELS.has(srcPayload.channel) ? srcPayload.channel : 'Public_Forum';
+                const message = String(srcPayload.message || '').replace(/[<>]/g, '').trim();
+                if (!message || message.length > MAX_CHAT_LENGTH) {
+                    return res.status(400).json({ success: false, message: 'Invalid chat message.' });
+                }
+                const { error } = await supabaseServer.from('forum_chat').insert([{
+                    company_id: actor.company_id || companyId,
+                    user_id: actor.user_id,
+                    composite_user_id: compUserId,
+                    sender_role: actor.role || 'User',
+                    chat_channel: channel,
+                    message
+                }]);
+                if (error) throw error;
+                return res.status(200).json({ success: true, message: 'Message dispatched.' });
+            }
+
+            default:
+                return res.status(400).json({ success: false, message: `Unsupported action: ${action}` });
         }
-      });
+    } catch (error) {
+        console.error('[PROXY ERROR]:', error);
+        return res.status(500).json({ success: false, message: 'Internal server error.' });
     }
-
-    if (action === 'get_ledger_snapshot') {
-      const cid = sanitizeCompositeUserId(payload.composite_user_id || session?.sub || '');
-      const filter = cid ? `composite_user_id=eq.${encodeURIComponent(cid)}&order=id.desc` : 'order=id.desc&limit=100';
-      const [ieRows, loanRows] = await Promise.all([
-        sbRequest('income_expense', { query: filter }),
-        sbRequest('loan_records', { query: filter })
-      ]);
-
-      const ieList = Array.isArray(ieRows) ? ieRows : [];
-      const incomes = ieList.filter((r) => String(r.income_expense_type || '').toLowerCase() === 'income');
-      const expenses = ieList.filter((r) => String(r.income_expense_type || '').toLowerCase() === 'expense');
-      const invests = ieList.filter((r) => String(r.income_expense_type || '').toLowerCase() === 'invest');
-
-      const mapByPeriod = new Map();
-      for (const r of ieList) {
-        const dt = String(r.income_expense_date || r.date || '').slice(0, 7) || 'Unknown';
-        const cur = mapByPeriod.get(dt) || { period: dt, total_income: 0, total_expense: 0, total_invest: 0 };
-        const amt = Number(r.income_expense_amount ?? r.amount ?? 0);
-        const t = String(r.income_expense_type || '').toLowerCase();
-        if (t === 'income') cur.total_income += amt;
-        else if (t === 'expense') cur.total_expense += amt;
-        else if (t === 'invest') cur.total_invest += amt;
-        mapByPeriod.set(dt, cur);
-      }
-
-      const loanList = Array.isArray(loanRows) ? loanRows : [];
-      const receivables = loanList.filter((r) => String(r.loan_records_direction || '').toLowerCase() === 'receivable');
-      const payables = loanList.filter((r) => String(r.loan_records_direction || '').toLowerCase() === 'payable');
-
-      return jsonResponse(res, 200, {
-        success: true,
-        summaries: Array.from(mapByPeriod.values()),
-        incomes,
-        expenses,
-        invests,
-        receivables,
-        payables
-      });
-    }
-
-    if (action === 'create_income_expense') {
-      const cid = sanitizeCompositeUserId(payload.composite_user_id || session?.sub || '');
-      if (!cid) return jsonResponse(res, 400, { success: false, message: 'composite_user_id required' });
-      const type = String(payload.income_expense_type || 'expense').toLowerCase();
-      const date = String(payload.income_expense_date || payload.date || new Date().toISOString().slice(0, 10));
-      const amount = Number(payload.income_expense_amount ?? payload.amount ?? 0);
-      const desc = String(payload.income_expense_description ?? payload.description ?? '').slice(0, 240);
-      const status = String(payload.income_expense_status || 'Paid');
-
-      await sbRequest('income_expense', {
-        method: 'POST',
-        prefer: 'return=minimal',
-        body: {
-          composite_user_id: cid,
-          income_expense_type: type,
-          income_expense_date: date,
-          date,
-          income_expense_description: desc,
-          description: desc,
-          income_expense_amount: amount,
-          amount,
-          income_expense_status: status
-        }
-      });
-      return jsonResponse(res, 200, { success: true });
-    }
-
-    if (action === 'delete_income_expense') {
-      const ids = Array.isArray(payload.ids) ? payload.ids.map((x) => Number(x)).filter(Number.isFinite) : [];
-      if (!ids.length) return jsonResponse(res, 400, { success: false, message: 'No IDs provided' });
-      const cid = sanitizeCompositeUserId(payload.composite_user_id || session?.sub || '');
-      const cidFilter = !isAdmin && cid ? `&composite_user_id=eq.${encodeURIComponent(cid)}` : '';
-      await sbRequest('income_expense', { query: `id=in.(${ids.join(',')})${cidFilter}`, method: 'DELETE' });
-      return jsonResponse(res, 200, { success: true });
-    }
-
-    if (action === 'create_loan_record') {
-      const cid = sanitizeCompositeUserId(payload.composite_user_id || session?.sub || '');
-      if (!cid) return jsonResponse(res, 400, { success: false, message: 'composite_user_id required' });
-      const dir = String(payload.loan_records_direction || 'receivable').toLowerCase();
-      const status = String(payload.loan_records_status || payload.status || 'Due');
-      const desc = String(payload.loan_records_description ?? payload.description ?? '').slice(0, 200);
-      const amount = Number(payload.loan_records_amount ?? payload.amount ?? 0);
-      const entryDate = String(payload.loan_records_entry_date || new Date().toISOString().slice(0, 10));
-
-      await sbRequest('loan_records', {
-        method: 'POST',
-        prefer: 'return=minimal',
-        body: {
-          composite_user_id: cid,
-          loan_records_direction: dir,
-          loan_records_description: desc,
-          description: desc,
-          loan_records_amount: amount,
-          amount,
-          loan_records_entry_date: entryDate,
-          loan_records_status: status,
-          status
-        }
-      });
-      return jsonResponse(res, 200, { success: true });
-    }
-
-    if (action === 'fetch_chats') {
-      const channel = String(payload.channel || 'Public_Forum').slice(0, 64);
-      const rows = await sbRequest('forum_chat', {
-        query: `company_id=eq.${encodeURIComponent(companyId)}&chat_channel=eq.${encodeURIComponent(channel)}&order=created_at.desc&limit=50`
-      });
-      return jsonResponse(res, 200, { success: true, messages: Array.isArray(rows) ? rows.reverse() : [] });
-    }
-
-    if (action === 'send_chat') {
-      const channel = String(payload.channel || 'Public_Forum').slice(0, 64);
-      const msg = String(payload.message || '').trim().slice(0, 500);
-      if (!msg) return jsonResponse(res, 400, { success: false, message: 'Message is required' });
-      const cid = sanitizeCompositeUserId(session?.sub || payload.composite_user_id || 'user');
-      await sbRequest('forum_chat', {
-        method: 'POST',
-        prefer: 'return=minimal',
-        body: {
-          company_id: companyId,
-          user_id: session?.user_name || 'user',
-          composite_user_id: cid,
-          sender_name: session?.user_name || String(payload.sender_name || 'Member').slice(0, 80),
-          sender_role: session?.role || 'User',
-          chat_channel: channel,
-          channel,
-          message: msg
-        }
-      });
-      return jsonResponse(res, 200, { success: true });
-    }
-
-    if (action === 'request_password_reset') {
-      return jsonResponse(res, 200, {
-        success: true,
-        message: 'Password reset request recorded. Admin/OTP verification will follow.'
-      });
-    }
-
-    return jsonResponse(res, 400, { success: false, message: `Unsupported action: ${action}` });
-  } catch (err) {
-    return jsonResponse(res, err.status || 500, {
-      success: false,
-      message: err.message || 'Internal proxy error'
-    });
-  }
-};
+}
